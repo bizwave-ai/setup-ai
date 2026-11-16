@@ -69,9 +69,14 @@ export interface InstallerItem extends ItemBase {
   kind: 'installer';
   /** Succeeds when the tool is on PATH. */
   detect: Command;
-  /** Succeeds when the tool is already set up for this config dir, so `install` is skipped. */
-  installed?: Command;
   install: Command;
+  /** Paths inside the config dir that the tool's installer creates but nothing uses; removed afterwards. */
+  obsolete?: readonly string[];
+  /**
+   * The user-scope MCP server the tool's installer registers, and fields set on it.
+   * An existing entry means the tool is set up, so `install` is skipped.
+   */
+  mcpServer?: { name: string; fields: Readonly<Record<string, unknown>> };
 }
 
 export type Item = PluginItem | FilesItem | InstallerItem;

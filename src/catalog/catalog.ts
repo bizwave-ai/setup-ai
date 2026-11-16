@@ -119,9 +119,16 @@ export const ITEMS: readonly Item[] = [
     label: 'codebase-memory-mcp server',
     scopes: ['global'],
     detect: { cmd: 'codebase-memory-mcp', args: ['--version'] },
-    // Re-running the CBM installer fails on the patched agents from cbm-agents.
-    installed: { cmd: 'claude', args: ['mcp', 'get', 'codebase-memory-mcp'] },
+    // Re-running the CBM installer fails on the patched agents from cbm-agents, hence the skip via mcpServer.
     install: { cmd: 'codebase-memory-mcp', args: ['install', '-y', '--clients=claude'] },
+    // cbm-hooks replaces these; the installer re-creates them on every run.
+    obsolete: [
+      'hooks/cbm-code-discovery-gate',
+      'hooks/cbm-session-reminder',
+      'hooks/cbm-subagent-reminder',
+    ],
+    // Deferred behind ToolSearch, the model tends to load only search_code.
+    mcpServer: { name: 'codebase-memory-mcp', fields: { alwaysLoad: true } },
   },
   {
     kind: 'files',

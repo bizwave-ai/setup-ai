@@ -4,7 +4,9 @@ import type { Target } from '../target.ts';
 export type Change =
   | { type: 'write-file'; path: string }
   | { type: 'merge-settings'; path: string; entries: readonly string[] }
-  | { type: 'run'; cmd: string; args: readonly string[] };
+  | { type: 'run'; cmd: string; args: readonly string[] }
+  | { type: 'remove-file'; path: string }
+  | { type: 'patch-mcp-server'; name: string; fields: readonly string[] };
 
 export type Log = (line: string) => void;
 
@@ -27,5 +29,9 @@ export function describeChange(change: Change, shorten = (path: string) => path)
       return `merge into ${shorten(change.path)}: ${change.entries.join(', ')}`;
     case 'run':
       return `run ${[change.cmd, ...change.args].join(' ')}`;
+    case 'remove-file':
+      return `remove ${shorten(change.path)} if present`;
+    case 'patch-mcp-server':
+      return `set ${change.fields.join(', ')} on MCP server ${change.name}`;
   }
 }

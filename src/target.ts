@@ -7,10 +7,18 @@ export interface Target {
   /** The Claude config dir this scope writes to: `~/.claude` or `<project>/.claude`. */
   dir: string;
   projectDir: string;
+  /** Claude Code's user state, which holds user-scope MCP servers. */
+  userState: string;
 }
 
 export function globalConfigDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+}
+
+function userStatePath(env: NodeJS.ProcessEnv): string {
+  return env.CLAUDE_CONFIG_DIR
+    ? join(env.CLAUDE_CONFIG_DIR, '.claude.json')
+    : join(homedir(), '.claude.json');
 }
 
 export function resolveTarget(
@@ -21,6 +29,7 @@ export function resolveTarget(
   return {
     scope,
     projectDir,
+    userState: userStatePath(env),
     dir: scope === 'global' ? globalConfigDir(env) : join(projectDir, '.claude'),
   };
 }
