@@ -19,12 +19,12 @@ export interface Installer<T extends Item> {
   install(item: T, target: Target, ctx: InstallContext): Promise<void>;
 }
 
-export function describeChange(change: Change): string {
+export function describeChange(change: Change, shorten = (path: string) => path): string {
   switch (change.type) {
     case 'write-file':
-      return `write ${change.path}`;
+      return `write ${shorten(change.path)}`;
     case 'merge-settings':
-      return `merge into ${change.path}: ${change.entries.join(', ')}`;
+      return `merge into ${shorten(change.path)}: ${change.entries.join(', ')}`;
     case 'run':
       return `run ${[change.cmd, ...change.args].join(' ')}`;
   }
