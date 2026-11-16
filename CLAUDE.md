@@ -9,8 +9,7 @@ skills, agents, settings and MCP config. Targets: Claude Code (`~/.claude`, `.cl
 Codex (`~/.codex/config.toml`, `AGENTS.md`), Gemini CLI (`~/.gemini/settings.json`,
 `GEMINI.md`) and multiple Claude config dirs (`CLAUDE_CONFIG_DIR`, ccs instances).
 
-Markdown files in the repo root other than this one and `README.md` (e.g. `save-context.md`,
-`tool-hygiene.md`) are **payload the CLI installs** into a user's harness, not instructions
+Files in `payload/` are **content the CLI installs** into a user's harness, not instructions
 for working on this repo.
 
 ## Stack
