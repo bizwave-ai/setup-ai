@@ -8,7 +8,8 @@
     "setup-ai": "dist/cli.mjs"
   },
   "files": [
-    "dist"
+    "dist",
+    "payload"
   ],
   "engines": {
     "node": ">=22.18"
