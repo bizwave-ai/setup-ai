@@ -1,0 +1,83 @@
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { FilesItem } from '../catalog/types.ts';
+import { BACKUP_SUFFIX } from '../fs.ts';
+import { resolveTarget } from '../target.ts';
+import { FileInstaller } from './files.ts';
+
+const item: FilesItem = {
+  kind: 'files',
+  id: 'security-hooks',
+  category: 'security-hooks',
+  label: 'Security hooks',
+  scopes: ['project', 'global'],
+  files: ['hooks/protect-secrets.js', 'rules/1password.md'],
+  hooks: [
+    { event: 'PreToolUse', matcher: 'Read', run: 'node', script: 'hooks/protect-secrets.js' },
+  ],
+};
+
+const installer = new FileInstaller();
+const log = () => {};
+let root: string;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'setup-ai-'));
+});
+
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+describe('FileInstaller', () => {
+  it('copies files, marks hooks executable and registers them with a portable project path', async () => {
+    const target = resolveTarget('project', root);
+
+    await installer.install(item, target, { log });
+
+    expect((await stat(join(root, '.claude/hooks/protect-secrets.js'))).mode & 0o777).toBe(0o755);
+    expect((await stat(join(root, '.claude/rules/1password.md'))).mode & 0o111).toBe(0);
+    const settings = JSON.parse(await readFile(join(root, '.claude/settings.json'), 'utf8'));
+    expect(settings.hooks.PreToolUse[0].hooks[0].command).toBe(
+      'node "$CLAUDE_PROJECT_DIR"/.claude/hooks/protect-secrets.js',
+    );
+  });
+
+  it('uses an absolute path in the global config dir', () => {
+    const target = resolveTarget('global', root, { CLAUDE_CONFIG_DIR: join(root, 'cfg') });
+
+    expect(installer.plan(item, target)).toEqual([
+      { type: 'write-file', path: join(root, 'cfg/hooks/protect-secrets.js') },
+      { type: 'write-file', path: join(root, 'cfg/rules/1password.md') },
+      {
+        type: 'merge-settings',
+        path: join(root, 'cfg/settings.json'),
+        entries: ['PreToolUse(Read) → hooks/protect-secrets.js'],
+      },
+    ]);
+  });
+
+  it('changes nothing on a second run', async () => {
+    const target = resolveTarget('project', root);
+    await installer.install(item, target, { log });
+    const lines: string[] = [];
+
+    await installer.install(item, target, { log: (line) => lines.push(line) });
+
+    expect(lines.every((line) => line.startsWith('unchanged:'))).toBe(true);
+  });
+
+  it('backs up a file with other content before replacing it', async () => {
+    const target = resolveTarget('project', root);
+    await installer.install(item, target, { log });
+    const rule = join(root, '.claude/rules/1password.md');
+    await writeFile(rule, 'my own rule\n');
+
+    await installer.install(item, target, { log });
+
+    expect(await readFile(rule + BACKUP_SUFFIX, 'utf8')).toBe('my own rule\n');
+    expect(await readFile(rule, 'utf8')).not.toBe('my own rule\n');
+  });
+});
