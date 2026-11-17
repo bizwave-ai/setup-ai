@@ -11,7 +11,7 @@ export const CATEGORIES: readonly Category[] = [
   {
     id: 'engineering-plugins',
     label: 'Engineering plugins',
-    hint: 'fd3, code-review, dev-kit, pr-proof',
+    hint: 'fd3, dev-kit, code-review, tester, code-story, anti-slop, pr-proof',
   },
   { id: 'process-flow', label: 'Process flow', hint: 'plan first, plan review in Plannotator' },
   { id: 'context-saving', label: 'Context saving', hint: 'lean tool use, compaction' },
@@ -75,6 +75,9 @@ export const ITEMS: readonly Item[] = [
   ccToolkit('code-review', 'engineering-plugins', 'code-review: multi-lens code review'),
   ccToolkit('dev-kit', 'engineering-plugins', 'dev-kit: CI fixes, PR shepherding, upgrades'),
   ccToolkit('pr-proof', 'engineering-plugins', 'pr-proof: proof that a PR works'),
+  ccToolkit('tester', 'engineering-plugins', 'tester: test the running app from a spec or diff'),
+  ccToolkit('code-story', 'engineering-plugins', 'code-story: explain a branch or PR as a page'),
+  ccToolkit('anti-slop', 'engineering-plugins', 'anti-slop: rewrite AI-sounding prose'),
 
   {
     kind: 'plugin',
