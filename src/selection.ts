@@ -96,7 +96,8 @@ function globalTargets(
       return firstPerFilesDir.map((config) => ({
         ...globalTarget(config, projectDir),
         dir: filesDir(config.dir),
-        name: undefined,
+        // Claude's dirs may share these files, so no single instance name fits them.
+        name: config.agent === 'claude' ? undefined : config.name,
       }));
     }
   }
