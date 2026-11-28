@@ -7,6 +7,7 @@ export type CategoryId =
   | 'context-saving'
   | 'code-search'
   | 'mcp-servers'
+  | 'skills'
   | 'security-hooks'
   | 'conveniences'
   /** Items from the user's --config profile; always installed, never offered as a choice. */

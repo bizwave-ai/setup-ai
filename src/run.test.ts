@@ -24,9 +24,11 @@ describe('run', () => {
     const planned = await run({ interactive: false, dryRun: true, projectDir: '/proj', env });
 
     expect(p.multiselect).not.toHaveBeenCalled();
-    expect(new Set(planned.map(({ item }) => item.category)).size).toBe(8);
+    expect(new Set(planned.map(({ item }) => item.category)).size).toBe(9);
     expect(
-      planned.filter(({ target }) => target.scope === 'global').map(({ item }) => item.id),
+      planned
+        .filter(({ target, item }) => target.scope === 'global' && item.kind !== 'skill')
+        .map(({ item }) => item.id),
     ).toEqual(['zvec-grep', 'context7', 'firecrawl', 'statusline']);
   });
 

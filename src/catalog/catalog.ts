@@ -1,4 +1,4 @@
-import type { Category, Item, PluginItem, Scope } from './types.ts';
+import type { Category, Item, PluginItem, Scope, SkillItem } from './types.ts';
 
 const BOTH: readonly Scope[] = ['project', 'global'];
 
@@ -26,6 +26,11 @@ export const CATEGORIES: readonly Category[] = [
     hint: 'context7 docs, firecrawl web search; keys from $CONTEXT7_API_KEY, $FIRECRAWL_API_KEY',
   },
   {
+    id: 'skills',
+    label: 'Skills',
+    hint: 'writing for agents, humanizer, retro, teach, agent-browser, diagrams, Obsidian',
+  },
+  {
     id: 'security-hooks',
     label: 'Security hooks',
     hint: 'block dangerous commands, protect secrets',
@@ -38,6 +43,19 @@ export const CATEGORIES: readonly Category[] = [
 ];
 
 const CC_TOOLKIT = { name: 'cc-toolkit', source: 'grixu/cc-toolkit' };
+
+function skill(name: string, source: string, label: string): SkillItem {
+  // The skills CLI installs into ~/.claude/skills only.
+  return {
+    kind: 'skill',
+    id: name,
+    category: 'skills',
+    label,
+    scopes: ['global'],
+    source,
+    skill: name,
+  };
+}
 
 function ccToolkit(plugin: string, category: PluginItem['category'], label: string): PluginItem {
   return {
@@ -167,6 +185,37 @@ export const ITEMS: readonly Item[] = [
     files: [],
     claudeMd: ['claude-md/web-search.md'],
   },
+
+  skill(
+    'writing-for-agents',
+    'mattpocock/skills',
+    'writing-for-agents: skills, AGENTS.md, CLAUDE.md',
+  ),
+  skill('retro', 'mattpocock/skills', 'retro: retrospective on a coding session'),
+  skill('teach', 'mattpocock/skills', 'teach: learn a skill or concept in the workspace'),
+  skill('wait-what', 'mattpocock/skills', 'wait-what: re-pitch a message that did not land'),
+  skill('humanizer', 'blader/humanizer', 'humanizer: make text sound less AI-generated'),
+  skill(
+    'agent-browser',
+    'vercel-labs/agent-browser',
+    'agent-browser: drive a real Chrome (needs Chrome)',
+  ),
+  skill(
+    'fireworks-tech-graph',
+    'yizhiyanhua-ai/fireworks-tech-graph',
+    'fireworks-tech-graph: technical diagrams',
+  ),
+  skill(
+    'obsidian-markdown',
+    'kepano/obsidian-skills',
+    'obsidian-markdown: Obsidian Flavored Markdown',
+  ),
+  skill('obsidian-bases', 'kepano/obsidian-skills', 'obsidian-bases: Obsidian Bases files'),
+  skill(
+    'obsidian-cli',
+    'kepano/obsidian-skills',
+    'obsidian-cli: manage a vault with the Obsidian CLI',
+  ),
 
   {
     kind: 'files',
