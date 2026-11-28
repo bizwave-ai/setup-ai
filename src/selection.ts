@@ -104,10 +104,13 @@ export function resolveItems(
   platform: NodeJS.Platform = process.platform,
 ): PlannedItem[] {
   const configs = chosenConfigDirs(selection.instances, env);
-  const chosen = [
-    ...ITEMS.filter((item) => selection.categories.includes(item.category)),
-    ...(selection.personal ?? []),
-  ]
+  const catalog = ITEMS.filter((item) => selection.categories.includes(item.category));
+  const skills = new Set(catalog.flatMap((item) => (item.kind === 'skill' ? [item.skill] : [])));
+  // A profile may list a skill the catalog also offers; one install is enough.
+  const personal = (selection.personal ?? []).filter(
+    (item) => item.kind !== 'skill' || !skills.has(item.skill),
+  );
+  const chosen = [...catalog, ...personal]
     .filter((item) => supports(item, platform))
     .map((item) =>
       item.kind === 'installer' && item.id === 'zvec-grep' && selection.embedding

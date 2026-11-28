@@ -36,6 +36,21 @@ describe('parseProfile', () => {
     expect(planned.map(({ target }) => target.scope)).toEqual(['global', 'global']);
   });
 
+  it('installs a skill once when the catalog offers it too', () => {
+    const { items } = parseProfile(
+      JSON.stringify({ skills: [{ source: 'blader/humanizer', name: 'humanizer' }] }),
+      path,
+    );
+
+    const planned = resolveItems({ categories: ['skills'], global: [], personal: items }, '/proj', {
+      CLAUDE_CONFIG_DIR: '/cfg',
+      HOME: '/no-home',
+    });
+    expect(
+      planned.filter(({ item }) => item.kind === 'skill' && item.skill === 'humanizer'),
+    ).toHaveLength(1);
+  });
+
   it('rejects an unknown category', () => {
     expect(() => parseProfile('{"only":["nope"]}', path)).toThrow(`${path}: unknown only nope`);
   });
