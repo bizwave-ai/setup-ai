@@ -41,6 +41,19 @@ for working on this repo.
   commands, so they work on Windows.
 - Keep the change plan (what would be written where) a pure function separate from the UI,
   so it can be unit-tested and shown with `--dry-run`; clack has no testing helper.
+- Global items go to every config dir `findConfigDirs` returns: the default one (or
+  `$CLAUDE_CONFIG_DIR`) and each `~/.ccs/instances/*`. Plugins and MCP servers install per
+  dir through `CLAUDE_CONFIG_DIR`; files are written once per real dir, found through the
+  `settings.json` symlink; tools and skills install once.
+- Write through symlinks, never over them: ccs instances link `settings.json`, `CLAUDE.md`
+  and `rules/` to a shared dir.
+- Rules ship as fragments in `payload/claude-md/`, each written as its own marked section
+  of `CLAUDE.md`. `payload/rules/` holds only path-scoped rules, which work only from there.
+- MCP header values come from environment variables at install time and reach
+  `claude mcp add-json` on stdin. Keep them out of the plan, log lines and arguments.
+- Nothing personal goes into `payload/` or the catalog. A user's own `CLAUDE.md` sections,
+  MCP servers and skills belong in the `--config` profile they keep elsewhere.
+- Mark items that need one OS with `platforms`; the plan lists what this OS skips.
 
 ## Commits
 
