@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import type { CategoryId, Item, McpItem, McpServer, SkillItem } from './catalog/types.ts';
+import { ALL_AGENTS } from './catalog/catalog.ts';
+import type { Agent, CategoryId, Item, McpItem, McpServer, SkillItem } from './catalog/types.ts';
 import { CATEGORY_IDS, isCategoryId } from './selection.ts';
 
 /** A user's own selections and items, kept outside this repo. */
@@ -68,6 +69,19 @@ function checkHeaders(path: string, server: string, headers: unknown): void {
   }
 }
 
+function agentList(path: string, what: string, value: unknown): readonly Agent[] {
+  const names = strings(path, `${what}: agents`, value);
+  if (!names) return ALL_AGENTS;
+  const unknown = names.filter((name) => !(ALL_AGENTS as readonly string[]).includes(name));
+  if (unknown.length > 0) {
+    fail(
+      path,
+      `${what}: unknown agents ${unknown.join(', ')}; choose from ${ALL_AGENTS.join(', ')}`,
+    );
+  }
+  return names as Agent[];
+}
+
 const personal = { category: 'personal', scopes: ['global'] } as const;
 
 export function parseProfile(raw: string, path: string): Profile {
@@ -83,12 +97,14 @@ export function parseProfile(raw: string, path: string): Profile {
       fail(path, 'every MCP server needs a name and a url');
     }
     checkHeaders(path, server.name, server.headers);
+    const { agents, ...spec } = server;
     return {
       ...personal,
       kind: 'mcp',
       id: `mcp-${server.name}`,
       label: `MCP server ${server.name}`,
-      server: server as unknown as McpServer,
+      agents: agentList(path, `MCP server ${server.name}`, agents),
+      server: spec as unknown as McpServer,
     };
   });
 
@@ -101,6 +117,7 @@ export function parseProfile(raw: string, path: string): Profile {
       kind: 'skill',
       id: `skill-${skill.name}`,
       label: `Skill ${skill.name} (${skill.source})`,
+      agents: agentList(path, `skill ${skill.name}`, skill.agents),
       source: skill.source,
       skill: skill.name,
     };

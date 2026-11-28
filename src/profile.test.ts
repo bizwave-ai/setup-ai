@@ -65,6 +65,27 @@ describe('parseProfile', () => {
     ).toHaveLength(1);
   });
 
+  it('sends an entry to every agent unless it names its own', () => {
+    const { items } = parseProfile(
+      JSON.stringify({
+        mcpServers: [{ name: 'treg', url: 'https://treg.example/mcp/', agents: ['claude'] }],
+        skills: [{ source: 'blader/humanizer', name: 'humanizer' }],
+      }),
+      path,
+    );
+
+    expect(items.map((item) => item.agents)).toEqual([['claude'], ['claude', 'codex', 'omp']]);
+    expect(items[0]).not.toHaveProperty('server.agents');
+  });
+
+  it('rejects an unknown agent', () => {
+    const raw = '{"skills":[{"source":"a/b","name":"x","agents":["gemini"]}]}';
+
+    expect(() => parseProfile(raw, path)).toThrow(
+      `${path}: skill x: unknown agents gemini; choose from claude, codex, omp`,
+    );
+  });
+
   it('rejects an unknown category', () => {
     expect(() => parseProfile('{"only":["nope"]}', path)).toThrow(`${path}: unknown only nope`);
   });
