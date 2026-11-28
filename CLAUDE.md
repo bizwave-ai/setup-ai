@@ -52,8 +52,9 @@ for working on this repo.
   of `CLAUDE.md`. `payload/rules/` holds only path-scoped rules, which work only from there.
 - MCP header values come from environment variables at install time and reach
   `claude mcp add-json` on stdin. Keep them out of the plan, log lines and arguments.
-- Nothing personal goes into `payload/` or the catalog. A user's own MCP servers and skills
-  belong in the `--config` profile they keep elsewhere. Their personal `CLAUDE.md` section
+- Nothing personal goes into `payload/` or the catalog. A user's own MCP servers, skills and
+  plugins belong in the `--config` profile they keep elsewhere; each entry goes to every
+  agent that supports its kind unless its `agents` lists some. Their personal `CLAUDE.md` section
   is `personal.md` beside that profile (or `~/.config/setup-ai/` without one), written by an
   interview: `claude -p` with `payload/setup-ai/interview.md` as the system prompt and
   `--json-schema` for each turn, continued with `--resume`. An existing `personal.md` is
@@ -64,7 +65,8 @@ for working on this repo.
   and whether repos hold non-English text, then set with `zg --config model set … --default`.
 - Mark items that need one OS with `platforms`; the plan lists what this OS skips.
 - Items reach Codex and oh-my-pi only when their `agents` names them; the plan lists what
-  each agent skips. Their rules go to `AGENTS.md`. Codex reads Claude's hook format from
+  each agent skips. oh-my-pi installs Claude-format marketplace plugins, but the catalog's
+  plugins rely on tools it lacks, so only profile plugins go there. Their rules go to `AGENTS.md`. Codex reads Claude's hook format from
   `hooks.json`; oh-my-pi loads only TypeScript hooks, so `payload/omp/claude-hooks.ts` runs
   the same scripts from `claude-hooks.json`. Their MCP config names the key's variable
   (`env_http_headers`, `${VAR}`) and never holds its value. Skills for both go to
