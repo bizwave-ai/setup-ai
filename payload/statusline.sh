@@ -75,7 +75,6 @@ pct_remain=$(( 100 - pct_used ))
 used_comma=$(format_commas $current)
 remain_comma=$(format_commas $(( size - current )))
 
-# ===== CCS / CLAUDE_CONFIG_DIR awareness =====
 # When launched via CCS (or any caller setting CLAUDE_CONFIG_DIR), Claude Code:
 #   - reads settings from $CLAUDE_CONFIG_DIR/settings.json
 #   - stores OAuth creds in Keychain svc "Claude Code-credentials-<sha256(dir)|0..8>"
@@ -131,7 +130,7 @@ fi
 
 out+=" ${dim}|${reset} "
 out+="${orange}${used_tokens}/${total_tokens}${reset} ${dim}(${reset}${green}${pct_used}%${reset}${dim})${reset}"
-# Absent when the model has no effort parameter, so the segment is left out.
+# No level from the session, the env var or settings.json leaves the segment out.
 if [ -n "$effort_level" ]; then
     out+=" ${dim}|${reset} "
     out+="effort: "
@@ -167,7 +166,7 @@ get_oauth_token() {
         fi
     fi
 
-    # 3. Linux credentials file (mirrors $config_dir/.credentials.json layout)
+    # 3. Linux credentials file
     local creds_file="${config_dir}/.credentials.json"
     if [ -f "$creds_file" ]; then
         token=$(jq -r '.claudeAiOauth.accessToken // empty' "$creds_file" 2>/dev/null)

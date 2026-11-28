@@ -108,7 +108,6 @@ const BASH_PATTERNS = [
 
   // HIGH - Process environ
   { level: 'high', id: 'proc-environ',           regex: /\/proc\/[^/]*\/environ/,                                          reason: 'Reading process environment' },
-  // Both need a .env name: the bare `xargs.*cat` / `-exec.*(cat|less)` forms matched "location" and "headless".
   { level: 'high', id: 'xargs-cat-env',          regex: /\.env\b[^;&\n]*\|\s*xargs\b[^;&|\n]*\b(cat|less|head|tail|more)\b|\bxargs\b[^;&|\n]*\b(cat|less|head|tail|more)\b[^;&|\n]*\.env\b/i, reason: 'Reading .env via xargs' },
   { level: 'high', id: 'find-exec-cat-env',      regex: /\bfind\b[^;&|\n]*\.env\b[^;&|\n]*-exec\b/i,                       reason: 'Finding and reading .env files' },
 
