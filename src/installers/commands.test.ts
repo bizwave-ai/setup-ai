@@ -1,10 +1,7 @@
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InstallerItem, PluginItem } from '../catalog/types.ts';
 import { capture, exec } from '../exec.ts';
-import { resolveTarget, type Target } from '../target.ts';
+import { resolveTarget } from '../target.ts';
 import { ExternalInstaller } from './external.ts';
 import { PluginInstaller } from './plugin.ts';
 
@@ -20,14 +17,14 @@ const plugin: PluginItem = {
   marketplace: { name: 'cc-toolkit', source: 'grixu/cc-toolkit' },
 };
 
-const cbm: InstallerItem = {
+const zg: InstallerItem = {
   kind: 'installer',
-  id: 'cbm',
-  category: 'code-graph',
-  label: 'CBM',
+  id: 'zvec-grep',
+  category: 'code-search',
+  label: 'zvec-grep',
   scopes: ['global'],
-  detect: { cmd: 'cbm', args: ['--version'] },
-  install: { cmd: 'cbm', args: ['install', '-y'] },
+  detect: { cmd: 'zg', args: ['--version'] },
+  install: { cmd: 'pnpm', args: ['add', '-g', '@zvec/zvec-grep'] },
 };
 
 const log = () => {};
@@ -80,101 +77,19 @@ describe('PluginInstaller', () => {
 });
 
 describe('ExternalInstaller', () => {
-  it('runs the installer when the tool is present', async () => {
-    vi.mocked(capture).mockResolvedValue('cbm 1.0\n');
-
-    await new ExternalInstaller().install(cbm, global, { log });
-
-    expect(ran()).toEqual(['install -y']);
-  });
-
-  describe('with an MCP server and obsolete files', () => {
-    let dir: string;
-    let target: Target;
-    const patched = {
-      ...cbm,
-      obsolete: ['hooks/old-gate'],
-      mcpServer: { name: 'cbm', fields: { alwaysLoad: true } },
-    };
-    const writeState = (entry: object) =>
-      writeFile(target.userState, JSON.stringify({ mcpServers: { cbm: entry } }));
-    const addJson = (entry: object) => `mcp add-json -s user cbm ${JSON.stringify(entry)}`;
-
-    beforeEach(async () => {
-      dir = await mkdtemp(join(tmpdir(), 'setup-ai-'));
-      target = resolveTarget('global', '/proj', { CLAUDE_CONFIG_DIR: dir });
-      await mkdir(join(dir, 'hooks'));
-      await writeFile(join(dir, 'hooks/old-gate'), '');
-      vi.mocked(capture).mockResolvedValue('cbm 1.0');
-      vi.mocked(exec).mockResolvedValue([]);
-    });
-
-    afterEach(() => rm(dir, { recursive: true, force: true }));
-
-    it('runs the installer, removes obsolete files and sets the fields', async () => {
-      vi.mocked(exec).mockImplementation(async ({ args }) => {
-        if (args[0] === 'install') await writeState({ command: '/bin/cbm', args: [] });
-        return [];
-      });
-
-      await new ExternalInstaller().install(patched, target, { log });
-
-      await expect(access(join(dir, 'hooks/old-gate'))).rejects.toThrow();
-      expect(ran()).toEqual([
-        'install -y',
-        'mcp remove -s user cbm',
-        addJson({ type: 'stdio', command: '/bin/cbm', args: [], alwaysLoad: true }),
-      ]);
-    });
-
-    it('skips the installer when the MCP server is registered', async () => {
-      await writeState({ type: 'stdio', command: '/bin/cbm', args: [] });
-
-      await new ExternalInstaller().install(patched, target, { log });
-
-      expect(ran()).toEqual([
-        'mcp remove -s user cbm',
-        addJson({ type: 'stdio', command: '/bin/cbm', args: [], alwaysLoad: true }),
-      ]);
-    });
-
-    it('changes nothing when the MCP server already has the fields', async () => {
-      await writeState({ type: 'stdio', command: '/bin/cbm', args: [], alwaysLoad: true });
-
-      await new ExternalInstaller().install(patched, target, { log });
-
-      expect(exec).not.toHaveBeenCalled();
-    });
-
-    it('restores the original entry when re-registering fails', async () => {
-      const original = { type: 'stdio', command: '/bin/cbm', args: [] };
-      await writeState(original);
-      vi.mocked(exec).mockImplementation(async ({ args }) => {
-        if (args.includes('add-json') && args.at(-1)?.includes('alwaysLoad')) {
-          throw new Error('rejected');
-        }
-        return [];
-      });
-
-      await expect(new ExternalInstaller().install(patched, target, { log })).rejects.toThrow(
-        'rejected',
-      );
-      expect(ran().at(-1)).toBe(addJson(original));
-    });
-
-    it('fails when the installer did not register the MCP server', async () => {
-      await expect(new ExternalInstaller().install(patched, target, { log })).rejects.toThrow(
-        'MCP server cbm is not registered',
-      );
-    });
-  });
-
-  it('explains a missing tool instead of running its installer', async () => {
+  it('installs a tool that is missing', async () => {
     vi.mocked(capture).mockRejectedValue(new Error('ENOENT'));
 
-    await expect(new ExternalInstaller().install(cbm, global, { log })).rejects.toThrow(
-      'cbm is not on PATH',
-    );
+    await new ExternalInstaller().install(zg, global, { log });
+
+    expect(ran()).toEqual(['add -g @zvec/zvec-grep']);
+  });
+
+  it('skips a tool that is already installed', async () => {
+    vi.mocked(capture).mockResolvedValue('0.3.1\n');
+
+    await new ExternalInstaller().install(zg, global, { log });
+
     expect(exec).not.toHaveBeenCalled();
   });
 });

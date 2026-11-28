@@ -1,4 +1,4 @@
-import type { Category, HookSpec, Item, PluginItem, Scope } from './types.ts';
+import type { Category, Item, PluginItem, Scope } from './types.ts';
 
 const BOTH: readonly Scope[] = ['project', 'global'];
 
@@ -16,9 +16,9 @@ export const CATEGORIES: readonly Category[] = [
   { id: 'process-flow', label: 'Process flow', hint: 'plan first, plan review in Plannotator' },
   { id: 'context-saving', label: 'Context saving', hint: 'lean tool use, compaction' },
   {
-    id: 'code-graph',
-    label: 'Code graph (CBM)',
-    hint: 'codebase-memory-mcp, its hooks and agents',
+    id: 'code-search',
+    label: 'Code search (zvec-grep)',
+    hint: 'zg CLI and the code-index plugin that sets it up per repo',
   },
   {
     id: 'security-hooks',
@@ -45,13 +45,6 @@ function ccToolkit(plugin: string, category: PluginItem['category'], label: stri
     marketplace: CC_TOOLKIT,
   };
 }
-
-const CBM_AUGMENT: Omit<HookSpec, 'event' | 'matcher'> = {
-  run: 'python3',
-  script: 'hooks/cbm-hook-augment',
-  timeout: 5,
-  replaces: 'hook-augment',
-};
 
 export const ITEMS: readonly Item[] = [
   {
@@ -125,73 +118,15 @@ export const ITEMS: readonly Item[] = [
 
   {
     kind: 'installer',
-    id: 'codebase-memory-mcp',
-    category: 'code-graph',
-    label: 'codebase-memory-mcp server',
+    id: 'zvec-grep',
+    category: 'code-search',
+    label: 'zvec-grep (zg): local semantic code search',
     scopes: ['global'],
-    detect: { cmd: 'codebase-memory-mcp', args: ['--version'] },
-    // Re-running the CBM installer fails on the patched agents from cbm-agents, hence the skip via mcpServer.
-    install: { cmd: 'codebase-memory-mcp', args: ['install', '-y', '--clients=claude'] },
-    // cbm-hooks replaces these; the installer re-creates them on every run.
-    obsolete: [
-      'hooks/cbm-code-discovery-gate',
-      'hooks/cbm-session-reminder',
-      'hooks/cbm-subagent-reminder',
-    ],
-    // Deferred behind ToolSearch, the model tends to load only search_code.
-    mcpServer: { name: 'codebase-memory-mcp', fields: { alwaysLoad: true } },
+    detect: { cmd: 'zg', args: ['--version'] },
+    install: { cmd: 'pnpm', args: ['add', '-g', '@zvec/zvec-grep'] },
   },
-  {
-    kind: 'files',
-    id: 'cbm-hooks',
-    category: 'code-graph',
-    label: 'CBM hooks (search gate, graph hints, filtered augment)',
-    scopes: BOTH,
-    files: [
-      'hooks/cbm-hook-augment',
-      'hooks/cbm-bash-search-gate',
-      'hooks/cbm-search-graph-hint',
-      'hooks/cbm_graph_suggest.py',
-    ],
-    hooks: [
-      ...(['startup', 'resume', 'clear', 'compact'] as const).map((matcher) => ({
-        ...CBM_AUGMENT,
-        event: 'SessionStart' as const,
-        matcher,
-      })),
-      { ...CBM_AUGMENT, event: 'SubagentStart', matcher: '*' },
-      { ...CBM_AUGMENT, event: 'PreToolUse', matcher: 'Grep|Glob|Bash' },
-      { ...CBM_AUGMENT, event: 'PostToolUse', matcher: 'Read' },
-      { event: 'PreToolUse', matcher: 'Bash', script: 'hooks/cbm-bash-search-gate', timeout: 5 },
-      {
-        event: 'PreToolUse',
-        matcher: 'mcp__codebase-memory-mcp__search_code',
-        run: 'python3',
-        script: 'hooks/cbm-search-graph-hint',
-        timeout: 5,
-      },
-    ],
-  },
-  {
-    kind: 'files',
-    id: 'cbm-agents',
-    category: 'code-graph',
-    label: 'CBM subagents',
-    scopes: BOTH,
-    files: [
-      'agents/codebase-memory.md',
-      'agents/codebase-memory-scout.md',
-      'agents/codebase-memory-auditor.md',
-    ],
-  },
-  {
-    kind: 'files',
-    id: 'cbm-rule',
-    category: 'code-graph',
-    label: 'Code-exploration rule',
-    scopes: BOTH,
-    files: ['rules/code-graph.md'],
-  },
+  // Indexing, the MCP server and its rules are per repo, set up there by /code-index:setup.
+  ccToolkit('code-index', 'code-search', 'code-index: /code-index:setup for zvec-grep per repo'),
 
   {
     kind: 'files',

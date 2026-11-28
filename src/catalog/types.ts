@@ -5,7 +5,7 @@ export type CategoryId =
   | 'engineering-plugins'
   | 'process-flow'
   | 'context-saving'
-  | 'code-graph'
+  | 'code-search'
   | 'security-hooks'
   | 'conveniences';
 
@@ -69,16 +69,9 @@ export interface FilesItem extends ItemBase {
 
 export interface InstallerItem extends ItemBase {
   kind: 'installer';
-  /** Succeeds when the tool is on PATH. */
+  /** Succeeds when the tool is already installed, so `install` is skipped. */
   detect: Command;
   install: Command;
-  /** Paths inside the config dir that the tool's installer creates but nothing uses; removed afterwards. */
-  obsolete?: readonly string[];
-  /**
-   * The user-scope MCP server the tool's installer registers, and fields set on it.
-   * An existing entry means the tool is set up, so `install` is skipped.
-   */
-  mcpServer?: { name: string; fields: Readonly<Record<string, unknown>> };
 }
 
 export type Item = PluginItem | FilesItem | InstallerItem;

@@ -23,7 +23,7 @@ describe('run', () => {
     expect(new Set(planned.map(({ item }) => item.category)).size).toBe(7);
     expect(
       planned.filter(({ target }) => target.scope === 'global').map(({ item }) => item.id),
-    ).toEqual(['codebase-memory-mcp', 'statusline']);
+    ).toEqual(['zvec-grep', 'statusline']);
   });
 });
 
@@ -44,15 +44,15 @@ describe('resolveItems', () => {
   });
 
   it('keeps a global-only item global and flags it', () => {
-    const [cbm] = resolveItems({ categories: ['code-graph'], global: [] }, '/proj', env);
+    const [zg] = resolveItems({ categories: ['code-search'], global: [] }, '/proj', env);
 
-    expect(cbm).toMatchObject({ item: { id: 'codebase-memory-mcp' }, forced: true });
-    expect(cbm?.target.scope).toBe('global');
+    expect(zg).toMatchObject({ item: { id: 'zvec-grep' }, forced: true });
+    expect(zg?.target.scope).toBe('global');
   });
 });
 
 describe('scopeChoices', () => {
   it('offers only categories with an item that supports both scopes', () => {
-    expect(scopeChoices(['code-graph', 'conveniences'])).toEqual(['code-graph', 'conveniences']);
+    expect(scopeChoices(['code-search', 'conveniences'])).toEqual(['code-search', 'conveniences']);
   });
 });
