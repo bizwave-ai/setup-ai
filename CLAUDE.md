@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 An interactive CLI that sets up the harness of AI coding agents: it installs hooks, rules,
-skills, agents, settings and MCP config. Targets: Claude Code (`~/.claude`, `.claude/`),
+skills, settings and MCP config. Targets: Claude Code (`~/.claude`, `.claude/`),
 Codex (`~/.codex/config.toml`, `AGENTS.md`), Gemini CLI (`~/.gemini/settings.json`,
 `GEMINI.md`) and multiple Claude config dirs (`CLAUDE_CONFIG_DIR`, ccs instances).
 
