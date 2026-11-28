@@ -5,9 +5,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 An interactive CLI that sets up the harness of AI coding agents: it installs hooks, rules,
-skills, settings and MCP config. Targets: Claude Code (`~/.claude`, `.claude/`),
-Codex (`~/.codex/config.toml`, `AGENTS.md`), Gemini CLI (`~/.gemini/settings.json`,
-`GEMINI.md`) and multiple Claude config dirs (`CLAUDE_CONFIG_DIR`, ccs instances).
+skills, settings and MCP config. Targets: Claude Code (`~/.claude`, `.claude/`, and
+multiple config dirs through `CLAUDE_CONFIG_DIR` and ccs instances), Codex (`~/.codex` or
+`$CODEX_HOME`) and oh-my-pi (`~/.omp/agent` or `$PI_CODING_AGENT_DIR`), the last two
+globally only.
 
 Files in `payload/` are **content the CLI installs** into a user's harness, not instructions
 for working on this repo.
@@ -62,6 +63,12 @@ for working on this repo.
 - The zvec-grep embedding model is recommended from the machine (Apple Silicon, RAM, cores)
   and whether repos hold non-English text, then set with `zg --config model set … --default`.
 - Mark items that need one OS with `platforms`; the plan lists what this OS skips.
+- Items reach Codex and oh-my-pi only when their `agents` names them; the plan lists what
+  each agent skips. Their rules go to `AGENTS.md`. Codex reads Claude's hook format from
+  `hooks.json`; oh-my-pi loads only TypeScript hooks, so `payload/omp/claude-hooks.ts` runs
+  the same scripts from `claude-hooks.json`. Their MCP config names the key's variable
+  (`env_http_headers`, `${VAR}`) and never holds its value. Skills for both go to
+  `~/.agents/skills`.
 
 ## Commits
 
