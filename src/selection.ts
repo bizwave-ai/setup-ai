@@ -1,5 +1,6 @@
 import { CATEGORIES, ITEMS } from './catalog/catalog.ts';
 import type { CategoryId, Item, Scope } from './catalog/types.ts';
+import { type EmbeddingChoice, setModelCommand } from './embedding.ts';
 import {
   type ConfigDir,
   filesDir,
@@ -17,6 +18,8 @@ export interface Selection {
   instances?: readonly string[];
   /** Items from a --config profile, installed whatever the categories. */
   personal?: readonly Item[];
+  /** Default embedding model zvec-grep gets for new indexes. */
+  embedding?: EmbeddingChoice;
 }
 
 export interface PlannedItem {
@@ -104,7 +107,13 @@ export function resolveItems(
   const chosen = [
     ...ITEMS.filter((item) => selection.categories.includes(item.category)),
     ...(selection.personal ?? []),
-  ].filter((item) => supports(item, platform));
+  ]
+    .filter((item) => supports(item, platform))
+    .map((item) =>
+      item.kind === 'installer' && item.id === 'zvec-grep' && selection.embedding
+        ? { ...item, postInstall: [setModelCommand(selection.embedding)] }
+        : item,
+    );
   return chosen.flatMap((item) => {
     const wanted: Scope =
       item.category === 'personal' || selection.global.includes(item.category)

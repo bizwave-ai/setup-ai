@@ -3,6 +3,14 @@ import { sep } from 'node:path';
 import * as p from '@clack/prompts';
 import { CATEGORIES } from './catalog/catalog.ts';
 import type { CategoryId, Item } from './catalog/types.ts';
+import {
+  detectMachine,
+  deviceFor,
+  EMBEDDING_MODELS,
+  type EmbeddingChoice,
+  type Machine,
+  recommendModel,
+} from './embedding.ts';
 import { installItem, planItem } from './installers/index.ts';
 import { describeChange } from './installers/types.ts';
 import {
@@ -23,9 +31,41 @@ export interface RunOptions {
   global?: readonly CategoryId[];
   instances?: readonly string[];
   personal?: readonly Item[];
+  /** zvec-grep model; recommended for this machine when omitted. */
+  embedding?: string;
   projectDir: string;
   env?: NodeJS.ProcessEnv;
-  platform?: NodeJS.Platform;
+  machine?: Machine;
+}
+
+async function chooseEmbedding(options: RunOptions, machine: Machine): Promise<EmbeddingChoice> {
+  if (options.embedding) {
+    return { model: options.embedding, device: deviceFor(options.embedding, machine) };
+  }
+  if (!options.interactive) {
+    // Assumes non-English text, so a quiet run never picks an English-only model on a roomy machine.
+    const recommended = recommendModel(machine, true);
+    p.log.info(`zvec-grep model: ${recommended.model} (${recommended.why})`);
+    return recommended;
+  }
+  const multilingual = answered(
+    await p.confirm({
+      message: 'Do your repositories hold non-English text (comments, docs, identifiers)?',
+    }),
+  );
+  const recommended = recommendModel(machine, multilingual);
+  const model = answered(
+    await p.select<string>({
+      message: `Which embedding model should zvec-grep use? Recommended: ${recommended.model}, because ${recommended.why}.`,
+      options: EMBEDDING_MODELS.map(({ model, hint }) => ({
+        value: model,
+        label: model === recommended.model ? `${model} (recommended)` : model,
+        hint,
+      })),
+      initialValue: recommended.model,
+    }),
+  );
+  return { model, device: deviceFor(model, machine) };
 }
 
 function answered<T>(value: T): Exclude<T, symbol> {
@@ -123,7 +163,11 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   };
   if (options.interactive) selection = await ask(selection, env);
 
-  const platform = options.platform ?? process.platform;
+  const machine = options.machine ?? detectMachine();
+  const platform = machine.platform;
+  if (selection.categories.includes('code-search')) {
+    selection = { ...selection, embedding: await chooseEmbedding(options, machine) };
+  }
   const planned = resolveItems(selection, options.projectDir, env, platform);
   const skipped = unsupportedItems(selection.categories, platform);
   if (planned.length === 0) {

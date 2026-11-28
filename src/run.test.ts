@@ -39,13 +39,48 @@ describe('run', () => {
       only: ['conveniences'],
       projectDir: '/proj',
       env,
-      platform: 'linux',
+      machine: { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 },
     });
 
     expect(planned.map(({ item }) => item.id)).not.toContain('stop-sound');
     expect(p.log.info).toHaveBeenCalledWith(
       'Skipped on linux: stop-sound: chime when Claude waits for you (darwin only)',
     );
+  });
+});
+
+describe('run with code search', () => {
+  const small = { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 } as const;
+  const zvecChanges = (planned: Awaited<ReturnType<typeof run>>) => {
+    const zg = planned.find(({ item }) => item.id === 'zvec-grep');
+    return zg?.item.kind === 'installer' ? zg.item.postInstall : undefined;
+  };
+
+  it('sets the recommended model when none is given', async () => {
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['code-search'],
+      projectDir: '/proj',
+      env,
+      machine: small,
+    });
+
+    expect(zvecChanges(planned)?.[0]?.args).toContain('local/potion-multilingual-128m');
+  });
+
+  it('uses the given model', async () => {
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['code-search'],
+      embedding: 'local/qwen3-embedding-0.6b',
+      projectDir: '/proj',
+      env,
+      machine: small,
+    });
+
+    expect(zvecChanges(planned)?.[0]?.args).toContain('local/qwen3-embedding-0.6b');
   });
 });
 

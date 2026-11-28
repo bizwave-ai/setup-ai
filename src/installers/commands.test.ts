@@ -93,6 +93,18 @@ describe('ExternalInstaller', () => {
 
     expect(exec).not.toHaveBeenCalled();
   });
+
+  it('configures an installed tool on every run', async () => {
+    vi.mocked(capture).mockResolvedValue('0.3.1\n');
+    const configured = {
+      ...zg,
+      postInstall: [{ cmd: 'zg', args: ['--config', 'model', 'set', 'm', '--default'] }],
+    };
+
+    await new ExternalInstaller().install(configured, global, { log });
+
+    expect(ran()).toEqual(['--config model set m --default']);
+  });
 });
 
 describe('SkillInstaller', () => {

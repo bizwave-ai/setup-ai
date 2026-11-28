@@ -5,7 +5,10 @@ import type { Change, InstallContext, Installer } from './types.ts';
 
 export class ExternalInstaller implements Installer<InstallerItem> {
   plan(item: InstallerItem): Change[] {
-    return [{ type: 'run', ...item.install }];
+    return [item.install, ...(item.postInstall ?? [])].map((command) => ({
+      type: 'run',
+      ...command,
+    }));
   }
 
   async install(
@@ -13,10 +16,17 @@ export class ExternalInstaller implements Installer<InstallerItem> {
     target: Target,
     { log, signal }: InstallContext,
   ): Promise<void> {
+    let found: string | undefined;
     try {
-      log(`found ${(await capture(item.detect)).trim()}, skipping install`);
-      return;
+      found = (await capture(item.detect)).trim();
     } catch {}
-    await exec(item.install, { cwd: target.projectDir, signal, onLine: log });
+    if (found === undefined) {
+      await exec(item.install, { cwd: target.projectDir, signal, onLine: log });
+    } else {
+      log(`found ${found}, skipping install`);
+    }
+    for (const command of item.postInstall ?? []) {
+      await exec(command, { cwd: target.projectDir, signal, onLine: log });
+    }
   }
 }

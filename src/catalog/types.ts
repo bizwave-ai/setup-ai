@@ -78,6 +78,8 @@ export interface InstallerItem extends ItemBase {
   /** Succeeds when the tool is already installed, so `install` is skipped. */
   detect: Command;
   install: Command;
+  /** Runs after the tool is found or installed, on every run. */
+  postInstall?: readonly Command[];
 }
 
 export interface McpHeader {

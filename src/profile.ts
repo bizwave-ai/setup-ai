@@ -16,6 +16,7 @@ export interface Profile {
   only?: CategoryId[];
   global?: CategoryId[];
   instances?: string[];
+  embedding?: string;
   items: Item[];
 }
 
@@ -23,6 +24,7 @@ interface ProfileFile {
   only?: unknown;
   global?: unknown;
   instances?: unknown;
+  embedding?: unknown;
   claudeMd?: unknown;
   mcpServers?: unknown;
   skills?: unknown;
@@ -37,6 +39,11 @@ function strings(path: string, key: string, value: unknown): string[] | undefine
   if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) {
     fail(path, `${key} must be a list of strings`);
   }
+  return value;
+}
+
+function text(path: string, key: string, value: unknown): string | undefined {
+  if (value !== undefined && typeof value !== 'string') fail(path, `${key} must be a string`);
   return value;
 }
 
@@ -113,6 +120,7 @@ export function parseProfile(raw: string, path: string, home = homedir()): Profi
     only: categories(path, 'only', data.only),
     global: categories(path, 'global', data.global),
     instances: strings(path, 'instances', data.instances),
+    embedding: text(path, 'embedding', data.embedding),
     items: [...claudeMd, ...servers, ...skills],
   };
 }

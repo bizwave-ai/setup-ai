@@ -22,6 +22,7 @@ interface CliOptions {
   only?: CategoryId[];
   global?: CategoryId[];
   instances?: string[];
+  embedding?: string;
   config?: string;
 }
 
@@ -41,6 +42,10 @@ const program = new Command()
     'comma-separated Claude config dirs for global items, e.g. default,work (default: all found)',
     (value: string) => value.split(',').map((name) => name.trim()),
   )
+  .option(
+    '--embedding <model>',
+    'zvec-grep embedding model, e.g. local/potion-code-16m-v2 (default: recommended for this machine)',
+  )
   .option('--config <path>', 'JSON profile with your selections and personal items')
   .action(async ({ config, ...options }: CliOptions) => {
     const profile = config ? await loadProfile(config) : undefined;
@@ -49,6 +54,7 @@ const program = new Command()
       only: options.only ?? profile?.only,
       global: options.global ?? profile?.global,
       instances: options.instances ?? profile?.instances,
+      embedding: options.embedding ?? profile?.embedding,
       personal: profile?.items,
       interactive: !options.yes && Boolean(process.stdout.isTTY),
       projectDir: process.cwd(),
