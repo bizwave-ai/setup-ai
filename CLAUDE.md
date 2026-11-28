@@ -51,8 +51,16 @@ for working on this repo.
   of `CLAUDE.md`. `payload/rules/` holds only path-scoped rules, which work only from there.
 - MCP header values come from environment variables at install time and reach
   `claude mcp add-json` on stdin. Keep them out of the plan, log lines and arguments.
-- Nothing personal goes into `payload/` or the catalog. A user's own `CLAUDE.md` sections,
-  MCP servers and skills belong in the `--config` profile they keep elsewhere.
+- Nothing personal goes into `payload/` or the catalog. A user's own MCP servers and skills
+  belong in the `--config` profile they keep elsewhere. Their personal `CLAUDE.md` section
+  is `personal.md` beside that profile (or `~/.config/setup-ai/` without one), written by an
+  interview: `claude -p` with `payload/setup-ai/interview.md` as the system prompt and
+  `--json-schema` for each turn, continued with `--resume`. An existing `personal.md` is
+  reused without asking; `--interview` asks again.
+- Catalog skills install from their source repos with the `skills` CLI; never copy a skill
+  into `payload/`.
+- The zvec-grep embedding model is recommended from the machine (Apple Silicon, RAM, cores)
+  and whether repos hold non-English text, then set with `zg --config model set … --default`.
 - Mark items that need one OS with `platforms`; the plan lists what this OS skips.
 
 ## Commits
