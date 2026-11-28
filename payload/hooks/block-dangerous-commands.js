@@ -23,7 +23,7 @@ const fs = require('fs');
 const path = require('path');
 
 const SAFETY_LEVEL = 'high';
-const RM = /(?:^|[;&|(`\n]\s*|\b(?:sudo|xargs|command|exec|nohup|time)\s+)rm/.source;
+const RM = /(?:^\s*|[;&|(`\n{]\s*|\b(?:then|do|else|sudo|xargs|command|exec|nohup|time|env|doas)\s+|\b(?:ba|z)?sh\s+-c\s+["']\s*)(?:\S*\/|\\)?rm/.source;
 
 const PATTERNS = [
   // CRITICAL - Catastrophic, unrecoverable
