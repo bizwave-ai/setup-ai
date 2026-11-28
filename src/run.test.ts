@@ -14,6 +14,7 @@ vi.mock('@clack/prompts', () => ({
   isCancel: vi.fn(() => false),
   multiselect: vi.fn(),
   confirm: vi.fn(),
+  log: { info: vi.fn() },
 }));
 
 const env = { CLAUDE_CONFIG_DIR: '/cfg', HOME: '/no-home' };
@@ -27,6 +28,22 @@ describe('run', () => {
     expect(
       planned.filter(({ target }) => target.scope === 'global').map(({ item }) => item.id),
     ).toEqual(['zvec-grep', 'statusline']);
+  });
+
+  it('skips macOS-only items on Linux and says so', async () => {
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['conveniences'],
+      projectDir: '/proj',
+      env,
+      platform: 'linux',
+    });
+
+    expect(planned.map(({ item }) => item.id)).not.toContain('stop-sound');
+    expect(p.log.info).toHaveBeenCalledWith(
+      'Skipped on linux: stop-sound: chime when Claude waits for you (darwin only)',
+    );
   });
 });
 

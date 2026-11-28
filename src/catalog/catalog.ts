@@ -160,7 +160,11 @@ export const ITEMS: readonly Item[] = [
     claudeMd: ['claude-md/1password.md'],
   },
 
-  ccToolkit('stop-sound', 'conveniences', 'stop-sound: chime when Claude waits for you'),
+  {
+    ...ccToolkit('stop-sound', 'conveniences', 'stop-sound: chime when Claude waits for you'),
+    // It plays clips with afplay, which only macOS has.
+    platforms: ['darwin'],
+  },
   {
     kind: 'files',
     id: 'statusline',

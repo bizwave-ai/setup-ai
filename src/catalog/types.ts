@@ -49,6 +49,8 @@ interface ItemBase {
   label: string;
   /** Scopes the item can be installed in; the first one is used when the chosen scope is missing. */
   scopes: readonly Scope[];
+  /** Operating systems the item works on; all when omitted. */
+  platforms?: readonly NodeJS.Platform[];
 }
 
 export interface PluginItem extends ItemBase {

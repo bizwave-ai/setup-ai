@@ -75,13 +75,28 @@ function globalTargets(item: Item, configs: readonly ConfigDir[], projectDir: st
   }
 }
 
+const supports = (item: Item, platform: NodeJS.Platform) =>
+  !item.platforms || item.platforms.includes(platform);
+
+/** Items of the chosen categories that this OS skips. */
+export function unsupportedItems(
+  categories: readonly CategoryId[],
+  platform: NodeJS.Platform = process.platform,
+): Item[] {
+  return ITEMS.filter((item) => categories.includes(item.category) && !supports(item, platform));
+}
+
 export function resolveItems(
   selection: Selection,
   projectDir: string,
   env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
 ): PlannedItem[] {
   const configs = chosenConfigDirs(selection.instances, env);
-  return ITEMS.filter((item) => selection.categories.includes(item.category)).flatMap((item) => {
+  const chosen = ITEMS.filter(
+    (item) => selection.categories.includes(item.category) && supports(item, platform),
+  );
+  return chosen.flatMap((item) => {
     const wanted: Scope = selection.global.includes(item.category) ? 'global' : 'project';
     const scope = item.scopes.includes(wanted) ? wanted : (item.scopes[0] ?? wanted);
     const forced = scope !== wanted;

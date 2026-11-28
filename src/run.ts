@@ -12,6 +12,7 @@ import {
   resolveItems,
   type Selection,
   scopeChoices,
+  unsupportedItems,
 } from './selection.ts';
 import { findConfigDirs } from './target.ts';
 
@@ -23,6 +24,7 @@ export interface RunOptions {
   instances?: readonly string[];
   projectDir: string;
   env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
 }
 
 function answered<T>(value: T): Exclude<T, symbol> {
@@ -120,12 +122,17 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   };
   if (options.interactive) selection = await ask(selection, env);
 
-  const planned = resolveItems(selection, options.projectDir, env);
+  const platform = options.platform ?? process.platform;
+  const planned = resolveItems(selection, options.projectDir, env, platform);
+  const skipped = unsupportedItems(selection.categories, platform);
   if (planned.length === 0) {
     p.outro('Nothing to set up.');
     return planned;
   }
   p.note(summary(planned, options.projectDir), 'Plan');
+  for (const item of skipped) {
+    p.log.info(`Skipped on ${platform}: ${item.label} (${item.platforms?.join(', ')} only)`);
+  }
 
   if (options.dryRun) {
     p.outro('Dry run: nothing was written.');
