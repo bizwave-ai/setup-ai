@@ -15,6 +15,8 @@ export interface Selection {
   global: readonly CategoryId[];
   /** Names of the config dirs global items go to; all of them when omitted. */
   instances?: readonly string[];
+  /** Items from a --config profile, installed whatever the categories. */
+  personal?: readonly Item[];
 }
 
 export interface PlannedItem {
@@ -99,11 +101,15 @@ export function resolveItems(
   platform: NodeJS.Platform = process.platform,
 ): PlannedItem[] {
   const configs = chosenConfigDirs(selection.instances, env);
-  const chosen = ITEMS.filter(
-    (item) => selection.categories.includes(item.category) && supports(item, platform),
-  );
+  const chosen = [
+    ...ITEMS.filter((item) => selection.categories.includes(item.category)),
+    ...(selection.personal ?? []),
+  ].filter((item) => supports(item, platform));
   return chosen.flatMap((item) => {
-    const wanted: Scope = selection.global.includes(item.category) ? 'global' : 'project';
+    const wanted: Scope =
+      item.category === 'personal' || selection.global.includes(item.category)
+        ? 'global'
+        : 'project';
     const scope = item.scopes.includes(wanted) ? wanted : (item.scopes[0] ?? wanted);
     const forced = scope !== wanted;
     const targets =

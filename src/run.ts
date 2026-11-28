@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { sep } from 'node:path';
 import * as p from '@clack/prompts';
 import { CATEGORIES } from './catalog/catalog.ts';
-import type { CategoryId } from './catalog/types.ts';
+import type { CategoryId, Item } from './catalog/types.ts';
 import { installItem, planItem } from './installers/index.ts';
 import { describeChange } from './installers/types.ts';
 import {
@@ -22,6 +22,7 @@ export interface RunOptions {
   only?: readonly CategoryId[];
   global?: readonly CategoryId[];
   instances?: readonly string[];
+  personal?: readonly Item[];
   projectDir: string;
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
@@ -60,11 +61,10 @@ async function ask(selection: Selection, env: NodeJS.ProcessEnv): Promise<Select
           }),
         );
 
+  const answers = { ...selection, categories: chosen, global: globally };
   const configs = findConfigDirs(env);
-  const anyGlobal = resolveItems({ categories: chosen, global: globally }, '', env).some(
-    ({ target }) => target.scope === 'global',
-  );
-  if (!anyGlobal || configs.length < 2) return { categories: chosen, global: globally };
+  const anyGlobal = resolveItems(answers, '', env).some(({ target }) => target.scope === 'global');
+  if (!anyGlobal || configs.length < 2) return answers;
   const instances = answered(
     await p.multiselect<string>({
       message: 'Which Claude config dirs should get the global items?',
@@ -73,7 +73,7 @@ async function ask(selection: Selection, env: NodeJS.ProcessEnv): Promise<Select
       required: true,
     }),
   );
-  return { categories: chosen, global: globally, instances };
+  return { ...answers, instances };
 }
 
 function shortener(projectDir: string): (path: string) => string {
@@ -119,6 +119,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
     categories: options.only ?? CATEGORY_IDS,
     global: options.global ?? [],
     instances: options.instances,
+    personal: options.personal,
   };
   if (options.interactive) selection = await ask(selection, env);
 

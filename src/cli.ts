@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { Command, InvalidArgumentError } from 'commander';
 import type { CategoryId } from './catalog/types.ts';
+import { loadProfile } from './profile.ts';
 import { run } from './run.ts';
 import { CATEGORY_IDS, isCategoryId } from './selection.ts';
 
@@ -21,6 +22,7 @@ interface CliOptions {
   only?: CategoryId[];
   global?: CategoryId[];
   instances?: string[];
+  config?: string;
 }
 
 const program = new Command()
@@ -39,9 +41,15 @@ const program = new Command()
     'comma-separated Claude config dirs for global items, e.g. default,work (default: all found)',
     (value: string) => value.split(',').map((name) => name.trim()),
   )
-  .action(async (options: CliOptions) => {
+  .option('--config <path>', 'JSON profile with your selections and personal items')
+  .action(async ({ config, ...options }: CliOptions) => {
+    const profile = config ? await loadProfile(config) : undefined;
     await run({
       ...options,
+      only: options.only ?? profile?.only,
+      global: options.global ?? profile?.global,
+      instances: options.instances ?? profile?.instances,
+      personal: profile?.items,
       interactive: !options.yes && Boolean(process.stdout.isTTY),
       projectDir: process.cwd(),
     });

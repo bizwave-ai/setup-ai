@@ -8,7 +8,9 @@ export type CategoryId =
   | 'code-search'
   | 'mcp-servers'
   | 'security-hooks'
-  | 'conveniences';
+  | 'conveniences'
+  /** Items from the user's --config profile; always installed, never offered as a choice. */
+  | 'personal';
 
 export interface Category {
   id: CategoryId;

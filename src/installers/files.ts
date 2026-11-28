@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import type { FilesItem, HookSpec } from '../catalog/types.ts';
 import { sectionId, updateClaudeMd } from '../claude-md.ts';
 import { writeFileAtomic } from '../fs.ts';
@@ -73,7 +73,11 @@ export class FileInstaller implements Installer<FilesItem> {
       const sections = await Promise.all(
         item.claudeMd.map(async (fragment) => ({
           id: sectionId(fragment),
-          body: await readFile(new URL(fragment, PAYLOAD_DIR), 'utf8'),
+          // Absolute paths are the user's own fragments from a --config profile.
+          body: await readFile(
+            isAbsolute(fragment) ? fragment : new URL(fragment, PAYLOAD_DIR),
+            'utf8',
+          ),
         })),
       );
       const path = join(target.dir, 'CLAUDE.md');
