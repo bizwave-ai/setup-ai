@@ -96,14 +96,14 @@ else
     account_label=""
 fi
 
-# Check reasoning effort
+# Reasoning effort: the session's own level (after /effort, the env var or a fallback) comes
+# in effort.level; settings.json only holds the default a session starts with.
 settings_path="$config_dir/settings.json"
-effort_level="medium"
-if [ -n "$CLAUDE_CODE_EFFORT_LEVEL" ]; then
+effort_level=$(echo "$input" | jq -r '.effort.level // empty' 2>/dev/null)
+if [ -z "$effort_level" ] && [ -n "$CLAUDE_CODE_EFFORT_LEVEL" ]; then
     effort_level="$CLAUDE_CODE_EFFORT_LEVEL"
-elif [ -f "$settings_path" ]; then
-    effort_val=$(jq -r '.effortLevel // empty' "$settings_path" 2>/dev/null)
-    [ -n "$effort_val" ] && effort_level="$effort_val"
+elif [ -z "$effort_level" ] && [ -f "$settings_path" ]; then
+    effort_level=$(jq -r '.effortLevel // empty' "$settings_path" 2>/dev/null)
 fi
 
 # ===== Build single-line output =====
@@ -131,13 +131,17 @@ fi
 
 out+=" ${dim}|${reset} "
 out+="${orange}${used_tokens}/${total_tokens}${reset} ${dim}(${reset}${green}${pct_used}%${reset}${dim})${reset}"
-out+=" ${dim}|${reset} "
-out+="effort: "
-case "$effort_level" in
-    low)    out+="${dim}low${reset}" ;;
-    medium) out+="${orange}med${reset}" ;;
-    *)      out+="${green}high${reset}" ;;
-esac
+# Absent when the model has no effort parameter, so the segment is left out.
+if [ -n "$effort_level" ]; then
+    out+=" ${dim}|${reset} "
+    out+="effort: "
+    case "$effort_level" in
+        low)    out+="${dim}low${reset}" ;;
+        medium) out+="${orange}med${reset}" ;;
+        high)   out+="${green}high${reset}" ;;
+        *)      out+="${red}${effort_level}${reset}" ;;
+    esac
+fi
 
 # ===== Cross-platform OAuth token resolution (from statusline.sh) =====
 # Tries credential sources in order: env var → macOS Keychain → Linux creds file → GNOME Keyring
