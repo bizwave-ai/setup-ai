@@ -3,6 +3,7 @@ import {
   copyFile,
   mkdir,
   readFile,
+  realpath,
   rename,
   stat,
   unlink,
@@ -23,15 +24,26 @@ export async function readIfExists(path: string): Promise<Buffer | undefined> {
   }
 }
 
+/** A rename onto a symlink replaces the link, so writes go to the file it points to. */
+async function resolveLink(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return path;
+    throw error;
+  }
+}
+
 /**
  * Writes through a temp file and a rename, so an interrupted run never leaves a
  * half-written file; a file with other content is backed up first.
  */
 export async function writeFileAtomic(
-  path: string,
+  linkOrPath: string,
   content: string | Buffer,
   mode?: number,
 ): Promise<WriteResult> {
+  const path = await resolveLink(linkOrPath);
   const next = typeof content === 'string' ? Buffer.from(content) : content;
   const current = await readIfExists(path);
 
