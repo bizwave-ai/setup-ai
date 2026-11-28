@@ -1,7 +1,10 @@
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import * as p from '@clack/prompts';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { run } from './run.ts';
-import { resolveItems, scopeChoices } from './selection.ts';
+import { CATEGORY_IDS, resolveItems, scopeChoices } from './selection.ts';
 
 vi.mock('@clack/prompts', () => ({
   intro: vi.fn(),
@@ -13,7 +16,7 @@ vi.mock('@clack/prompts', () => ({
   confirm: vi.fn(),
 }));
 
-const env = { CLAUDE_CONFIG_DIR: '/cfg' };
+const env = { CLAUDE_CONFIG_DIR: '/cfg', HOME: '/no-home' };
 
 describe('run', () => {
   it('plans every category for the project without prompting when not interactive', async () => {
@@ -48,6 +51,63 @@ describe('resolveItems', () => {
 
     expect(zg).toMatchObject({ item: { id: 'zvec-grep' }, forced: true });
     expect(zg?.target.scope).toBe('global');
+  });
+
+  describe('with ccs instances', () => {
+    let home: string;
+
+    beforeEach(async () => {
+      home = await mkdtemp(join(tmpdir(), 'setup-ai-home-'));
+      const shared = join(home, '.claude');
+      await mkdir(shared);
+      await writeFile(join(shared, 'settings.json'), '{}');
+      for (const name of ['personal', 'work']) {
+        const dir = join(home, '.ccs/instances', name);
+        await mkdir(dir, { recursive: true });
+        await symlink(join(shared, 'settings.json'), join(dir, 'settings.json'));
+      }
+      await mkdir(join(home, '.ccs/instances/solo'));
+      await mkdir(join(home, '.ccs/instances/.locks'));
+    });
+
+    afterEach(() => rm(home, { recursive: true, force: true }));
+
+    const plan = (instances?: string[]) =>
+      resolveItems(
+        { categories: ['security-hooks', 'engineering-plugins'], global: CATEGORY_IDS, instances },
+        '/proj',
+        { HOME: home },
+      ).filter(({ item }) => item.id === 'security-hooks' || item.id === 'fd3');
+
+    it('writes files once per real dir and installs plugins in every config dir', async () => {
+      const real = await realpath(home);
+
+      expect(
+        plan().map(({ item, target }) => [item.id, target.name ?? target.dir, target.env]),
+      ).toEqual([
+        ['fd3', 'default', { CLAUDE_CONFIG_DIR: undefined }],
+        ['fd3', 'personal', { CLAUDE_CONFIG_DIR: join(home, '.ccs/instances/personal') }],
+        ['fd3', 'solo', { CLAUDE_CONFIG_DIR: join(home, '.ccs/instances/solo') }],
+        ['fd3', 'work', { CLAUDE_CONFIG_DIR: join(home, '.ccs/instances/work') }],
+        ['security-hooks', join(real, '.claude'), { CLAUDE_CONFIG_DIR: undefined }],
+        [
+          'security-hooks',
+          join(home, '.ccs/instances/solo'),
+          { CLAUDE_CONFIG_DIR: join(home, '.ccs/instances/solo') },
+        ],
+      ]);
+    });
+
+    it('limits global items to the chosen config dirs', () => {
+      expect(plan(['work']).map(({ target }) => target.env.CLAUDE_CONFIG_DIR)).toEqual([
+        join(home, '.ccs/instances/work'),
+        join(home, '.ccs/instances/work'),
+      ]);
+    });
+
+    it('rejects an unknown config dir', () => {
+      expect(() => plan(['nope'])).toThrow('unknown config dir nope; found default, personal');
+    });
   });
 });
 

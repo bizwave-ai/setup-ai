@@ -5,13 +5,22 @@ import { CATEGORIES } from './catalog/catalog.ts';
 import type { CategoryId } from './catalog/types.ts';
 import { installItem, planItem } from './installers/index.ts';
 import { describeChange } from './installers/types.ts';
-import { CATEGORY_IDS, type PlannedItem, resolveItems, scopeChoices } from './selection.ts';
+import {
+  CATEGORY_IDS,
+  chosenConfigDirs,
+  type PlannedItem,
+  resolveItems,
+  type Selection,
+  scopeChoices,
+} from './selection.ts';
+import { findConfigDirs } from './target.ts';
 
 export interface RunOptions {
   interactive: boolean;
   dryRun: boolean;
   only?: readonly CategoryId[];
   global?: readonly CategoryId[];
+  instances?: readonly string[];
   projectDir: string;
   env?: NodeJS.ProcessEnv;
 }
@@ -26,30 +35,43 @@ function answered<T>(value: T): Exclude<T, symbol> {
 
 const labelOf = (id: CategoryId) => CATEGORIES.find((c) => c.id === id)?.label ?? id;
 
-async function ask(
-  categories: readonly CategoryId[],
-  global: readonly CategoryId[],
-): Promise<{ categories: CategoryId[]; global: CategoryId[] }> {
+async function ask(selection: Selection, env: NodeJS.ProcessEnv): Promise<Selection> {
   const chosen = answered(
     await p.multiselect<CategoryId>({
       message: 'What should be set up?',
       options: CATEGORIES.map((c) => ({ value: c.id, label: c.label, hint: c.hint })),
-      initialValues: categories,
+      initialValues: [...selection.categories],
       required: true,
     }),
   );
 
   const choices = scopeChoices(chosen);
-  if (choices.length === 0) return { categories: chosen, global: [] };
-  const globally = answered(
-    await p.multiselect<CategoryId>({
-      message: 'Which of them should be installed globally? The rest goes to this project.',
-      options: choices.map((id) => ({ value: id, label: labelOf(id) })),
-      initialValues: global.filter((id) => choices.includes(id)),
-      required: false,
+  const globally =
+    choices.length === 0
+      ? []
+      : answered(
+          await p.multiselect<CategoryId>({
+            message: 'Which of them should be installed globally? The rest goes to this project.',
+            options: choices.map((id) => ({ value: id, label: labelOf(id) })),
+            initialValues: selection.global.filter((id) => choices.includes(id)),
+            required: false,
+          }),
+        );
+
+  const configs = findConfigDirs(env);
+  const anyGlobal = resolveItems({ categories: chosen, global: globally }, '', env).some(
+    ({ target }) => target.scope === 'global',
+  );
+  if (!anyGlobal || configs.length < 2) return { categories: chosen, global: globally };
+  const instances = answered(
+    await p.multiselect<string>({
+      message: 'Which Claude config dirs should get the global items?',
+      options: configs.map((c) => ({ value: c.name, label: c.name, hint: c.dir })),
+      initialValues: chosenConfigDirs(selection.instances, env).map((c) => c.name),
+      required: true,
     }),
   );
-  return { categories: chosen, global: globally };
+  return { categories: chosen, global: globally, instances };
 }
 
 function shortener(projectDir: string): (path: string) => string {
@@ -65,7 +87,8 @@ function summary(planned: readonly PlannedItem[], projectDir: string): string {
   const shorten = shortener(projectDir);
   return planned
     .map(({ item, target, forced }) => {
-      const scope = `${target.scope}${forced ? ', the only scope it supports' : ''}`;
+      const where = target.name ? `${target.scope}: ${target.name}` : target.scope;
+      const scope = `${where}${forced ? ', the only scope it supports' : ''}`;
       const changes = planItem(item, target).map(
         (change) => `    ${describeChange(change, shorten)}`,
       );
@@ -89,10 +112,15 @@ function plainLog(
 export async function run(options: RunOptions): Promise<PlannedItem[]> {
   p.intro('setup-ai');
 
-  let selection = { categories: options.only ?? CATEGORY_IDS, global: options.global ?? [] };
-  if (options.interactive) selection = await ask(selection.categories, selection.global);
+  const env = options.env ?? process.env;
+  let selection: Selection = {
+    categories: options.only ?? CATEGORY_IDS,
+    global: options.global ?? [],
+    instances: options.instances,
+  };
+  if (options.interactive) selection = await ask(selection, env);
 
-  const planned = resolveItems(selection, options.projectDir, options.env);
+  const planned = resolveItems(selection, options.projectDir, env);
   if (planned.length === 0) {
     p.outro('Nothing to set up.');
     return planned;
@@ -115,7 +143,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   const failed: string[] = [];
   for (const { item, target } of planned) {
     if (abort.signal.aborted) break;
-    const title = `${item.label} (${target.scope})`;
+    const title = `${item.label} (${target.name ? `${target.scope}: ${target.name}` : target.scope})`;
     const log = options.interactive ? p.taskLog({ title }) : plainLog(title);
     try {
       await installItem(item, target, {
@@ -124,7 +152,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
       });
       log.success(item.label);
     } catch (error) {
-      failed.push(item.label);
+      failed.push(target.name ? `${item.label} (${target.name})` : item.label);
       log.error(`${item.label}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }

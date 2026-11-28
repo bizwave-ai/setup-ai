@@ -1,11 +1,20 @@
 import { CATEGORIES, ITEMS } from './catalog/catalog.ts';
 import type { CategoryId, Item, Scope } from './catalog/types.ts';
-import { resolveTarget, type Target } from './target.ts';
+import {
+  type ConfigDir,
+  filesDir,
+  findConfigDirs,
+  globalTarget,
+  resolveTarget,
+  type Target,
+} from './target.ts';
 
 export interface Selection {
   categories: readonly CategoryId[];
   /** Categories to install globally; the rest go to the project. */
   global: readonly CategoryId[];
+  /** Names of the config dirs global items go to; all of them when omitted. */
+  instances?: readonly string[];
 }
 
 export interface PlannedItem {
@@ -28,14 +37,58 @@ export function scopeChoices(categories: readonly CategoryId[]): CategoryId[] {
   );
 }
 
+export function chosenConfigDirs(
+  instances: readonly string[] | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): ConfigDir[] {
+  const all = findConfigDirs(env);
+  if (!instances) return all;
+  const unknown = instances.filter((name) => !all.some((config) => config.name === name));
+  if (unknown.length > 0) {
+    throw new Error(
+      `unknown config dir ${unknown.join(', ')}; found ${all.map((c) => c.name).join(', ')}`,
+    );
+  }
+  return all.filter((config) => instances.includes(config.name));
+}
+
+/**
+ * Plugins live in each config dir; files are written once per real dir; a tool is installed
+ * once for the machine.
+ */
+function globalTargets(item: Item, configs: readonly ConfigDir[], projectDir: string): Target[] {
+  switch (item.kind) {
+    case 'plugin':
+      return configs.map((config) => globalTarget(config, projectDir));
+    case 'installer':
+      return configs.slice(0, 1).map((config) => globalTarget(config, projectDir));
+    case 'files': {
+      const dirs = new Set(configs.map((config) => filesDir(config.dir)));
+      return configs
+        .filter((config) => dirs.delete(filesDir(config.dir)))
+        .map((config) => ({
+          ...globalTarget(config, projectDir),
+          dir: filesDir(config.dir),
+          name: undefined,
+        }));
+    }
+  }
+}
+
 export function resolveItems(
   selection: Selection,
   projectDir: string,
   env: NodeJS.ProcessEnv = process.env,
 ): PlannedItem[] {
-  return ITEMS.filter((item) => selection.categories.includes(item.category)).map((item) => {
+  const configs = chosenConfigDirs(selection.instances, env);
+  return ITEMS.filter((item) => selection.categories.includes(item.category)).flatMap((item) => {
     const wanted: Scope = selection.global.includes(item.category) ? 'global' : 'project';
     const scope = item.scopes.includes(wanted) ? wanted : (item.scopes[0] ?? wanted);
-    return { item, target: resolveTarget(scope, projectDir, env), forced: scope !== wanted };
+    const forced = scope !== wanted;
+    const targets =
+      scope === 'global'
+        ? globalTargets(item, configs, projectDir)
+        : [resolveTarget('project', projectDir, env)];
+    return targets.map((target) => ({ item, target, forced }));
   });
 }

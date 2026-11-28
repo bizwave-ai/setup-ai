@@ -20,6 +20,7 @@ interface CliOptions {
   dryRun: boolean;
   only?: CategoryId[];
   global?: CategoryId[];
+  instances?: string[];
 }
 
 const program = new Command()
@@ -33,6 +34,11 @@ const program = new Command()
     categoryList,
   )
   .option('--global <categories>', 'comma-separated categories to install globally', categoryList)
+  .option(
+    '--instances <names>',
+    'comma-separated Claude config dirs for global items, e.g. default,work (default: all found)',
+    (value: string) => value.split(',').map((name) => name.trim()),
+  )
   .action(async (options: CliOptions) => {
     await run({
       ...options,

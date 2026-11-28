@@ -36,8 +36,11 @@ function installPlugin(item: PluginItem, target: Target): Command {
   return { cmd: 'claude', args: ['plugin', 'install', id, '--scope', claudeScope(target)] };
 }
 
-async function listJson<T>(subcommand: string[], cwd: string): Promise<T[]> {
-  const stdout = await capture({ cmd: 'claude', args: ['plugin', ...subcommand, '--json'] }, cwd);
+async function listJson<T>(subcommand: string[], target: Target): Promise<T[]> {
+  const stdout = await capture(
+    { cmd: 'claude', args: ['plugin', ...subcommand, '--json'] },
+    { cwd: target.projectDir, env: target.env },
+  );
   return JSON.parse(stdout) as T[];
 }
 
@@ -60,20 +63,20 @@ export class PluginInstaller implements Installer<PluginItem> {
   }
 
   async install(item: PluginItem, target: Target, { log, signal }: InstallContext): Promise<void> {
-    const cwd = target.projectDir;
-    const run = (command: Command) => exec(command, { cwd, signal, onLine: log });
+    const run = (command: Command) =>
+      exec(command, { cwd: target.projectDir, env: target.env, signal, onLine: log });
 
     // A project declares its marketplace in its own settings, so a user-level one is not enough.
     const marketplaceReady =
       target.scope === 'global'
-        ? (await listJson<KnownMarketplace>(['marketplace', 'list'], cwd)).some(
+        ? (await listJson<KnownMarketplace>(['marketplace', 'list'], target)).some(
             (m) => m.name === item.marketplace.name,
           )
         : await projectDeclares(item.marketplace.name, target);
     if (marketplaceReady) log(`marketplace ${item.marketplace.name} already added`);
     else await run(addMarketplace(item, target));
 
-    const installed = await listJson<InstalledPlugin>(['list'], cwd);
+    const installed = await listJson<InstalledPlugin>(['list'], target);
     const id = `${item.plugin}@${item.marketplace.name}`;
     const present = installed.some(
       (p) =>
