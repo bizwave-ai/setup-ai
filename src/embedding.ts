@@ -48,20 +48,20 @@ export function detectMachine(): Machine {
 
 const prefersGpu = (model: string) => /embeddinggemma|qwen3-embedding/.test(model);
 
-export function deviceFor(model: string, machine: Machine): string | undefined {
-  return prefersGpu(model) && machine.platform === 'darwin' && machine.arch === 'arm64'
-    ? 'metal'
-    : undefined;
+const isAppleSilicon = (machine: Machine) =>
+  machine.platform === 'darwin' && machine.arch === 'arm64';
+
+export function embeddingChoiceFor(model: string, machine: Machine): EmbeddingChoice {
+  return { model, device: prefersGpu(model) && isAppleSilicon(machine) ? 'metal' : undefined };
 }
 
 /** Thresholds are rough: llama-cpp models on a CPU need spare RAM and cores to build in reasonable time. */
 export function recommendModel(machine: Machine, multilingual: boolean): Recommendation {
   const pick = (model: string, why: string): Recommendation => ({
-    model,
-    device: deviceFor(model, machine),
+    ...embeddingChoiceFor(model, machine),
     why,
   });
-  if (machine.platform === 'darwin' && machine.arch === 'arm64') {
+  if (isAppleSilicon(machine)) {
     return pick('local/embeddinggemma-300m', 'Apple Silicon runs Gemma on the GPU');
   }
   if (machine.memoryGb < 2) {

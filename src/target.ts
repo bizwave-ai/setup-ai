@@ -46,13 +46,7 @@ export function findConfigDirs(env: NodeJS.ProcessEnv = process.env): ConfigDir[
   const home = homeOf(env);
   const dirs: ConfigDir[] = [];
   if (env.CLAUDE_CONFIG_DIR) {
-    const dir = env.CLAUDE_CONFIG_DIR;
-    dirs.push({
-      name: basename(dir),
-      dir,
-      env: { CLAUDE_CONFIG_DIR: dir },
-      userState: join(dir, '.claude.json'),
-    });
+    dirs.push(namedConfigDir(basename(env.CLAUDE_CONFIG_DIR), env.CLAUDE_CONFIG_DIR));
   } else {
     dirs.push({
       name: 'default',
@@ -68,14 +62,13 @@ export function findConfigDirs(env: NodeJS.ProcessEnv = process.env): ConfigDir[
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
     const dir = join(instances, entry.name);
     if (dirs.some((known) => sameDir(known.dir, dir))) continue;
-    dirs.push({
-      name: entry.name,
-      dir,
-      env: { CLAUDE_CONFIG_DIR: dir },
-      userState: join(dir, '.claude.json'),
-    });
+    dirs.push(namedConfigDir(entry.name, dir));
   }
   return dirs;
+}
+
+function namedConfigDir(name: string, dir: string): ConfigDir {
+  return { name, dir, env: { CLAUDE_CONFIG_DIR: dir }, userState: join(dir, '.claude.json') };
 }
 
 /**

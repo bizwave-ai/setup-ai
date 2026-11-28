@@ -7,9 +7,9 @@ import { CATEGORIES } from './catalog/catalog.ts';
 import type { CategoryId, FilesItem, Item } from './catalog/types.ts';
 import {
   detectMachine,
-  deviceFor,
   EMBEDDING_MODELS,
   type EmbeddingChoice,
+  embeddingChoiceFor,
   type Machine,
   recommendModel,
   setModelCommand,
@@ -26,7 +26,7 @@ import {
   scopeChoices,
   unsupportedItems,
 } from './selection.ts';
-import { findConfigDirs } from './target.ts';
+import { findConfigDirs, type Target } from './target.ts';
 
 export interface RunOptions {
   interactive: boolean;
@@ -105,7 +105,7 @@ function personalSection(path: string): FilesItem {
 
 async function chooseEmbedding(options: RunOptions, machine: Machine): Promise<EmbeddingChoice> {
   if (options.embedding) {
-    return { model: options.embedding, device: deviceFor(options.embedding, machine) };
+    return embeddingChoiceFor(options.embedding, machine);
   }
   if (!options.interactive) {
     // Assumes non-English text, so a quiet run never picks an English-only model on a roomy machine.
@@ -130,7 +130,7 @@ async function chooseEmbedding(options: RunOptions, machine: Machine): Promise<E
       initialValue: recommended.model,
     }),
   );
-  return { model, device: deviceFor(model, machine) };
+  return embeddingChoiceFor(model, machine);
 }
 
 function answered<T>(value: T): Exclude<T, symbol> {
@@ -190,12 +190,14 @@ function shortener(projectDir: string): (path: string) => string {
   };
 }
 
+const targetLabel = (target: Target) =>
+  target.name ? `${target.scope}: ${target.name}` : target.scope;
+
 function summary(planned: readonly PlannedItem[], projectDir: string): string {
   const shorten = shortener(projectDir);
   return planned
     .map(({ item, target, forced }) => {
-      const where = target.name ? `${target.scope}: ${target.name}` : target.scope;
-      const scope = `${where}${forced ? ', the only scope it supports' : ''}`;
+      const scope = `${targetLabel(target)}${forced ? ', the only scope it supports' : ''}`;
       const changes = planItem(item, target).map(
         (change) => `    ${describeChange(change, shorten)}`,
       );
@@ -281,7 +283,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   const failed: string[] = [];
   for (const { item, target } of planned) {
     if (abort.signal.aborted) break;
-    const title = `${item.label} (${target.name ? `${target.scope}: ${target.name}` : target.scope})`;
+    const title = `${item.label} (${targetLabel(target)})`;
     const log = options.interactive ? p.taskLog({ title }) : plainLog(title);
     try {
       await installItem(item, target, {
@@ -290,7 +292,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
       });
       log.success(item.label);
     } catch (error) {
-      failed.push(target.name ? `${item.label} (${target.name})` : item.label);
+      failed.push(title);
       log.error(`${item.label}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }

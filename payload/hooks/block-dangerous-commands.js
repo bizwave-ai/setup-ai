@@ -24,18 +24,19 @@ const path = require('path');
 
 const SAFETY_LEVEL = 'high';
 const RM = /(?:^\s*|[;&|(`\n{]\s*|\b(?:then|do|else|sudo|xargs|command|exec|nohup|time|env|doas)\s+|\b(?:ba|z)?sh\s+-c\s+["']\s*)(?:\S*\/|\\)?rm/.source;
+const RM_ARGS = RM + /\s+([^\s;&|]+\s+)*/.source;
 
 const PATTERNS = [
   // CRITICAL - Catastrophic, unrecoverable
   // RM: `rm` only in command position, so `docker run --rm …` never matches; its arguments
   // stay inside one command, so a later `< /dev/null` or `| /usr/bin/grep` is not a target.
-  { level: 'critical', id: 'rm-home',          regex: new RegExp(RM + /\s+([^\s;&|]+\s+)*["']?~\/?["']?(\s|$|[;&|])/.source),        reason: 'rm targeting home directory' },
-  { level: 'critical', id: 'rm-home-var',      regex: new RegExp(RM + /\s+([^\s;&|]+\s+)*["']?\$HOME["']?(\s|$|[;&|])/.source),      reason: 'rm targeting $HOME' },
-  { level: 'critical', id: 'rm-home-trailing', regex: new RegExp(RM + /\s+([^\s;&|]+\s+)+["']?(~\/?|\$HOME)["']?(\s*$|[;&|])/.source),   reason: 'rm with trailing ~/ or $HOME' },
-  { level: 'critical', id: 'rm-root',          regex: new RegExp(RM + /\s+([^\s;&|]+\s+)*\/(\*|\s|$|[;&|])/.source),                 reason: 'rm targeting root filesystem' },
+  { level: 'critical', id: 'rm-home',          regex: new RegExp(RM_ARGS + /["']?~\/?["']?(\s|$|[;&|])/.source),                     reason: 'rm targeting home directory' },
+  { level: 'critical', id: 'rm-home-var',      regex: new RegExp(RM_ARGS + /["']?\$HOME["']?(\s|$|[;&|])/.source),                   reason: 'rm targeting $HOME' },
+  { level: 'critical', id: 'rm-home-trailing', regex: new RegExp(RM_ARGS + /[^\s;&|]+\s+["']?(~\/?|\$HOME)["']?(\s*$|[;&|])/.source),  reason: 'rm with trailing ~/ or $HOME' },
+  { level: 'critical', id: 'rm-root',          regex: new RegExp(RM_ARGS + /\/(\*|\s|$|[;&|])/.source),                              reason: 'rm targeting root filesystem' },
   // /var/folders is the per-user macOS temp dir that mktemp uses.
-  { level: 'critical', id: 'rm-system',        regex: new RegExp(RM + /\s+([^\s;&|]+\s+)*\/(etc|usr|var(?!\/folders)|bin|sbin|lib|boot|dev|proc|sys)(\/|\s|$)/.source), reason: 'rm targeting system directory' },
-  { level: 'critical', id: 'rm-cwd',           regex: new RegExp(RM + /\s+([^\s;&|]+\s+)*(\.\/?|\*|\.\/\*)(\s|$|[;&|])/.source),     reason: 'rm deleting current directory contents' },
+  { level: 'critical', id: 'rm-system',        regex: new RegExp(RM_ARGS + /\/(etc|usr|var(?!\/folders)|bin|sbin|lib|boot|dev|proc|sys)(\/|\s|$)/.source), reason: 'rm targeting system directory' },
+  { level: 'critical', id: 'rm-cwd',           regex: new RegExp(RM_ARGS + /(\.\/?|\*|\.\/\*)(\s|$|[;&|])/.source),                  reason: 'rm deleting current directory contents' },
   { level: 'critical', id: 'dd-disk',          regex: /\bdd\b.+of=\/dev\/(sd[a-z]|nvme|hd[a-z]|vd[a-z]|xvd[a-z])/,         reason: 'dd writing to disk device' },
   { level: 'critical', id: 'mkfs',             regex: /\bmkfs(\.\w+)?\s+\/dev\/(sd[a-z]|nvme|hd[a-z]|vd[a-z])/,            reason: 'mkfs formatting disk' },
   { level: 'critical', id: 'fork-bomb',        regex: /:\(\)\s*\{.*:\s*\|\s*:.*&/,                                         reason: 'fork bomb detected' },
