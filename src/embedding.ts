@@ -46,10 +46,10 @@ export function detectMachine(): Machine {
   };
 }
 
-const needsGpu = (model: string) => /embeddinggemma|qwen3-embedding/.test(model);
+const prefersGpu = (model: string) => /embeddinggemma|qwen3-embedding/.test(model);
 
 export function deviceFor(model: string, machine: Machine): string | undefined {
-  return needsGpu(model) && machine.platform === 'darwin' && machine.arch === 'arm64'
+  return prefersGpu(model) && machine.platform === 'darwin' && machine.arch === 'arm64'
     ? 'metal'
     : undefined;
 }

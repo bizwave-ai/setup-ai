@@ -11,7 +11,7 @@ export interface Turn {
   section?: string;
 }
 
-export const TURN_SCHEMA = {
+const TURN_SCHEMA = {
   type: 'object',
   properties: {
     status: { type: 'string', enum: ['ask', 'done'] },

@@ -74,14 +74,13 @@ function globalTargets(item: Item, configs: readonly ConfigDir[], projectDir: st
         dir: filesDir(config.dir),
       }));
     case 'files': {
-      const dirs = new Set(configs.map((config) => filesDir(config.dir)));
-      return configs
-        .filter((config) => dirs.delete(filesDir(config.dir)))
-        .map((config) => ({
-          ...globalTarget(config, projectDir),
-          dir: filesDir(config.dir),
-          name: undefined,
-        }));
+      const unseen = new Set(configs.map((config) => filesDir(config.dir)));
+      const firstPerFilesDir = configs.filter((config) => unseen.delete(filesDir(config.dir)));
+      return firstPerFilesDir.map((config) => ({
+        ...globalTarget(config, projectDir),
+        dir: filesDir(config.dir),
+        name: undefined,
+      }));
     }
   }
 }

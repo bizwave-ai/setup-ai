@@ -73,7 +73,7 @@ describe('run with a personal section', () => {
 
 describe('run with code search', () => {
   const small = { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 } as const;
-  const zvecChanges = (planned: Awaited<ReturnType<typeof run>>) => {
+  const zvecPostInstall = (planned: Awaited<ReturnType<typeof run>>) => {
     const zg = planned.find(({ item }) => item.id === 'zvec-grep');
     return zg?.item.kind === 'installer' ? zg.item.postInstall : undefined;
   };
@@ -88,7 +88,7 @@ describe('run with code search', () => {
       machine: small,
     });
 
-    expect(zvecChanges(planned)?.[0]?.args).toContain('local/potion-multilingual-128m');
+    expect(zvecPostInstall(planned)?.[0]?.args).toContain('local/potion-multilingual-128m');
   });
 
   it('uses the given model', async () => {
@@ -102,7 +102,7 @@ describe('run with code search', () => {
       machine: small,
     });
 
-    expect(zvecChanges(planned)?.[0]?.args).toContain('local/qwen3-embedding-0.6b');
+    expect(zvecPostInstall(planned)?.[0]?.args).toContain('local/qwen3-embedding-0.6b');
   });
 });
 
