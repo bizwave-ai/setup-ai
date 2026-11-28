@@ -1,7 +1,15 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { ALL_AGENTS } from './catalog/catalog.ts';
-import type { Agent, CategoryId, Item, McpItem, McpServer, SkillItem } from './catalog/types.ts';
+import type {
+  Agent,
+  CategoryId,
+  Item,
+  McpItem,
+  McpServer,
+  PluginItem,
+  SkillItem,
+} from './catalog/types.ts';
 import { CATEGORY_IDS, isCategoryId } from './selection.ts';
 
 /** A user's own selections and items, kept outside this repo. */
@@ -20,6 +28,7 @@ interface ProfileFile {
   embedding?: unknown;
   mcpServers?: unknown;
   skills?: unknown;
+  plugins?: unknown;
 }
 
 function fail(path: string, message: string): never {
@@ -69,9 +78,14 @@ function checkHeaders(path: string, server: string, headers: unknown): void {
   }
 }
 
-function agentList(path: string, what: string, value: unknown): readonly Agent[] {
+function agentList(
+  path: string,
+  what: string,
+  value: unknown,
+  fallback: readonly Agent[] = ALL_AGENTS,
+): readonly Agent[] {
   const names = strings(path, `${what}: agents`, value);
-  if (!names) return ALL_AGENTS;
+  if (!names) return fallback;
   const unknown = names.filter((name) => !(ALL_AGENTS as readonly string[]).includes(name));
   if (unknown.length > 0) {
     fail(
@@ -123,12 +137,37 @@ export function parseProfile(raw: string, path: string): Profile {
     };
   });
 
+  const plugins: PluginItem[] = list(path, 'plugins', data.plugins).map((entry) => {
+    const { name, source } = (entry.marketplace ?? {}) as { name?: unknown; source?: unknown };
+    if (
+      typeof entry.plugin !== 'string' ||
+      typeof name !== 'string' ||
+      typeof source !== 'string'
+    ) {
+      fail(path, 'every plugin needs a plugin name and a marketplace with a name and a source');
+    }
+    const id = `${entry.plugin}@${name}`;
+    const agents = agentList(path, `plugin ${id}`, entry.agents, ['claude', 'omp']);
+    if (agents.includes('codex')) {
+      fail(path, `plugin ${id}: Codex plugins are not supported; leave codex out of agents`);
+    }
+    return {
+      ...personal,
+      kind: 'plugin',
+      id: `plugin-${id}`,
+      label: `Plugin ${id}`,
+      agents,
+      plugin: entry.plugin,
+      marketplace: { name, source },
+    };
+  });
+
   return {
     only: categories(path, 'only', data.only),
     global: categories(path, 'global', data.global),
     instances: strings(path, 'instances', data.instances),
     embedding: text(path, 'embedding', data.embedding),
-    items: [...servers, ...skills],
+    items: [...servers, ...skills, ...plugins],
   };
 }
 

@@ -80,6 +80,39 @@ describe('PluginInstaller', () => {
   });
 });
 
+describe('PluginInstaller for oh-my-pi', () => {
+  const omp = { ...global, agent: 'omp' as const, env: {} };
+  const ompListing = (marketplaces: string, plugins: object[]) =>
+    vi
+      .mocked(capture)
+      .mockImplementation(async ({ args }) =>
+        args.includes('marketplace')
+          ? marketplaces
+          : JSON.stringify({ npm: [], marketplace: plugins }),
+      );
+
+  it('adds the marketplace and installs the plugin for the user', async () => {
+    ompListing('No marketplaces configured\n', []);
+
+    await new PluginInstaller().install(plugin, omp, { log });
+
+    expect(vi.mocked(exec).mock.calls.map(([c]) => [c.cmd, ...c.args].join(' '))).toEqual([
+      'omp plugin marketplace add grixu/cc-toolkit',
+      'omp plugin install --scope user fd3@cc-toolkit',
+    ]);
+  });
+
+  it('skips what omp already has, since it fails on a repeat', async () => {
+    ompListing('Configured Marketplaces:\n\n  cc-toolkit  grixu/cc-toolkit\n', [
+      { id: 'fd3@cc-toolkit', scope: 'user' },
+    ]);
+
+    await new PluginInstaller().install(plugin, omp, { log });
+
+    expect(exec).not.toHaveBeenCalled();
+  });
+});
+
 describe('ExternalInstaller', () => {
   it('installs a tool that is missing', async () => {
     vi.mocked(capture).mockRejectedValue(new Error('ENOENT'));

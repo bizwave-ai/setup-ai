@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as p from '@clack/prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseProfile } from './profile.ts';
 import { run } from './run.ts';
 import { CATEGORY_IDS, resolveItems, scopeChoices } from './selection.ts';
 import { findConfigDirs } from './target.ts';
@@ -260,6 +261,27 @@ describe('resolveItems', () => {
         ['claude', await realpath(join(home, '.claude')), 'default'],
         ['codex', join(home, '.agents'), 'codex, omp'],
       ]);
+    });
+
+    it('gives oh-my-pi a profile plugin but none of the catalog plugins', async () => {
+      await mkdir(join(home, '.omp/agent'), { recursive: true });
+      const { items } = parseProfile(
+        JSON.stringify({ plugins: [{ plugin: 'p', marketplace: { name: 'm', source: 'o/r' } }] }),
+        '/profile.json',
+      );
+
+      const ids = resolveItems(
+        {
+          categories: ['engineering-plugins'],
+          global: CATEGORY_IDS,
+          instances: ['omp'],
+          personal: items,
+        },
+        '/proj',
+        { HOME: home },
+      ).map(({ item, target }) => [item.id, target.agent]);
+
+      expect(ids).toEqual([['plugin-p@m', 'omp']]);
     });
 
     it('leaves out Codex and oh-my-pi when their dirs are missing', () => {

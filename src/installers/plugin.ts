@@ -19,7 +19,12 @@ function claudeScope(target: Target): 'user' | 'project' {
   return target.scope === 'global' ? 'user' : 'project';
 }
 
+const pluginId = (item: PluginItem) => `${item.plugin}@${item.marketplace.name}`;
+
 function addMarketplace(item: PluginItem, target: Target): Command {
+  if (target.agent === 'omp') {
+    return { cmd: 'omp', args: ['plugin', 'marketplace', 'add', item.marketplace.source] };
+  }
   const args = [
     'plugin',
     'marketplace',
@@ -32,8 +37,37 @@ function addMarketplace(item: PluginItem, target: Target): Command {
 }
 
 function installPlugin(item: PluginItem, target: Target): Command {
-  const id = `${item.plugin}@${item.marketplace.name}`;
-  return { cmd: 'claude', args: ['plugin', 'install', id, '--scope', claudeScope(target)] };
+  if (target.agent === 'omp') {
+    return { cmd: 'omp', args: ['plugin', 'install', '--scope', 'user', pluginId(item)] };
+  }
+  return {
+    cmd: 'claude',
+    args: ['plugin', 'install', pluginId(item), '--scope', claudeScope(target)],
+  };
+}
+
+/** omp fails on a repeated add or install, so both are looked up first. */
+async function installOmp(item: PluginItem, target: Target, ctx: InstallContext): Promise<void> {
+  const options = { cwd: target.projectDir, env: target.env };
+  const run = (command: Command) =>
+    exec(command, { ...options, signal: ctx.signal, onLine: ctx.log });
+
+  // `marketplace list` has no JSON output: rows are `  <name>  <source>`.
+  const listed = await capture({ cmd: 'omp', args: ['plugin', 'marketplace', 'list'] }, options);
+  const name = item.marketplace.name;
+  if (listed.split('\n').some((row) => row.trim().split(/\s+/)[0] === name)) {
+    ctx.log(`marketplace ${name} already added`);
+  } else {
+    await run(addMarketplace(item, target));
+  }
+
+  const plugins = await capture({ cmd: 'omp', args: ['plugin', 'list', '--json'] }, options);
+  const installed = (JSON.parse(plugins) as { marketplace?: InstalledPlugin[] }).marketplace ?? [];
+  if (installed.some((p) => p.id === pluginId(item) && p.scope === 'user')) {
+    ctx.log(`${pluginId(item)} already installed`);
+  } else {
+    await run(installPlugin(item, target));
+  }
 }
 
 async function listJson<T>(subcommand: string[], target: Target): Promise<T[]> {
@@ -62,7 +96,9 @@ export class PluginInstaller implements Installer<PluginItem> {
     }));
   }
 
-  async install(item: PluginItem, target: Target, { log, signal }: InstallContext): Promise<void> {
+  async install(item: PluginItem, target: Target, ctx: InstallContext): Promise<void> {
+    if (target.agent === 'omp') return installOmp(item, target, ctx);
+    const { log, signal } = ctx;
     const run = (command: Command) =>
       exec(command, { cwd: target.projectDir, env: target.env, signal, onLine: log });
 
@@ -77,7 +113,7 @@ export class PluginInstaller implements Installer<PluginItem> {
     else await run(addMarketplace(item, target));
 
     const installed = await listJson<InstalledPlugin>(['list'], target);
-    const id = `${item.plugin}@${item.marketplace.name}`;
+    const id = pluginId(item);
     const present = installed.some(
       (p) =>
         p.id === id &&

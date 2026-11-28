@@ -86,6 +86,35 @@ describe('parseProfile', () => {
     );
   });
 
+  it('sends a profile plugin to Claude and oh-my-pi unless it names its agents', () => {
+    const { items } = parseProfile(
+      JSON.stringify({
+        plugins: [{ plugin: 'p', marketplace: { name: 'm', source: 'o/r' } }],
+      }),
+      path,
+    );
+
+    expect(items).toMatchObject([
+      { kind: 'plugin', id: 'plugin-p@m', agents: ['claude', 'omp'], plugin: 'p' },
+    ]);
+  });
+
+  it('rejects a plugin meant for Codex', () => {
+    const raw = JSON.stringify({
+      plugins: [{ plugin: 'p', marketplace: { name: 'm', source: 'o/r' }, agents: ['codex'] }],
+    });
+
+    expect(() => parseProfile(raw, path)).toThrow(
+      `${path}: plugin p@m: Codex plugins are not supported`,
+    );
+  });
+
+  it('rejects a plugin without its marketplace', () => {
+    expect(() => parseProfile('{"plugins":[{"plugin":"p"}]}', path)).toThrow(
+      'every plugin needs a plugin name and a marketplace',
+    );
+  });
+
   it('rejects an unknown category', () => {
     expect(() => parseProfile('{"only":["nope"]}', path)).toThrow(`${path}: unknown only nope`);
   });
