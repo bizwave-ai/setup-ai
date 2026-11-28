@@ -108,13 +108,52 @@ const BASH_PATTERNS = [
 
   // HIGH - Process environ
   { level: 'high', id: 'proc-environ',           regex: /\/proc\/[^/]*\/environ/,                                          reason: 'Reading process environment' },
-  { level: 'high', id: 'xargs-cat-env',          regex: /xargs.*cat|\.env.*xargs/i,                                         reason: 'Reading .env via xargs' },
-  { level: 'high', id: 'find-exec-cat-env',      regex: /find\b.*\.env.*-exec|find\b.*-exec.*(cat|less)/i,                 reason: 'Finding and reading .env files' },
+  // Both need a .env name: the bare `xargs.*cat` / `-exec.*(cat|less)` forms matched "location" and "headless".
+  { level: 'high', id: 'xargs-cat-env',          regex: /\.env\b[^;&\n]*\|\s*xargs\b[^;&|\n]*\b(cat|less|head|tail|more)\b|\bxargs\b[^;&|\n]*\b(cat|less|head|tail|more)\b[^;&|\n]*\.env\b/i, reason: 'Reading .env via xargs' },
+  { level: 'high', id: 'find-exec-cat-env',      regex: /\bfind\b[^;&|\n]*\.env\b[^;&|\n]*-exec\b/i,                       reason: 'Finding and reading .env files' },
 
   // STRICT
   { level: 'strict', id: 'grep-password',        regex: /\bgrep\b[^|;]*(-r|--recursive)[^|;]*(password|secret|api.?key|token|credential)/i, reason: 'Grep for secrets may expose them' },
   { level: 'strict', id: 'base64-secrets',       regex: /\bbase64\b[^|;]*(\.env|credentials|secrets|id_rsa|\.pem)/i,       reason: 'Base64 encoding secrets' },
 ];
+
+// A 1Password value may only land in a shell variable. Redirections are no guard:
+// zsh's MULTIOS tees `op read … 2>&1 >/dev/null | head` to both /dev/null and the
+// pipe, which printed a token on 2026-11-23.
+const OP_SECRET = /\bop\s+(?:read|inject|item\s+get|document\s+get)\b/g;
+const OP_ASSIGNED = /[A-Za-z_][A-Za-z0-9_]*=\$\(\s*$/;
+const OP_METADATA_JQ = /^[^|;&]*\|\s*jq\b[^;&]*\blabel\b/;
+
+function substitutionBody(cmd, start) {
+  let depth = 1;
+  for (let i = start; i < cmd.length; i++) {
+    if (cmd[i] === '(') depth++;
+    else if (cmd[i] === ')' && --depth === 0) return cmd.slice(start, i);
+  }
+  return cmd.slice(start);
+}
+
+function checkOnePassword(cmd) {
+  const deny = (id, reason) => ({ blocked: true, pattern: { level: 'critical', id, reason } });
+  if (/\bop\s+run\b[^;&|]*--no-masking/.test(cmd)) {
+    return deny('op-run-unmasked', '`op run --no-masking` prints secrets; drop the flag');
+  }
+  for (const m of cmd.matchAll(OP_SECRET)) {
+    const before = cmd.slice(0, m.index);
+    const after = cmd.slice(m.index);
+    if (/^op\s+item\s+get\b/.test(after) && OP_METADATA_JQ.test(after) && !/value|notes|reference|--reveal/i.test(after.split(/[;&]/)[0])) {
+      continue;
+    }
+    if (!OP_ASSIGNED.test(before)) {
+      return deny('op-output', 'A 1Password value may only be captured as VAR=$(op … 2>/dev/null); never print, pipe or redirect it');
+    }
+    const body = substitutionBody(cmd, before.length);
+    if (/[|>]|2>&1|&>/.test(body.replace(/2>\s*\/dev\/null/g, ''))) {
+      return deny('op-output', 'Inside $(op …) allow only `2>/dev/null`: pipes and other redirections can leak the value');
+    }
+  }
+  return { blocked: false, pattern: null };
+}
 
 const LEVELS = { critical: 1, high: 2, strict: 3 };
 const EMOJIS = { critical: '🔐', high: '🛡️', strict: '⚠️' };
@@ -145,6 +184,8 @@ function checkFilePath(filePath, safetyLevel = SAFETY_LEVEL) {
 
 function checkBashCommand(cmd, safetyLevel = SAFETY_LEVEL) {
   if (!cmd) return { blocked: false, pattern: null };
+  const op = checkOnePassword(cmd);
+  if (op.blocked) return op;
   for (const allow of ALLOWLIST) {
     if (allow.test(cmd)) return { blocked: false, pattern: null };
   }
