@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, sep } from 'node:path';
 import * as p from '@clack/prompts';
-import { CATEGORIES } from './catalog/catalog.ts';
+import { ALL_AGENTS, CATEGORIES } from './catalog/catalog.ts';
 import type { CategoryId, FilesItem, Item } from './catalog/types.ts';
 import {
   detectMachine,
@@ -99,7 +99,7 @@ function personalSection(path: string): FilesItem {
     category: 'personal',
     label: 'Your personal CLAUDE.md section',
     scopes: ['global'],
-    agents: ['claude', 'codex', 'omp'],
+    agents: ALL_AGENTS,
     files: [],
     claudeMd: [path],
   };

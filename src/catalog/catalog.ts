@@ -1,6 +1,7 @@
-import type { Category, Item, PluginItem, Scope, SkillItem } from './types.ts';
+import type { Agent, Category, Item, PluginItem, Scope, SkillItem } from './types.ts';
 
 const BOTH: readonly Scope[] = ['project', 'global'];
+export const ALL_AGENTS: readonly Agent[] = ['claude', 'codex', 'omp'];
 
 export const CATEGORIES: readonly Category[] = [
   {
@@ -76,6 +77,7 @@ export const ITEMS: readonly Item[] = [
     category: 'engineering-rules',
     label: 'Engineering rules',
     scopes: BOTH,
+    agents: ALL_AGENTS,
     // The full comments rule is path-scoped, which works only from rules/; CLAUDE.md gets its gist.
     files: ['rules/comments.md'],
     claudeMd: [
@@ -112,6 +114,7 @@ export const ITEMS: readonly Item[] = [
     category: 'process-flow',
     label: 'Plan-first rule',
     scopes: BOTH,
+    agents: ALL_AGENTS,
     files: [],
     claudeMd: ['claude-md/plan-first.md'],
   },
@@ -182,6 +185,7 @@ export const ITEMS: readonly Item[] = [
     category: 'mcp-servers',
     label: 'Rule: search the web with firecrawl',
     scopes: BOTH,
+    agents: ALL_AGENTS,
     files: [],
     claudeMd: ['claude-md/web-search.md'],
   },
@@ -223,6 +227,7 @@ export const ITEMS: readonly Item[] = [
     category: 'security-hooks',
     label: 'Block dangerous commands, protect secrets',
     scopes: BOTH,
+    agents: ALL_AGENTS,
     files: ['hooks/block-dangerous-commands.js', 'hooks/protect-secrets.js'],
     hooks: [
       {
@@ -245,6 +250,7 @@ export const ITEMS: readonly Item[] = [
     category: 'security-hooks',
     label: '1Password secrets rule',
     scopes: BOTH,
+    agents: ALL_AGENTS,
     files: [],
     claudeMd: ['claude-md/1password.md'],
   },

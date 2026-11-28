@@ -1,11 +1,15 @@
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { FilesItem } from '../catalog/types.ts';
+import type { Agent, FilesItem } from '../catalog/types.ts';
 import { BACKUP_SUFFIX } from '../fs.ts';
-import { resolveTarget } from '../target.ts';
+import { globalTarget, resolveTarget } from '../target.ts';
 import { FileInstaller } from './files.ts';
+
+const agentTarget = (agent: Agent, dir: string) =>
+  globalTarget({ agent, name: agent, dir, env: {}, mcpConfig: join(dir, 'mcp') }, '/proj');
 
 const item: FilesItem = {
   kind: 'files',
@@ -88,6 +92,34 @@ describe('FileInstaller', () => {
     await installer.install(item, target, { log: (line) => lines.push(line) });
 
     expect(lines.every((line) => line.startsWith('unchanged:'))).toBe(true);
+  });
+
+  it('gives Codex its rules in AGENTS.md and the hooks in hooks.json, without Claude-only files', async () => {
+    const target = agentTarget('codex', join(root, 'codex'));
+    const lines: string[] = [];
+
+    await installer.install(item, target, { log: (line) => lines.push(line) });
+
+    expect(existsSync(join(root, 'codex/rules/comments.md'))).toBe(false);
+    expect(await readFile(join(root, 'codex/AGENTS.md'), 'utf8')).toMatch(/## 1Password/);
+    const hooks = JSON.parse(await readFile(join(root, 'codex/hooks.json'), 'utf8'));
+    expect(hooks.hooks.PreToolUse[0].hooks[0].command).toBe(
+      `node "${join(root, 'codex/hooks/protect-secrets.js')}"`,
+    );
+    expect(lines).toContain('Codex runs new or changed hooks only after you trust them in /hooks');
+  });
+
+  it('gives oh-my-pi the hook adapter and its list of Claude hooks', () => {
+    const target = agentTarget('omp', join(root, 'omp'));
+
+    expect(
+      installer.plan(item, target).map((change) => ('path' in change ? change.path : change.type)),
+    ).toEqual([
+      join(root, 'omp/hooks/protect-secrets.js'),
+      join(root, 'omp/hooks/pre/claude-hooks.ts'),
+      join(root, 'omp/AGENTS.md'),
+      join(root, 'omp/claude-hooks.json'),
+    ]);
   });
 
   it('backs up a file with other content before replacing it', async () => {

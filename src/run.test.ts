@@ -224,6 +224,28 @@ describe('resolveItems', () => {
       ]);
     });
 
+    it('sends Codex and oh-my-pi only the items marked for them', async () => {
+      await mkdir(join(home, '.codex'));
+      await mkdir(join(home, '.omp/agent'), { recursive: true });
+
+      const planned = resolveItems(
+        {
+          categories: ['security-hooks', 'engineering-plugins', 'conveniences'],
+          global: CATEGORY_IDS,
+          instances: ['codex', 'omp'],
+        },
+        '/proj',
+        { HOME: home },
+      ).map(({ item, target }) => [item.id, target.agent]);
+
+      expect(planned).toEqual([
+        ['security-hooks', 'codex'],
+        ['security-hooks', 'omp'],
+        ['1password-rule', 'codex'],
+        ['1password-rule', 'omp'],
+      ]);
+    });
+
     it('leaves out Codex and oh-my-pi when their dirs are missing', () => {
       const agents = findConfigDirs({ HOME: home, CODEX_HOME: join(home, 'none') }).map(
         ({ agent }) => agent,
