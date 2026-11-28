@@ -53,6 +53,7 @@ function skill(name: string, source: string, label: string): SkillItem {
     category: 'skills',
     label,
     scopes: ['global'],
+    agents: ALL_AGENTS,
     source,
     skill: name,
   };

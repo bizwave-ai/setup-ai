@@ -5,16 +5,18 @@ import { exec } from '../exec.ts';
 import type { Target } from '../target.ts';
 import type { Change, InstallContext, Installer } from './types.ts';
 
-function addSkill(item: SkillItem): Command {
+function addSkill(item: SkillItem, target: Target): Command {
+  // The skills CLI installs Codex's skills into ~/.agents/skills, which oh-my-pi reads too.
+  const agent = target.agent === 'claude' ? 'claude-code' : 'codex';
   return {
     cmd: 'pnpm',
-    args: ['dlx', 'skills', 'add', item.source, '-g', '-a', 'claude-code', '-s', item.skill, '-y'],
+    args: ['dlx', 'skills', 'add', item.source, '-g', '-a', agent, '-s', item.skill, '-y'],
   };
 }
 
 export class SkillInstaller implements Installer<SkillItem> {
-  plan(item: SkillItem): Change[] {
-    return [{ type: 'run', ...addSkill(item) }];
+  plan(item: SkillItem, target: Target): Change[] {
+    return [{ type: 'run', ...addSkill(item, target) }];
   }
 
   async install(item: SkillItem, target: Target, { log, signal }: InstallContext): Promise<void> {
@@ -22,6 +24,7 @@ export class SkillInstaller implements Installer<SkillItem> {
       log(`skill ${item.skill} is already installed`);
       return;
     }
-    await exec(addSkill(item), { cwd: target.projectDir, env: target.env, signal, onLine: log });
+    const options = { cwd: target.projectDir, env: target.env, signal, onLine: log };
+    await exec(addSkill(item, target), options);
   }
 }

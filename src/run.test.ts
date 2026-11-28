@@ -246,6 +246,22 @@ describe('resolveItems', () => {
       ]);
     });
 
+    it('installs a skill once for Claude and once in ~/.agents for Codex and oh-my-pi', async () => {
+      await mkdir(join(home, '.codex'));
+      await mkdir(join(home, '.omp/agent'), { recursive: true });
+
+      const targets = resolveItems({ categories: ['skills'], global: CATEGORY_IDS }, '/proj', {
+        HOME: home,
+      })
+        .filter(({ item }) => item.id === 'humanizer')
+        .map(({ target }) => [target.agent, target.dir, target.name]);
+
+      expect(targets).toEqual([
+        ['claude', await realpath(join(home, '.claude')), 'default'],
+        ['codex', join(home, '.agents'), 'codex, omp'],
+      ]);
+    });
+
     it('leaves out Codex and oh-my-pi when their dirs are missing', () => {
       const agents = findConfigDirs({ HOME: home, CODEX_HOME: join(home, 'none') }).map(
         ({ agent }) => agent,

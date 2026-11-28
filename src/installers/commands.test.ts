@@ -127,6 +127,12 @@ describe('SkillInstaller', () => {
     expect(ran()).toEqual(['dlx skills add blader/humanizer -g -a claude-code -s humanizer -y']);
   });
 
+  it('installs into ~/.agents/skills for Codex and oh-my-pi', async () => {
+    await new SkillInstaller().install(skill, { ...global, agent: 'omp', dir: '/none' }, { log });
+
+    expect(ran()).toEqual(['dlx skills add blader/humanizer -g -a codex -s humanizer -y']);
+  });
+
   it('skips a skill that is already installed', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'setup-ai-skill-'));
     await mkdir(join(dir, 'skills', 'humanizer'), { recursive: true });
