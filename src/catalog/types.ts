@@ -6,6 +6,7 @@ export type CategoryId =
   | 'process-flow'
   | 'context-saving'
   | 'code-search'
+  | 'mcp-servers'
   | 'security-hooks'
   | 'conveniences';
 
@@ -76,5 +77,25 @@ export interface InstallerItem extends ItemBase {
   install: Command;
 }
 
-export type Item = PluginItem | FilesItem | InstallerItem;
+export interface McpHeader {
+  /** Environment variable that holds the value when setup-ai runs; never written to the plan or logs. */
+  env: string;
+  prefix?: string;
+  /** Leave the header out when the variable is unset, for servers usable without a key. */
+  optional?: boolean;
+}
+
+export interface McpServer {
+  name: string;
+  url: string;
+  headers?: Readonly<Record<string, McpHeader>>;
+}
+
+/** A user-scope HTTP MCP server. */
+export interface McpItem extends ItemBase {
+  kind: 'mcp';
+  server: McpServer;
+}
+
+export type Item = PluginItem | FilesItem | InstallerItem | McpItem;
 export type ItemKind = Item['kind'];

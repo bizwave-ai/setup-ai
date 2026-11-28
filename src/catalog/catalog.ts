@@ -21,6 +21,11 @@ export const CATEGORIES: readonly Category[] = [
     hint: 'zg CLI and the code-index plugin that sets it up per repo',
   },
   {
+    id: 'mcp-servers',
+    label: 'MCP servers',
+    hint: 'context7 docs, firecrawl web search; keys from $CONTEXT7_API_KEY, $FIRECRAWL_API_KEY',
+  },
+  {
     id: 'security-hooks',
     label: 'Security hooks',
     hint: 'block dangerous commands, protect secrets',
@@ -127,6 +132,41 @@ export const ITEMS: readonly Item[] = [
   },
   // Indexing, the MCP server and its rules are per repo, set up there by /code-index:setup.
   ccToolkit('code-index', 'code-search', 'code-index: /code-index:setup for zvec-grep per repo'),
+
+  {
+    kind: 'mcp',
+    id: 'context7',
+    category: 'mcp-servers',
+    label: 'context7: current library docs',
+    scopes: ['global'],
+    server: {
+      name: 'context7',
+      url: 'https://mcp.context7.com/mcp',
+      // Works without a key at a lower rate limit.
+      headers: { CONTEXT7_API_KEY: { env: 'CONTEXT7_API_KEY', optional: true } },
+    },
+  },
+  {
+    kind: 'mcp',
+    id: 'firecrawl',
+    category: 'mcp-servers',
+    label: 'firecrawl: web search and scraping',
+    scopes: ['global'],
+    server: {
+      name: 'firecrawl',
+      url: 'https://mcp.firecrawl.dev/v2/mcp',
+      headers: { Authorization: { env: 'FIRECRAWL_API_KEY', prefix: 'Bearer ' } },
+    },
+  },
+  {
+    kind: 'files',
+    id: 'web-search-rule',
+    category: 'mcp-servers',
+    label: 'Rule: search the web with firecrawl',
+    scopes: BOTH,
+    files: [],
+    claudeMd: ['claude-md/web-search.md'],
+  },
 
   {
     kind: 'files',

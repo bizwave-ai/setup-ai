@@ -24,10 +24,10 @@ describe('run', () => {
     const planned = await run({ interactive: false, dryRun: true, projectDir: '/proj', env });
 
     expect(p.multiselect).not.toHaveBeenCalled();
-    expect(new Set(planned.map(({ item }) => item.category)).size).toBe(7);
+    expect(new Set(planned.map(({ item }) => item.category)).size).toBe(8);
     expect(
       planned.filter(({ target }) => target.scope === 'global').map(({ item }) => item.id),
-    ).toEqual(['zvec-grep', 'statusline']);
+    ).toEqual(['zvec-grep', 'context7', 'firecrawl', 'statusline']);
   });
 
   it('skips macOS-only items on Linux and says so', async () => {

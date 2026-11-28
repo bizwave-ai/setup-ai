@@ -6,6 +6,8 @@ export interface ExecOptions {
   cwd?: string;
   env?: TargetEnv;
   signal?: AbortSignal;
+  /** Fed to the command, so secrets stay out of its arguments and the process list. */
+  stdin?: string;
   onLine?: (line: string) => void;
 }
 
@@ -15,6 +17,7 @@ export async function exec({ cmd, args }: Command, options: ExecOptions = {}): P
     throwOnError: true,
     nodeOptions: { cwd: options.cwd, env: options.env },
     ...(options.signal ? { signal: options.signal } : {}),
+    ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
   });
   const lines: string[] = [];
   for await (const line of proc) {

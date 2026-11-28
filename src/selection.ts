@@ -53,12 +53,13 @@ export function chosenConfigDirs(
 }
 
 /**
- * Plugins live in each config dir; files are written once per real dir; a tool is installed
+ * Plugins and MCP servers live in each config dir; files are written once per real dir; a tool is installed
  * once for the machine.
  */
 function globalTargets(item: Item, configs: readonly ConfigDir[], projectDir: string): Target[] {
   switch (item.kind) {
     case 'plugin':
+    case 'mcp':
       return configs.map((config) => globalTarget(config, projectDir));
     case 'installer':
       return configs.slice(0, 1).map((config) => globalTarget(config, projectDir));

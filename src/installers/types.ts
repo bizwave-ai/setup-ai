@@ -5,7 +5,8 @@ export type Change =
   | { type: 'write-file'; path: string }
   | { type: 'merge-settings'; path: string; entries: readonly string[] }
   | { type: 'compose-claude-md'; path: string; sections: readonly string[] }
-  | { type: 'run'; cmd: string; args: readonly string[] };
+  | { type: 'run'; cmd: string; args: readonly string[] }
+  | { type: 'register-mcp-server'; name: string; url: string; secrets: readonly string[] };
 
 export type Log = (line: string) => void;
 
@@ -30,5 +31,9 @@ export function describeChange(change: Change, shorten = (path: string) => path)
       return `add to ${shorten(change.path)}: ${change.sections.join(', ')}`;
     case 'run':
       return `run ${[change.cmd, ...change.args].join(' ')}`;
+    case 'register-mcp-server': {
+      const secrets = change.secrets.map((name) => `$${name}`).join(', ');
+      return `register MCP server ${change.name} (${change.url})${secrets ? ` with ${secrets}` : ''}`;
+    }
   }
 }
