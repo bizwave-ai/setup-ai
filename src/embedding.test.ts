@@ -21,6 +21,28 @@ describe('recommendModel', () => {
     ['a small VPS, English only', linux(2, 4), false, 'local/potion-code-16m-v2', undefined],
     ['a small VPS, multilingual', linux(2, 4), true, 'local/potion-multilingual-128m', undefined],
     ['a roomy server, multilingual', linux(8, 16), true, 'local/embeddinggemma-300m', undefined],
+    [
+      '2 cores with 16 GB, multilingual',
+      linux(2, 16),
+      true,
+      'local/potion-multilingual-128m',
+      undefined,
+    ],
+    ['a 2 GB VPS, multilingual', linux(2, 2), true, 'local/potion-multilingual-128m', undefined],
+    [
+      'an Intel Mac, English only',
+      { platform: 'darwin', arch: 'x64', cpus: 8, memoryGb: 16 },
+      false,
+      'local/potion-code-16m-v2',
+      undefined,
+    ],
+    [
+      'an Intel Mac, multilingual',
+      { platform: 'darwin', arch: 'x64', cpus: 8, memoryGb: 16 },
+      true,
+      'local/embeddinggemma-300m',
+      undefined,
+    ],
   ] as const)('picks for %s', (_, machine, multilingual, model, device) => {
     expect(recommendModel(machine, multilingual)).toMatchObject({ model, device });
   });

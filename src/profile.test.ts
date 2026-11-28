@@ -28,12 +28,26 @@ describe('parseProfile', () => {
       { kind: 'mcp', server: { name: 'treg' } },
       { kind: 'skill', source: 'blader/humanizer', skill: 'humanizer' },
     ]);
+  });
 
-    const planned = resolveItems({ categories: [], global: [], personal: profile.items }, '/proj', {
+  it('plans personal items globally, as chosen rather than forced', () => {
+    const { items } = parseProfile(
+      JSON.stringify({
+        mcpServers: [{ name: 'treg', url: 'https://treg.example/mcp/' }],
+        skills: [{ source: 'blader/humanizer', name: 'humanizer' }],
+      }),
+      path,
+    );
+
+    const planned = resolveItems({ categories: [], global: [], personal: items }, '/proj', {
       CLAUDE_CONFIG_DIR: '/cfg',
       HOME: '/no-home',
     });
-    expect(planned.map(({ target }) => target.scope)).toEqual(['global', 'global']);
+
+    expect(planned.map(({ target, forced }) => [target.scope, forced])).toEqual([
+      ['global', false],
+      ['global', false],
+    ]);
   });
 
   it('installs a skill once when the catalog offers it too', () => {
@@ -65,9 +79,23 @@ describe('parseProfile', () => {
     );
   });
 
-  it('rejects a skill without a name', () => {
-    expect(() => parseProfile('{"skills":[{"source":"a/b"}]}', path)).toThrow(
+  it.each([
+    [
+      'an MCP server without a url',
+      '{"mcpServers":[{"name":"x"}]}',
+      'every MCP server needs a name and a url',
+    ],
+    [
+      'a skill without a name',
+      '{"skills":[{"source":"a/b"}]}',
       'every skill needs a source and a name',
-    );
+    ],
+    [
+      'a skill without a source',
+      '{"skills":[{"name":"x"}]}',
+      'every skill needs a source and a name',
+    ],
+  ])('rejects %s', (_, raw, message) => {
+    expect(() => parseProfile(raw, path)).toThrow(`${path}: ${message}`);
   });
 });

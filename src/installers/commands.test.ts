@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InstallerItem, PluginItem, SkillItem } from '../catalog/types.ts';
 import { capture, exec } from '../exec.ts';
@@ -122,5 +125,18 @@ describe('SkillInstaller', () => {
     await new SkillInstaller().install(skill, global, { log });
 
     expect(ran()).toEqual(['dlx skills add blader/humanizer -g -a claude-code -s humanizer -y']);
+  });
+
+  it('skips a skill that is already installed', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'setup-ai-skill-'));
+    await mkdir(join(dir, 'skills', 'humanizer'), { recursive: true });
+
+    try {
+      await new SkillInstaller().install(skill, { ...global, dir }, { log });
+
+      expect(exec).not.toHaveBeenCalled();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

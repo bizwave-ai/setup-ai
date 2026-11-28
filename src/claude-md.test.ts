@@ -43,6 +43,13 @@ describe('upsertSections', () => {
     expect(next.endsWith('outro\n')).toBe(true);
   });
 
+  it('appends a fresh section when the old one lost its end marker', () => {
+    const doc = upsertSections('<!-- setup-ai:pnpm -->\nold\n', [pnpm]);
+
+    expect(doc.startsWith('<!-- setup-ai:pnpm -->\nold\n\n')).toBe(true);
+    expect(doc.endsWith('- use pnpm\n<!-- /setup-ai:pnpm -->\n')).toBe(true);
+  });
+
   it('changes nothing the second time', () => {
     const once = upsertSections('intro\n', [pnpm, commits]);
 

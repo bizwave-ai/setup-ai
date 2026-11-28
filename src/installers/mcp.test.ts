@@ -124,6 +124,14 @@ describe('McpInstaller', () => {
     expect(exec).not.toHaveBeenCalled();
   });
 
+  it('asks for the missing key when the server moved to another URL', async () => {
+    await writeState({ firecrawl: { type: 'http', url: 'https://old.example/mcp' } });
+
+    await expect(installer.install(item, target, { log })).rejects.toThrow(
+      'set $TEST_FC_KEY to register firecrawl',
+    );
+  });
+
   it('asks for the missing key of a new server', async () => {
     await expect(installer.install(item, target, { log })).rejects.toThrow(
       'set $TEST_FC_KEY to register firecrawl',

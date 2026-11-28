@@ -5,6 +5,7 @@ import * as p from '@clack/prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { run } from './run.ts';
 import { CATEGORY_IDS, resolveItems, scopeChoices } from './selection.ts';
+import { findConfigDirs } from './target.ts';
 
 vi.mock('@clack/prompts', () => ({
   intro: vi.fn(),
@@ -183,6 +184,30 @@ describe('resolveItems', () => {
 
     it('rejects an unknown config dir', () => {
       expect(() => plan(['nope'])).toThrow('unknown config dir nope; found default, personal');
+    });
+
+    it('installs tools and skills once for the machine', () => {
+      const ids = resolveItems(
+        { categories: ['code-search', 'skills'], global: CATEGORY_IDS },
+        '/proj',
+        { HOME: home },
+      )
+        .filter(({ item }) => item.kind === 'installer' || item.kind === 'skill')
+        .map(({ item }) => item.id);
+
+      expect(ids).toContain('zvec-grep');
+      expect(ids).toEqual([...new Set(ids)]);
+    });
+
+    it('skips files and the dir CLAUDE_CONFIG_DIR already names', async () => {
+      await writeFile(join(home, '.ccs/instances/notes.txt'), '');
+
+      const names = findConfigDirs({
+        HOME: home,
+        CLAUDE_CONFIG_DIR: join(home, '.ccs/instances/work'),
+      }).map(({ name }) => name);
+
+      expect(names).toEqual(['work', 'personal', 'solo']);
     });
   });
 });

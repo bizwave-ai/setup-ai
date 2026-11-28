@@ -68,6 +68,18 @@ describe('FileInstaller', () => {
     ]);
   });
 
+  it('adds a fragment given by absolute path as its own section', async () => {
+    const target = resolveTarget('project', root);
+    const personal = join(root, 'personal.md');
+    await writeFile(personal, '## About me\n\n- backend dev\n');
+
+    await installer.install({ ...item, claudeMd: [personal] }, target, { log });
+
+    expect(await readFile(join(root, '.claude/CLAUDE.md'), 'utf8')).toContain(
+      '<!-- setup-ai:personal -->\n## About me\n\n- backend dev\n<!-- /setup-ai:personal -->',
+    );
+  });
+
   it('changes nothing on a second run', async () => {
     const target = resolveTarget('project', root);
     await installer.install(item, target, { log });

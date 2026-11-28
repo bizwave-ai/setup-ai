@@ -57,6 +57,17 @@ describe('interview', () => {
     expect(sent.at(-1)).toEqual(['Revise the section: shorter', 's1']);
   });
 
+  it('keeps asking when Claude says done without a section', async () => {
+    const { claude, sent } = scripted([{ status: 'done' }, done('## About me')]);
+    const answers = ui(['backend dev'], []);
+
+    const section = await interview(claude, answers);
+
+    expect(section).toBe('## About me');
+    expect(answers.ask).toHaveBeenCalledWith('Anything else?', undefined);
+    expect(sent.at(-1)).toEqual(['backend dev', 's1']);
+  });
+
   it('returns nothing when the user skips the section', async () => {
     const { claude } = scripted([done('v1')]);
 
