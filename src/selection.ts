@@ -53,8 +53,8 @@ export function chosenConfigDirs(
 }
 
 /**
- * Plugins and MCP servers live in each config dir; files are written once per real dir; a tool is installed
- * once for the machine.
+ * Plugins and MCP servers live in each config dir; files are written once per real dir; a tool
+ * or skill is installed once for the machine.
  */
 function globalTargets(item: Item, configs: readonly ConfigDir[], projectDir: string): Target[] {
   switch (item.kind) {
@@ -63,6 +63,11 @@ function globalTargets(item: Item, configs: readonly ConfigDir[], projectDir: st
       return configs.map((config) => globalTarget(config, projectDir));
     case 'installer':
       return configs.slice(0, 1).map((config) => globalTarget(config, projectDir));
+    case 'skill':
+      return configs.slice(0, 1).map((config) => ({
+        ...globalTarget(config, projectDir),
+        dir: filesDir(config.dir),
+      }));
     case 'files': {
       const dirs = new Set(configs.map((config) => filesDir(config.dir)));
       return configs

@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { InstallerItem, PluginItem } from '../catalog/types.ts';
+import type { InstallerItem, PluginItem, SkillItem } from '../catalog/types.ts';
 import { capture, exec } from '../exec.ts';
 import { resolveTarget } from '../target.ts';
 import { ExternalInstaller } from './external.ts';
 import { PluginInstaller } from './plugin.ts';
+import { SkillInstaller } from './skill.ts';
 
 vi.mock('../exec.ts', () => ({ exec: vi.fn(async () => []), capture: vi.fn() }));
 
@@ -91,5 +92,23 @@ describe('ExternalInstaller', () => {
     await new ExternalInstaller().install(zg, global, { log });
 
     expect(exec).not.toHaveBeenCalled();
+  });
+});
+
+describe('SkillInstaller', () => {
+  const skill: SkillItem = {
+    kind: 'skill',
+    id: 'humanizer',
+    category: 'conveniences',
+    label: 'humanizer',
+    scopes: ['global'],
+    source: 'blader/humanizer',
+    skill: 'humanizer',
+  };
+
+  it('installs the skill for Claude Code globally without prompting', async () => {
+    await new SkillInstaller().install(skill, global, { log });
+
+    expect(ran()).toEqual(['dlx skills add blader/humanizer -g -a claude-code -s humanizer -y']);
   });
 });

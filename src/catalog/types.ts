@@ -97,5 +97,13 @@ export interface McpItem extends ItemBase {
   server: McpServer;
 }
 
-export type Item = PluginItem | FilesItem | InstallerItem | McpItem;
+/** A skill installed with the `skills` CLI for Claude Code. */
+export interface SkillItem extends ItemBase {
+  kind: 'skill';
+  /** A GitHub `owner/repo` or URL holding the skill. */
+  source: string;
+  skill: string;
+}
+
+export type Item = PluginItem | FilesItem | InstallerItem | McpItem | SkillItem;
 export type ItemKind = Item['kind'];
