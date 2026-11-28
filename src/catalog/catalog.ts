@@ -160,6 +160,7 @@ export const ITEMS: readonly Item[] = [
     category: 'mcp-servers',
     label: 'context7: current library docs',
     scopes: ['global'],
+    agents: ALL_AGENTS,
     server: {
       name: 'context7',
       url: 'https://mcp.context7.com/mcp',
@@ -173,6 +174,7 @@ export const ITEMS: readonly Item[] = [
     category: 'mcp-servers',
     label: 'firecrawl: web search and scraping',
     scopes: ['global'],
+    agents: ALL_AGENTS,
     server: {
       name: 'firecrawl',
       url: 'https://mcp.firecrawl.dev/v2/mcp',

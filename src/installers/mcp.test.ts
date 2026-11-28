@@ -1,10 +1,10 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { McpItem } from '../catalog/types.ts';
 import { exec } from '../exec.ts';
-import { resolveTarget, type Target } from '../target.ts';
+import { globalTarget, resolveTarget, type Target } from '../target.ts';
 import { McpInstaller } from './mcp.ts';
 
 vi.mock('../exec.ts', () => ({ exec: vi.fn(async () => []) }));
@@ -147,5 +147,47 @@ describe('McpInstaller', () => {
     await installer.install(open, target, { log });
 
     expect(ran()[0]?.stdin).toBe(JSON.stringify({ type: 'http', url: 'https://mcp.example/mcp' }));
+  });
+});
+
+describe('McpInstaller for Codex and oh-my-pi', () => {
+  const agentTarget = (agent: 'codex' | 'omp', file: string) =>
+    globalTarget({ agent, name: agent, dir, env: {}, mcpConfig: join(dir, file) }, '/proj');
+
+  it('writes a Codex table that names the variable, keeping the rest of config.toml', async () => {
+    vi.stubEnv('TEST_FC_KEY', 'fc-secret');
+    const codex = agentTarget('codex', 'config.toml');
+    await writeFile(codex.mcpConfig, '# mine\nmodel = "gpt-5"\n');
+    const lines: string[] = [];
+
+    await installer.install(item, codex, { log: (line) => lines.push(line) });
+    await installer.install(item, codex, { log: (line) => lines.push(line) });
+
+    const toml = await readFile(codex.mcpConfig, 'utf8');
+    expect(toml).toBe(
+      '# mine\nmodel = "gpt-5"\n\n[mcp_servers.firecrawl]\nurl = "https://mcp.example/mcp"\nbearer_token_env_var = "TEST_FC_KEY"\n',
+    );
+    expect(toml).not.toContain('fc-secret');
+    expect(lines.at(-1)).toBe('firecrawl is already registered');
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it('writes an oh-my-pi server that expands the variable at start-up, even when unset now', async () => {
+    const omp = agentTarget('omp', 'mcp.json');
+    const lines: string[] = [];
+
+    await installer.install(item, omp, { log: (line) => lines.push(line) });
+
+    expect(JSON.parse(await readFile(omp.mcpConfig, 'utf8'))).toEqual({
+      mcpServers: {
+        firecrawl: {
+          type: 'http',
+          url: 'https://mcp.example/mcp',
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: oh-my-pi expands ${VAR} itself
+          headers: { Authorization: 'Bearer ${TEST_FC_KEY}' },
+        },
+      },
+    });
+    expect(lines.at(-1)).toMatch(/^oh-my-pi reads \$TEST_FC_KEY when it starts/);
   });
 });
