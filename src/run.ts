@@ -12,6 +12,7 @@ import {
   type EmbeddingChoice,
   type Machine,
   recommendModel,
+  setModelCommand,
 } from './embedding.ts';
 import { installItem, planItem } from './installers/index.ts';
 import { describeChange } from './installers/types.ts';
@@ -215,10 +216,11 @@ function plainLog(
   };
 }
 
-export async function run(options: RunOptions): Promise<PlannedItem[]> {
-  p.intro('setup-ai');
-
-  const env = options.env ?? process.env;
+async function finalSelection(
+  options: RunOptions,
+  env: NodeJS.ProcessEnv,
+  machine: Machine,
+): Promise<Selection> {
   let selection: Selection = {
     categories: options.only ?? CATEGORY_IDS,
     global: options.global ?? [],
@@ -238,11 +240,20 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
     }
   }
 
+  if (selection.categories.includes('code-search')) {
+    const embedding = await chooseEmbedding(options, machine);
+    selection = { ...selection, postInstall: { 'zvec-grep': [setModelCommand(embedding)] } };
+  }
+  return selection;
+}
+
+export async function run(options: RunOptions): Promise<PlannedItem[]> {
+  p.intro('setup-ai');
+
+  const env = options.env ?? process.env;
   const machine = options.machine ?? detectMachine();
   const platform = machine.platform;
-  if (selection.categories.includes('code-search')) {
-    selection = { ...selection, embedding: await chooseEmbedding(options, machine) };
-  }
+  const selection = await finalSelection(options, env, machine);
   const planned = resolveItems(selection, options.projectDir, env, platform);
   const skipped = unsupportedItems(selection.categories, platform);
   if (planned.length === 0) {
