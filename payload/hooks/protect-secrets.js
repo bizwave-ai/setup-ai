@@ -121,7 +121,9 @@ const BASH_PATTERNS = [
 // pipe, which printed a token on 2026-11-23.
 const OP_SECRET = /\bop\s+(?:read|inject|item\s+get|document\s+get)\b/g;
 const OP_ASSIGNED = /[A-Za-z_][A-Za-z0-9_]*=\$\(\s*$/;
-const OP_METADATA_JQ = /^[^|;&]*\|\s*jq\b[^;&]*\blabel\b/;
+// `op item get --format json` prints concealed values even without --reveal, so only a final
+// jq stage that keeps nothing but label, type and id may follow it.
+const OP_METADATA_LOOKUP = /^op\s+item\s+get\b[^|;&]*\|\s*jq\s+(?:-[a-z]+\s+)*'\.fields\[\]\s*(?:\|\s*\{\s*(?:label|type|id)(?:\s*,\s*(?:label|type|id))*\s*\}|\.(?:label|type|id))'\s*(?:$|[;&])/;
 
 function substitutionBody(cmd, start) {
   let depth = 1;
@@ -140,9 +142,8 @@ function checkOnePassword(cmd) {
   for (const m of cmd.matchAll(OP_SECRET)) {
     const before = cmd.slice(0, m.index);
     const after = cmd.slice(m.index);
-    if (/^op\s+item\s+get\b/.test(after) && OP_METADATA_JQ.test(after) && !/value|notes|reference|--reveal/i.test(after.split(/[;&]/)[0])) {
-      continue;
-    }
+    const isMetadataLookup = OP_METADATA_LOOKUP.test(after);
+    if (isMetadataLookup) continue;
     if (!OP_ASSIGNED.test(before)) {
       return deny('op-output', 'A 1Password value may only be captured as VAR=$(op … 2>/dev/null); never print, pipe or redirect it');
     }
