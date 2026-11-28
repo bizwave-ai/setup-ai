@@ -10,7 +10,6 @@ describe('parseProfile', () => {
       JSON.stringify({
         only: ['security-hooks'],
         instances: ['default'],
-        claudeMd: ['~/notes/me.md', 'local.md'],
         mcpServers: [
           {
             name: 'treg',
@@ -21,13 +20,11 @@ describe('parseProfile', () => {
         skills: [{ source: 'blader/humanizer', name: 'humanizer' }],
       }),
       path,
-      '/home/me',
     );
 
     expect(profile.only).toEqual(['security-hooks']);
     expect(profile.instances).toEqual(['default']);
     expect(profile.items).toMatchObject([
-      { kind: 'files', claudeMd: ['/home/me/notes/me.md', '/dots/local.md'] },
       { kind: 'mcp', server: { name: 'treg' } },
       { kind: 'skill', source: 'blader/humanizer', skill: 'humanizer' },
     ]);
@@ -36,7 +33,7 @@ describe('parseProfile', () => {
       CLAUDE_CONFIG_DIR: '/cfg',
       HOME: '/no-home',
     });
-    expect(planned.map(({ target }) => target.scope)).toEqual(['global', 'global', 'global']);
+    expect(planned.map(({ target }) => target.scope)).toEqual(['global', 'global']);
   });
 
   it('rejects an unknown category', () => {

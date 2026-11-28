@@ -1,14 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { basename, dirname, resolve } from 'node:path';
-import type {
-  CategoryId,
-  FilesItem,
-  Item,
-  McpItem,
-  McpServer,
-  SkillItem,
-} from './catalog/types.ts';
+import { resolve } from 'node:path';
+import type { CategoryId, Item, McpItem, McpServer, SkillItem } from './catalog/types.ts';
 import { CATEGORY_IDS, isCategoryId } from './selection.ts';
 
 /** A user's own selections and items, kept outside this repo. */
@@ -25,7 +17,6 @@ interface ProfileFile {
   global?: unknown;
   instances?: unknown;
   embedding?: unknown;
-  claudeMd?: unknown;
   mcpServers?: unknown;
   skills?: unknown;
 }
@@ -66,28 +57,13 @@ function list(path: string, key: string, value: unknown): Record<string, unknown
 
 const personal = { category: 'personal', scopes: ['global'] } as const;
 
-export function parseProfile(raw: string, path: string, home = homedir()): Profile {
+export function parseProfile(raw: string, path: string): Profile {
   let data: ProfileFile;
   try {
     data = JSON.parse(raw) as ProfileFile;
   } catch (error) {
     throw new Error(`${path} is not valid JSON`, { cause: error });
   }
-  const from = (file: string) => resolve(dirname(path), file.replace(/^~(?=\/|$)/, home));
-
-  const fragments = strings(path, 'claudeMd', data.claudeMd) ?? [];
-  const claudeMd: FilesItem[] = fragments.length
-    ? [
-        {
-          ...personal,
-          kind: 'files',
-          id: 'personal-claude-md',
-          label: `Your CLAUDE.md sections: ${fragments.map((f) => basename(f, '.md')).join(', ')}`,
-          files: [],
-          claudeMd: fragments.map(from),
-        },
-      ]
-    : [];
 
   const servers: McpItem[] = list(path, 'mcpServers', data.mcpServers).map((server) => {
     if (typeof server.name !== 'string' || typeof server.url !== 'string') {
@@ -121,7 +97,7 @@ export function parseProfile(raw: string, path: string, home = homedir()): Profi
     global: categories(path, 'global', data.global),
     instances: strings(path, 'instances', data.instances),
     embedding: text(path, 'embedding', data.embedding),
-    items: [...claudeMd, ...servers, ...skills],
+    items: [...servers, ...skills],
   };
 }
 

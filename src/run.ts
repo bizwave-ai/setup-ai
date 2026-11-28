@@ -1,8 +1,10 @@
+import { existsSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { sep } from 'node:path';
+import { dirname, sep } from 'node:path';
 import * as p from '@clack/prompts';
 import { CATEGORIES } from './catalog/catalog.ts';
-import type { CategoryId, Item } from './catalog/types.ts';
+import type { CategoryId, FilesItem, Item } from './catalog/types.ts';
 import {
   detectMachine,
   deviceFor,
@@ -13,6 +15,7 @@ import {
 } from './embedding.ts';
 import { installItem, planItem } from './installers/index.ts';
 import { describeChange } from './installers/types.ts';
+import { claudeInterviewer, type Interviewer, type InterviewUi, interview } from './interview.ts';
 import {
   CATEGORY_IDS,
   chosenConfigDirs,
@@ -33,9 +36,70 @@ export interface RunOptions {
   personal?: readonly Item[];
   /** zvec-grep model; recommended for this machine when omitted. */
   embedding?: string;
+  /** The personal CLAUDE.md section: written by the interview, added when it exists. */
+  personalPath?: string;
+  /** Interview again even when the personal section exists. */
+  reinterview?: boolean;
+  interviewer?: Interviewer;
   projectDir: string;
   env?: NodeJS.ProcessEnv;
   machine?: Machine;
+}
+
+const clackUi: InterviewUi = {
+  ask: async (question, hint) =>
+    answered(await p.text({ message: question, placeholder: hint, defaultValue: '' })),
+  review: async (section) => {
+    p.note(section, 'Your CLAUDE.md section');
+    const action = answered(
+      await p.select<'accept' | 'revise' | 'skip'>({
+        message: 'Use this section?',
+        options: [
+          { value: 'accept', label: 'Yes, save it' },
+          { value: 'revise', label: 'Change something' },
+          { value: 'skip', label: 'Skip the personal section' },
+        ],
+      }),
+    );
+    if (action !== 'revise') return { action };
+    return { action, feedback: answered(await p.text({ message: 'What should change?' })) };
+  },
+  thinking: async (work) => {
+    const spin = p.spinner();
+    spin.start('Claude is thinking');
+    try {
+      return await work;
+    } finally {
+      spin.stop('');
+    }
+  },
+};
+
+async function offerInterview(options: RunOptions, path: string): Promise<void> {
+  if (existsSync(path) && !options.reinterview) return;
+  const wanted = answered(
+    await p.confirm({
+      message: 'Write a personal CLAUDE.md section with Claude? It asks a few questions about you.',
+    }),
+  );
+  if (!wanted) return;
+  const section = await interview(options.interviewer ?? claudeInterviewer(options.env), clackUi);
+  if (!section) return;
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `${section.trim()}\n`);
+  p.log.success(`Saved to ${path}; keep it next to your profile to reuse it on other machines.`);
+}
+
+function personalSection(path: string): FilesItem {
+  return {
+    kind: 'files',
+    id: 'personal-section',
+    category: 'personal',
+    label: 'Your personal CLAUDE.md section',
+    scopes: ['global'],
+    files: [],
+    claudeMd: [path],
+  };
 }
 
 async function chooseEmbedding(options: RunOptions, machine: Machine): Promise<EmbeddingChoice> {
@@ -162,6 +226,15 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
     personal: options.personal,
   };
   if (options.interactive) selection = await ask(selection, env);
+  if (options.personalPath) {
+    if (options.interactive) await offerInterview(options, options.personalPath);
+    if (existsSync(options.personalPath)) {
+      selection = {
+        ...selection,
+        personal: [...(selection.personal ?? []), personalSection(options.personalPath)],
+      };
+    }
+  }
 
   const machine = options.machine ?? detectMachine();
   const platform = machine.platform;

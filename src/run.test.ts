@@ -49,6 +49,28 @@ describe('run', () => {
   });
 });
 
+describe('run with a personal section', () => {
+  it('adds an existing personal.md without interviewing', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'setup-ai-personal-'));
+    const personalPath = join(dir, 'personal.md');
+    await writeFile(personalPath, '## About me\n');
+
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['security-hooks'],
+      personalPath,
+      projectDir: '/proj',
+      env,
+    });
+
+    expect(planned.find(({ item }) => item.id === 'personal-section')?.item).toMatchObject({
+      claudeMd: [personalPath],
+    });
+    await rm(dir, { recursive: true });
+  });
+});
+
 describe('run with code search', () => {
   const small = { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 } as const;
   const zvecChanges = (planned: Awaited<ReturnType<typeof run>>) => {
