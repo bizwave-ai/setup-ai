@@ -1,4 +1,4 @@
-# Plan first
+## Plan first
 
 - For non-trivial work the user asks for (new feature, refactor, multi-file change),
   present a plan for their approval before implementing — prefer plan mode. A task

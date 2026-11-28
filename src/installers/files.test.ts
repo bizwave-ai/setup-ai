@@ -13,7 +13,8 @@ const item: FilesItem = {
   category: 'security-hooks',
   label: 'Security hooks',
   scopes: ['project', 'global'],
-  files: ['hooks/protect-secrets.js', 'rules/1password.md'],
+  files: ['hooks/protect-secrets.js', 'rules/comments.md'],
+  claudeMd: ['claude-md/1password.md'],
   hooks: [
     { event: 'PreToolUse', matcher: 'Read', run: 'node', script: 'hooks/protect-secrets.js' },
   ],
@@ -38,10 +39,13 @@ describe('FileInstaller', () => {
     await installer.install(item, target, { log });
 
     expect((await stat(join(root, '.claude/hooks/protect-secrets.js'))).mode & 0o777).toBe(0o755);
-    expect((await stat(join(root, '.claude/rules/1password.md'))).mode & 0o111).toBe(0);
+    expect((await stat(join(root, '.claude/rules/comments.md'))).mode & 0o111).toBe(0);
     const settings = JSON.parse(await readFile(join(root, '.claude/settings.json'), 'utf8'));
     expect(settings.hooks.PreToolUse[0].hooks[0].command).toBe(
       'node "$CLAUDE_PROJECT_DIR"/.claude/hooks/protect-secrets.js',
+    );
+    expect(await readFile(join(root, '.claude/CLAUDE.md'), 'utf8')).toMatch(
+      /^<!-- setup-ai:1password -->\n## 1Password\n/,
     );
   });
 
@@ -50,7 +54,12 @@ describe('FileInstaller', () => {
 
     expect(installer.plan(item, target)).toEqual([
       { type: 'write-file', path: join(root, 'cfg/hooks/protect-secrets.js') },
-      { type: 'write-file', path: join(root, 'cfg/rules/1password.md') },
+      { type: 'write-file', path: join(root, 'cfg/rules/comments.md') },
+      {
+        type: 'compose-claude-md',
+        path: join(root, 'cfg/CLAUDE.md'),
+        sections: ['1password'],
+      },
       {
         type: 'merge-settings',
         path: join(root, 'cfg/settings.json'),
@@ -72,7 +81,7 @@ describe('FileInstaller', () => {
   it('backs up a file with other content before replacing it', async () => {
     const target = resolveTarget('project', root);
     await installer.install(item, target, { log });
-    const rule = join(root, '.claude/rules/1password.md');
+    const rule = join(root, '.claude/rules/comments.md');
     await writeFile(rule, 'my own rule\n');
 
     await installer.install(item, target, { log });

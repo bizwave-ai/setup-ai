@@ -61,6 +61,8 @@ export interface FilesItem extends ItemBase {
   kind: 'files';
   /** Paths inside `payload/`, which mirrors the layout of a Claude config dir. */
   files: readonly string[];
+  /** Fragments inside `payload/claude-md/`, each added as its own section of CLAUDE.md. */
+  claudeMd?: readonly string[];
   hooks?: readonly HookSpec[];
   statusLine?: { script: string };
 }

@@ -4,6 +4,7 @@ import type { Target } from '../target.ts';
 export type Change =
   | { type: 'write-file'; path: string }
   | { type: 'merge-settings'; path: string; entries: readonly string[] }
+  | { type: 'compose-claude-md'; path: string; sections: readonly string[] }
   | { type: 'run'; cmd: string; args: readonly string[] }
   | { type: 'remove-file'; path: string }
   | { type: 'patch-mcp-server'; name: string; fields: readonly string[] };
@@ -27,6 +28,8 @@ export function describeChange(change: Change, shorten = (path: string) => path)
       return `write ${shorten(change.path)}`;
     case 'merge-settings':
       return `merge into ${shorten(change.path)}: ${change.entries.join(', ')}`;
+    case 'compose-claude-md':
+      return `add to ${shorten(change.path)}: ${change.sections.join(', ')}`;
     case 'run':
       return `run ${[change.cmd, ...change.args].join(' ')}`;
     case 'remove-file':

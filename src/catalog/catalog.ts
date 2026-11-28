@@ -60,14 +60,16 @@ export const ITEMS: readonly Item[] = [
     category: 'engineering-rules',
     label: 'Engineering rules',
     scopes: BOTH,
-    files: [
-      'rules/how-i-work.md',
-      'rules/pnpm.md',
-      'rules/check-docs.md',
-      'rules/language.md',
-      'rules/scope-discipline.md',
-      'rules/commits.md',
-      'rules/comments.md',
+    // The full comments rule is path-scoped, which works only from rules/; CLAUDE.md gets its gist.
+    files: ['rules/comments.md'],
+    claudeMd: [
+      'claude-md/how-i-work.md',
+      'claude-md/pnpm.md',
+      'claude-md/check-docs.md',
+      'claude-md/comments.md',
+      'claude-md/language.md',
+      'claude-md/scope-discipline.md',
+      'claude-md/commits.md',
     ],
   },
 
@@ -94,7 +96,8 @@ export const ITEMS: readonly Item[] = [
     category: 'process-flow',
     label: 'Plan-first rule',
     scopes: BOTH,
-    files: ['rules/plan-first.md'],
+    files: [],
+    claudeMd: ['claude-md/plan-first.md'],
   },
 
   {
@@ -103,7 +106,12 @@ export const ITEMS: readonly Item[] = [
     category: 'context-saving',
     label: 'Context-saving rules',
     scopes: BOTH,
-    files: ['rules/save-context.md', 'rules/tool-hygiene.md', 'rules/after-compaction.md'],
+    files: [],
+    claudeMd: [
+      'claude-md/save-context.md',
+      'claude-md/tool-hygiene.md',
+      'claude-md/after-compaction.md',
+    ],
   },
   {
     kind: 'plugin',
@@ -213,7 +221,8 @@ export const ITEMS: readonly Item[] = [
     category: 'security-hooks',
     label: '1Password secrets rule',
     scopes: BOTH,
-    files: ['rules/1password.md'],
+    files: [],
+    claudeMd: ['claude-md/1password.md'],
   },
 
   ccToolkit('stop-sound', 'conveniences', 'stop-sound: chime when Claude waits for you'),

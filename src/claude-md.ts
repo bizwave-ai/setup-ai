@@ -1,0 +1,43 @@
+import { basename } from 'node:path';
+import { readIfExists, type WriteResult, writeFileAtomic } from './fs.ts';
+
+export interface Section {
+  id: string;
+  body: string;
+}
+
+/** `claude-md/how-i-work.md` → `how-i-work` */
+export function sectionId(fragment: string): string {
+  return basename(fragment, '.md');
+}
+
+const begin = (id: string) => `<!-- setup-ai:${id} -->`;
+const end = (id: string) => `<!-- /setup-ai:${id} -->`;
+
+/**
+ * Each section sits between its own markers, so installing one item later neither drops nor
+ * reorders the others, and text outside the markers stays the user's.
+ */
+export function upsertSections(doc: string, sections: readonly Section[]): string {
+  let next = doc;
+  for (const { id, body } of sections) {
+    const block = `${begin(id)}\n${body.trim()}\n${end(id)}`;
+    const start = next.indexOf(begin(id));
+    const stop = next.indexOf(end(id), start);
+    if (start !== -1 && stop !== -1) {
+      next = next.slice(0, start) + block + next.slice(stop + end(id).length);
+    } else {
+      const head = next.trimEnd();
+      next = `${head}${head ? '\n\n' : ''}${block}\n`;
+    }
+  }
+  return next;
+}
+
+export async function updateClaudeMd(
+  path: string,
+  sections: readonly Section[],
+): Promise<WriteResult> {
+  const current = (await readIfExists(path))?.toString('utf8') ?? '';
+  return writeFileAtomic(path, upsertSections(current, sections));
+}

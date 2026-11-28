@@ -1,4 +1,4 @@
-# Scope discipline
+## Scope discipline
 
 - Don't add unrequested scripts, guards, locks, or subagent definitions to the codebase
   or config

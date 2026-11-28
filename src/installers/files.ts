@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FilesItem, HookSpec } from '../catalog/types.ts';
+import { sectionId, updateClaudeMd } from '../claude-md.ts';
 import { writeFileAtomic } from '../fs.ts';
 import { type ResolvedHook, type SettingsPatch, updateSettingsFile } from '../settings.ts';
 import { PAYLOAD_DIR, type Target } from '../target.ts';
@@ -42,6 +43,13 @@ export class FileInstaller implements Installer<FilesItem> {
       type: 'write-file',
       path: join(target.dir, file),
     }));
+    if (item.claudeMd?.length) {
+      changes.push({
+        type: 'compose-claude-md',
+        path: join(target.dir, 'CLAUDE.md'),
+        sections: item.claudeMd.map(sectionId),
+      });
+    }
     const patch = settingsPatch(item, target);
     if (patch) {
       const entries = (item.hooks ?? []).map(
@@ -59,6 +67,17 @@ export class FileInstaller implements Installer<FilesItem> {
       const path = join(target.dir, file);
       const result = await writeFileAtomic(path, content, isExecutable(file) ? 0o755 : undefined);
       log(`${result}: ${path}`);
+    }
+
+    if (item.claudeMd?.length) {
+      const sections = await Promise.all(
+        item.claudeMd.map(async (fragment) => ({
+          id: sectionId(fragment),
+          body: await readFile(new URL(fragment, PAYLOAD_DIR), 'utf8'),
+        })),
+      );
+      const path = join(target.dir, 'CLAUDE.md');
+      log(`${await updateClaudeMd(path, sections)}: ${path}`);
     }
 
     const patch = settingsPatch(item, target);
