@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { exec } from './exec.ts';
+import { capture } from './exec.ts';
 import { PAYLOAD_DIR } from './target.ts';
 
 export interface Turn {
@@ -69,8 +69,8 @@ export function claudeInterviewer(env?: NodeJS.ProcessEnv): Interviewer {
       ...(sessionId ? ['--resume', sessionId] : []),
     ];
     // A neutral cwd keeps the project's CLAUDE.md out of the interview; answers go on stdin.
-    const lines = await exec({ cmd: 'claude', args }, { cwd: tmpdir(), env, stdin: message });
-    const out = JSON.parse(lines.join('\n')) as {
+    const stdout = await capture({ cmd: 'claude', args }, { cwd: tmpdir(), env, stdin: message });
+    const out = JSON.parse(stdout) as {
       session_id: string;
       is_error?: boolean;
       result?: string;

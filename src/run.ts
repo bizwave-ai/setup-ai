@@ -227,7 +227,9 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   };
   if (options.interactive) selection = await ask(selection, env);
   if (options.personalPath) {
-    if (options.interactive) await offerInterview(options, options.personalPath);
+    if (options.interactive && !options.dryRun) {
+      await offerInterview(options, options.personalPath);
+    }
     if (existsSync(options.personalPath)) {
       selection = {
         ...selection,

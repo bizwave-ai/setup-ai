@@ -30,11 +30,12 @@ export async function exec({ cmd, args }: Command, options: ExecOptions = {}): P
 /** Runs a command quietly and returns its stdout. */
 export async function capture(
   { cmd, args }: Command,
-  options: Pick<ExecOptions, 'cwd' | 'env'> = {},
+  options: Pick<ExecOptions, 'cwd' | 'env' | 'stdin'> = {},
 ): Promise<string> {
   const { stdout } = await x(cmd, args, {
     throwOnError: true,
     nodeOptions: { cwd: options.cwd, env: options.env },
+    ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
   });
   return stdout;
 }

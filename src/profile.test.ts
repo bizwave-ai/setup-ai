@@ -55,6 +55,16 @@ describe('parseProfile', () => {
     expect(() => parseProfile('{"only":["nope"]}', path)).toThrow(`${path}: unknown only nope`);
   });
 
+  it('rejects a header without an env variable', () => {
+    const raw = JSON.stringify({
+      mcpServers: [{ name: 'x', url: 'https://x/mcp', headers: { Authorization: 'Bearer k' } }],
+    });
+
+    expect(() => parseProfile(raw, path)).toThrow(
+      `${path}: MCP server x: header Authorization needs an env variable name`,
+    );
+  });
+
   it('rejects a skill without a name', () => {
     expect(() => parseProfile('{"skills":[{"source":"a/b"}]}', path)).toThrow(
       'every skill needs a source and a name',

@@ -55,6 +55,19 @@ function list(path: string, key: string, value: unknown): Record<string, unknown
   return value;
 }
 
+function checkHeaders(path: string, server: string, headers: unknown): void {
+  if (headers === undefined) return;
+  if (!headers || typeof headers !== 'object' || Array.isArray(headers)) {
+    fail(path, `MCP server ${server}: headers must be an object`);
+  }
+  for (const [header, spec] of Object.entries(headers)) {
+    const { env, prefix } = (spec ?? {}) as { env?: unknown; prefix?: unknown };
+    if (typeof env !== 'string' || (prefix !== undefined && typeof prefix !== 'string')) {
+      fail(path, `MCP server ${server}: header ${header} needs an env variable name`);
+    }
+  }
+}
+
 const personal = { category: 'personal', scopes: ['global'] } as const;
 
 export function parseProfile(raw: string, path: string): Profile {
@@ -69,6 +82,7 @@ export function parseProfile(raw: string, path: string): Profile {
     if (typeof server.name !== 'string' || typeof server.url !== 'string') {
       fail(path, 'every MCP server needs a name and a url');
     }
+    checkHeaders(path, server.name, server.headers);
     return {
       ...personal,
       kind: 'mcp',
