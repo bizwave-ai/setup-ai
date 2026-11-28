@@ -1,5 +1,7 @@
 export type Scope = 'project' | 'global';
 
+export type Agent = 'claude' | 'codex' | 'omp';
+
 export type CategoryId =
   | 'engineering-rules'
   | 'engineering-plugins'
@@ -55,6 +57,8 @@ interface ItemBase {
   scopes: readonly Scope[];
   /** Operating systems the item works on; all when omitted. */
   platforms?: readonly NodeJS.Platform[];
+  /** Agents the item is set up for globally; Claude only when omitted. Project items go to `.claude/`. */
+  agents?: readonly Agent[];
 }
 
 export interface PluginItem extends ItemBase {

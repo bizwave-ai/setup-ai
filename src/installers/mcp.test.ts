@@ -33,7 +33,7 @@ const ran = () =>
 let dir: string;
 let target: Target;
 const writeState = (servers: object) =>
-  writeFile(target.userState, JSON.stringify({ mcpServers: servers }));
+  writeFile(target.mcpConfig, JSON.stringify({ mcpServers: servers }));
 
 beforeEach(async () => {
   vi.clearAllMocks();

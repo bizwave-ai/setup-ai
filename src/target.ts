@@ -1,18 +1,19 @@
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import type { Scope } from './catalog/types.ts';
+import type { Agent, Scope } from './catalog/types.ts';
 
 /** Variables for the `claude` commands run against a target; `undefined` removes one. */
 export type TargetEnv = Readonly<Record<string, string | undefined>>;
 
 export interface Target {
+  agent: Agent;
   scope: Scope;
-  /** The Claude config dir this target writes to: `~/.claude`, a ccs instance or `<project>/.claude`. */
+  /** The config dir this target writes to: `~/.claude`, a ccs instance, `<project>/.claude`, `~/.codex` or `~/.omp/agent`. */
   dir: string;
   projectDir: string;
-  /** Claude Code's user state, which holds user-scope MCP servers. */
-  userState: string;
+  /** Where the agent keeps user-scope MCP servers: Claude's user state, Codex's config.toml or omp's mcp.json. */
+  mcpConfig: string;
   /** Points `claude` at this config dir. */
   env: TargetEnv;
   /** The config dir's name in the plan, such as a ccs instance. */
@@ -20,10 +21,11 @@ export interface Target {
 }
 
 export interface ConfigDir {
+  agent: Agent;
   name: string;
   dir: string;
   env: TargetEnv;
-  userState: string;
+  mcpConfig: string;
 }
 
 function homeOf(env: NodeJS.ProcessEnv): string {
@@ -39,8 +41,9 @@ function sameDir(a: string, b: string): boolean {
 }
 
 /**
- * Every Claude config dir on this machine: the default one (or `$CLAUDE_CONFIG_DIR`) and each
- * ccs instance. ccs keeps plugins and MCP servers per instance, so each needs its own install.
+ * Every agent config dir on this machine. Claude's come first: the default one (or
+ * `$CLAUDE_CONFIG_DIR`) and each ccs instance, since ccs keeps plugins and MCP servers per
+ * instance. Codex and oh-my-pi follow when their dir exists.
  */
 export function findConfigDirs(env: NodeJS.ProcessEnv = process.env): ConfigDir[] {
   const home = homeOf(env);
@@ -49,26 +52,54 @@ export function findConfigDirs(env: NodeJS.ProcessEnv = process.env): ConfigDir[
     dirs.push(namedConfigDir(basename(env.CLAUDE_CONFIG_DIR), env.CLAUDE_CONFIG_DIR));
   } else {
     dirs.push({
+      agent: 'claude',
       name: 'default',
       dir: join(home, '.claude'),
       env: { CLAUDE_CONFIG_DIR: undefined },
-      userState: join(home, '.claude.json'),
+      mcpConfig: join(home, '.claude.json'),
     });
   }
 
   const instances = join(home, '.ccs', 'instances');
-  if (!existsSync(instances)) return dirs;
-  for (const entry of readdirSync(instances, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-    const dir = join(instances, entry.name);
-    if (dirs.some((known) => sameDir(known.dir, dir))) continue;
-    dirs.push(namedConfigDir(entry.name, dir));
+  if (existsSync(instances)) {
+    for (const entry of readdirSync(instances, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      const dir = join(instances, entry.name);
+      if (dirs.some((known) => sameDir(known.dir, dir))) continue;
+      dirs.push(namedConfigDir(entry.name, dir));
+    }
+  }
+
+  const codex = env.CODEX_HOME || join(home, '.codex');
+  if (existsSync(codex)) {
+    dirs.push({
+      agent: 'codex',
+      name: 'codex',
+      dir: codex,
+      env: {},
+      mcpConfig: join(codex, 'config.toml'),
+    });
+  }
+  const omp = env.PI_CODING_AGENT_DIR || join(home, '.omp', 'agent');
+  if (existsSync(omp)) {
+    dirs.push({ agent: 'omp', name: 'omp', dir: omp, env: {}, mcpConfig: join(omp, 'mcp.json') });
   }
   return dirs;
 }
 
 function namedConfigDir(name: string, dir: string): ConfigDir {
-  return { name, dir, env: { CLAUDE_CONFIG_DIR: dir }, userState: join(dir, '.claude.json') };
+  return {
+    agent: 'claude',
+    name,
+    dir,
+    env: { CLAUDE_CONFIG_DIR: dir },
+    mcpConfig: join(dir, '.claude.json'),
+  };
+}
+
+/** Codex and oh-my-pi both read skills from `~/.agents/skills`, where the skills CLI puts Codex's. */
+export function sharedSkillsDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(homeOf(env), '.agents');
 }
 
 /**
@@ -86,10 +117,11 @@ export function filesDir(dir: string): string {
 
 export function globalTarget(config: ConfigDir, projectDir: string): Target {
   return {
+    agent: config.agent,
     scope: 'global',
     projectDir,
     dir: config.dir,
-    userState: config.userState,
+    mcpConfig: config.mcpConfig,
     env: config.env,
     name: config.name,
   };
@@ -104,10 +136,11 @@ export function resolveTarget(
   if (!current) throw new Error('no Claude config dir found');
   if (scope === 'global') return globalTarget(current, projectDir);
   return {
+    agent: 'claude',
     scope: 'project',
     projectDir,
     dir: join(projectDir, '.claude'),
-    userState: current.userState,
+    mcpConfig: current.mcpConfig,
     env: {},
   };
 }

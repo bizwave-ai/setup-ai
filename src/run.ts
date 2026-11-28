@@ -20,6 +20,7 @@ import { claudeInterviewer, type Interviewer, type InterviewUi, interview } from
 import {
   CATEGORY_IDS,
   chosenConfigDirs,
+  itemsNotFor,
   type PlannedItem,
   resolveItems,
   type Selection,
@@ -98,6 +99,7 @@ function personalSection(path: string): FilesItem {
     category: 'personal',
     label: 'Your personal CLAUDE.md section',
     scopes: ['global'],
+    agents: ['claude', 'codex', 'omp'],
     files: [],
     claudeMd: [path],
   };
@@ -172,7 +174,7 @@ async function ask(selection: Selection, env: NodeJS.ProcessEnv): Promise<Select
   if (!anyGlobal || configs.length < 2) return answers;
   const instances = answered(
     await p.multiselect<string>({
-      message: 'Which Claude config dirs should get the global items?',
+      message: 'Which agents and config dirs should get the global items?',
       options: configs.map((c) => ({ value: c.name, label: c.name, hint: c.dir })),
       initialValues: chosenConfigDirs(selection.instances, env).map((c) => c.name),
       required: true,
@@ -265,6 +267,12 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   p.note(summary(planned, options.projectDir), 'Plan');
   for (const item of skipped) {
     p.log.info(`Skipped on ${platform}: ${item.label} (${item.platforms?.join(', ')} only)`);
+  }
+  const agents = new Set(planned.map(({ target }) => target.agent));
+  for (const agent of agents) {
+    if (agent === 'claude') continue;
+    const claudeOnly = itemsNotFor(agent, selection.categories).map((item) => item.id);
+    if (claudeOnly.length > 0) p.log.info(`Not set up for ${agent}: ${claudeOnly.join(', ')}`);
   }
 
   if (options.dryRun) {

@@ -1,11 +1,12 @@
 import { CATEGORIES, ITEMS } from './catalog/catalog.ts';
-import type { CategoryId, Command, Item, Scope } from './catalog/types.ts';
+import type { Agent, CategoryId, Command, Item, Scope } from './catalog/types.ts';
 import {
   type ConfigDir,
   filesDir,
   findConfigDirs,
   globalTarget,
   resolveTarget,
+  sharedSkillsDir,
   type Target,
 } from './target.ts';
 
@@ -56,25 +57,42 @@ export function chosenConfigDirs(
   return all.filter((config) => instances.includes(config.name));
 }
 
+const agentsOf = (item: Item): readonly Agent[] => item.agents ?? ['claude'];
+
 /**
  * Plugins and MCP servers live in each config dir; files are written once per real dir; a tool
- * or skill is installed once for the machine.
+ * is installed once for the machine, and a skill once for Claude and once for the other agents.
  */
-function globalTargets(item: Item, configs: readonly ConfigDir[], projectDir: string): Target[] {
+function globalTargets(
+  item: Item,
+  configs: readonly ConfigDir[],
+  projectDir: string,
+  env: NodeJS.ProcessEnv,
+): Target[] {
+  const mine = configs.filter((config) => agentsOf(item).includes(config.agent));
   switch (item.kind) {
     case 'plugin':
     case 'mcp':
-      return configs.map((config) => globalTarget(config, projectDir));
+      return mine.map((config) => globalTarget(config, projectDir));
     case 'installer':
-      return configs.slice(0, 1).map((config) => globalTarget(config, projectDir));
-    case 'skill':
-      return configs.slice(0, 1).map((config) => ({
-        ...globalTarget(config, projectDir),
-        dir: filesDir(config.dir),
-      }));
+      return mine.slice(0, 1).map((config) => globalTarget(config, projectDir));
+    case 'skill': {
+      const claude = mine.find((config) => config.agent === 'claude');
+      const others = mine.filter((config) => config.agent !== 'claude');
+      const targets: Target[] = [];
+      if (claude) targets.push({ ...globalTarget(claude, projectDir), dir: filesDir(claude.dir) });
+      if (others[0]) {
+        targets.push({
+          ...globalTarget(others[0], projectDir),
+          dir: sharedSkillsDir(env),
+          name: others.map((config) => config.name).join(', '),
+        });
+      }
+      return targets;
+    }
     case 'files': {
-      const unseen = new Set(configs.map((config) => filesDir(config.dir)));
-      const firstPerFilesDir = configs.filter((config) => unseen.delete(filesDir(config.dir)));
+      const unseen = new Set(mine.map((config) => filesDir(config.dir)));
+      const firstPerFilesDir = mine.filter((config) => unseen.delete(filesDir(config.dir)));
       return firstPerFilesDir.map((config) => ({
         ...globalTarget(config, projectDir),
         dir: filesDir(config.dir),
@@ -86,6 +104,13 @@ function globalTargets(item: Item, configs: readonly ConfigDir[], projectDir: st
 
 const supports = (item: Item, platform: NodeJS.Platform) =>
   !item.platforms || item.platforms.includes(platform);
+
+/** Items of the chosen categories that an agent does not get. */
+export function itemsNotFor(agent: Agent, categories: readonly CategoryId[]): Item[] {
+  return ITEMS.filter(
+    (item) => categories.includes(item.category) && !agentsOf(item).includes(agent),
+  );
+}
 
 /** Items of the chosen categories that this OS skips. */
 export function unsupportedItems(
@@ -125,7 +150,7 @@ export function resolveItems(
     const forced = scope !== wanted;
     const targets =
       scope === 'global'
-        ? globalTargets(item, configs, projectDir)
+        ? globalTargets(item, configs, projectDir, env)
         : [resolveTarget('project', projectDir, env)];
     return targets.map((target) => ({ item, target, forced }));
   });

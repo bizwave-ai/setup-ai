@@ -209,6 +209,28 @@ describe('resolveItems', () => {
 
       expect(names).toEqual(['work', 'personal', 'solo']);
     });
+
+    it('finds Codex and oh-my-pi after the Claude dirs, at their env overrides too', async () => {
+      await mkdir(join(home, '.codex'));
+      await mkdir(join(home, 'omp-dir'));
+
+      const found = findConfigDirs({ HOME: home, PI_CODING_AGENT_DIR: join(home, 'omp-dir') })
+        .slice(-2)
+        .map(({ agent, dir, mcpConfig }) => [agent, dir, mcpConfig]);
+
+      expect(found).toEqual([
+        ['codex', join(home, '.codex'), join(home, '.codex/config.toml')],
+        ['omp', join(home, 'omp-dir'), join(home, 'omp-dir/mcp.json')],
+      ]);
+    });
+
+    it('leaves out Codex and oh-my-pi when their dirs are missing', () => {
+      const agents = findConfigDirs({ HOME: home, CODEX_HOME: join(home, 'none') }).map(
+        ({ agent }) => agent,
+      );
+
+      expect(agents).toEqual(['claude', 'claude', 'claude', 'claude']);
+    });
   });
 });
 

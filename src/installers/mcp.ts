@@ -6,7 +6,7 @@ import type { Target } from '../target.ts';
 import type { Change, InstallContext, Installer } from './types.ts';
 
 async function registered(target: Target, name: string): Promise<object | undefined> {
-  const raw = await readIfExists(target.userState);
+  const raw = await readIfExists(target.mcpConfig);
   if (!raw) return undefined;
   return JSON.parse(raw.toString('utf8')).mcpServers?.[name];
 }
