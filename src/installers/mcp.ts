@@ -25,8 +25,8 @@ function headerValues(item: McpItem): { headers: Record<string, string>; missing
 export class McpInstaller implements Installer<McpItem> {
   plan(item: McpItem): Change[] {
     const { name, url, headers = {} } = item.server;
-    const secrets = Object.values(headers).map((header) => header.env);
-    return [{ type: 'register-mcp-server', name, url, secrets }];
+    const secretVars = Object.values(headers).map((header) => header.env);
+    return [{ type: 'register-mcp-server', name, url, secretVars }];
   }
 
   async install(item: McpItem, target: Target, { log, signal }: InstallContext): Promise<void> {

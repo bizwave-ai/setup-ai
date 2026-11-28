@@ -55,7 +55,7 @@ describe('McpInstaller', () => {
         type: 'register-mcp-server',
         name: 'firecrawl',
         url: 'https://mcp.example/mcp',
-        secrets: ['TEST_FC_KEY'],
+        secretVars: ['TEST_FC_KEY'],
       },
     ]);
   });
