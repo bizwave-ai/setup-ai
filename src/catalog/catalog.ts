@@ -46,7 +46,6 @@ export const CATEGORIES: readonly Category[] = [
 const CC_TOOLKIT = { name: 'cc-toolkit', source: 'grixu/cc-toolkit' };
 
 function skill(name: string, source: string, label: string): SkillItem {
-  // The skills CLI installs into ~/.claude/skills only.
   return {
     kind: 'skill',
     id: name,

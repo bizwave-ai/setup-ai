@@ -258,7 +258,7 @@ describe('resolveItems', () => {
         .map(({ target }) => [target.agent, target.dir, target.name]);
 
       expect(targets).toEqual([
-        ['claude', await realpath(join(home, '.claude')), 'default'],
+        ['claude', join(home, '.claude'), 'default'],
         ['codex', join(home, '.agents'), 'codex, omp'],
       ]);
     });

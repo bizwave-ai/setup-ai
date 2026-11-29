@@ -80,7 +80,7 @@ function globalTargets(
       const claude = mine.find((config) => config.agent === 'claude');
       const others = mine.filter((config) => config.agent !== 'claude');
       const targets: Target[] = [];
-      if (claude) targets.push({ ...globalTarget(claude, projectDir), dir: filesDir(claude.dir) });
+      if (claude) targets.push(globalTarget(claude, projectDir));
       if (others[0]) {
         targets.push({
           ...globalTarget(others[0], projectDir),
