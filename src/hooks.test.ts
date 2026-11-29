@@ -51,6 +51,13 @@ describe('block-dangerous-commands', () => {
   ])('allows %s', (cmd) => {
     expect(dangerous(cmd).blocked).toBe(false);
   });
+
+  // A hook that times out lets the command run, so matching must stay linear in its length.
+  it('checks a long run of numeric arguments quickly', () => {
+    const start = performance.now();
+    dangerous(`time ${Array(12).fill('1234567890').join(' ')}`);
+    expect(performance.now() - start).toBeLessThan(50);
+  });
 });
 
 describe('protect-secrets', () => {

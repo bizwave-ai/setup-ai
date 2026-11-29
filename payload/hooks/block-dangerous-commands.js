@@ -23,7 +23,7 @@ const fs = require('fs');
 const path = require('path');
 
 const SAFETY_LEVEL = 'high';
-const RM = /(?:^\s*|[;&|(`\n{!]\s*|\b(?:then|do|else|sudo|xargs|command|exec|nohup|time|timeout|nice|env|doas|eval)\s+|\b(?:ba|z)?sh\s+-\w*c\s+["']\s*)(?:(?:-\S+|\d+\S*|\w+=\S*)\s+)*(?:\S*\/|\\)?["']?rm["']?/.source;
+const RM = /(?:^\s*|[;&|(`\n{!]\s*|\b(?:then|do|else|sudo|xargs|command|exec|nohup|time|timeout|nice|env|doas|eval)\s+|\b(?:ba|z)?sh\s+-\w*c\s+["']\s*)(?:(?:-|\d|[A-Za-z_]\w*=)\S*\s+)*(?:\S*\/|\\)?["']?rm["']?/.source;
 const RM_ARGS = RM + /\s+([^\s;&|<>]+\s+)*/.source;
 
 const PATTERNS = [
