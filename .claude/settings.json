@@ -1,0 +1,8 @@
+{
+  "enabledPlugins": {
+    "code-review@cc-toolkit": true,
+    "dev-kit@cc-toolkit": true,
+    "code-story@cc-toolkit": true,
+    "anti-slop@cc-toolkit": true
+  }
+}
