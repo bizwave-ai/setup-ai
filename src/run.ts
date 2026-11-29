@@ -89,7 +89,9 @@ async function offerInterview(options: RunOptions, path: string): Promise<void> 
   try {
     section = await interview(options.interviewer ?? claudeInterviewer(options.env), clackUi);
   } catch (error) {
-    p.log.warn(`Skipped the personal section: ${error instanceof Error ? error.message : String(error)}`);
+    p.log.warn(
+      `Skipped the personal section: ${error instanceof Error ? error.message : String(error)}`,
+    );
     return;
   }
   if (!section) return;
