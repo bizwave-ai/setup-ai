@@ -125,7 +125,7 @@ const OP_SECRET = /\bop\s+(?:read|inject|item\s+get|document\s+get)\b/g;
 const OP_ASSIGNED = /[A-Za-z_][A-Za-z0-9_]*=\$\(\s*$/;
 // `op item get --format json` prints concealed values even without --reveal, so only a final
 // jq stage that keeps nothing but label, type and id may follow it.
-const OP_METADATA_LOOKUP = /^op\s+item\s+get\b[^|;&]*\|\s*jq\s+(?:-[a-z]+\s+)*'\.fields\[\]\s*(?:\|\s*\{\s*(?:label|type|id)(?:\s*,\s*(?:label|type|id))*\s*\}|\.(?:label|type|id))'\s*(?:$|[;&])/;
+const OP_METADATA_LOOKUP = /^op\s+item\s+get\b(?:[^|;&>]|\b2>\s*\/dev\/null)*\|\s*jq\s+(?:-[a-z]+\s+)*'\.fields\[\]\s*(?:\|\s*\{\s*(?:label|type|id)(?:\s*,\s*(?:label|type|id))*\s*\}|\.(?:label|type|id))'\s*(?:$|[;&])/;
 
 function substitutionBody(cmd, start) {
   let depth = 1;
