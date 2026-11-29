@@ -109,9 +109,9 @@ const BASH_PATTERNS = [
   // HIGH - Process environ
   { level: 'high', id: 'proc-environ',           regex: /\/proc\/[^/]*\/environ/,                                          reason: 'Reading process environment' },
   { level: 'high', id: 'xargs-cat-env',          regex: /\.env\b[^;&\n]*\|\s*xargs\b[^;&|\n]*\b(cat|less|head|tail|more)\b|\bxargs\b[^;&|\n]*\b(cat|less|head|tail|more)\b[^;&|\n]*\.env\b/i, reason: 'Reading .env via xargs' },
-  { level: 'high', id: 'find-exec-cat-env',      regex: /\bfind\b[^;&|\n]*\.env\b[^;&|\n]*-exec\b/i,                       reason: 'Finding and reading .env files' },
+  { level: 'high', id: 'find-exec-cat-env',      regex: /\bfind\b[^;&|\n]*\.env\b[^;&|\n]*-exec(?:dir)?\b/i,                reason: 'Finding and reading .env files' },
   { level: 'high', id: 'xargs-cat',              regex: /\bxargs\b[^;&|\n]*\b(cat|less|head|tail|more)\b/i,                 reason: 'Reading found files via xargs' },
-  { level: 'high', id: 'find-exec-cat',          regex: /\bfind\b[^;&|\n]*-exec\s+(cat|less|head|tail|more)\b/i,           reason: 'Reading found files via find -exec' },
+  { level: 'high', id: 'find-exec-cat',          regex: /\bfind\b[^;&|\n]*-exec(?:dir)?\s+(cat|less|head|tail|more)\b/i,    reason: 'Reading found files via find -exec' },
 
   // STRICT
   { level: 'strict', id: 'grep-password',        regex: /\bgrep\b[^|;]*(-r|--recursive)[^|;]*(password|secret|api.?key|token|credential)/i, reason: 'Grep for secrets may expose them' },
