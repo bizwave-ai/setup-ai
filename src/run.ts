@@ -85,7 +85,13 @@ async function offerInterview(options: RunOptions, path: string): Promise<void> 
     }),
   );
   if (!wanted) return;
-  const section = await interview(options.interviewer ?? claudeInterviewer(options.env), clackUi);
+  let section: string | undefined;
+  try {
+    section = await interview(options.interviewer ?? claudeInterviewer(options.env), clackUi);
+  } catch (error) {
+    p.log.warn(`Skipped the personal section: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
   if (!section) return;
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, `${section.trim()}\n`);
