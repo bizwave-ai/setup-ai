@@ -1,0 +1,82 @@
+import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PAYLOAD_DIR } from './target.ts';
+
+type Check = (cmd: string) => { blocked: boolean };
+let dir: string;
+let dangerous: Check;
+let secrets: Check;
+
+// The hooks are CommonJS, which this repo's "type": "module" would break, so they load from outside.
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'setup-ai-hooks-'));
+  const load = async (name: string) => {
+    const script = join(dir, name);
+    await copyFile(new URL(`hooks/${name}`, PAYLOAD_DIR), script);
+    return createRequire(script)(script);
+  };
+  dangerous = (await load('block-dangerous-commands.js')).checkCommand;
+  secrets = (await load('protect-secrets.js')).checkBashCommand;
+});
+
+afterAll(() => rm(dir, { recursive: true, force: true }));
+
+describe('block-dangerous-commands', () => {
+  it.each([
+    'rm -rf ~',
+    '/bin/rm -rf ~',
+    '\\rm -rf ~',
+    'sudo -E rm -rf /',
+    'FOO=1 rm -rf ~',
+    'env FOO=1 rm -rf ~',
+    'timeout 5 rm -rf ~',
+    'xargs -0 rm -rf /',
+    'bash -lc "rm -rf ~"',
+    'eval rm -rf ~',
+    '! rm -rf ~',
+    'if true; then rm -rf $HOME; fi',
+  ])('blocks %s', (cmd) => {
+    expect(dangerous(cmd).blocked).toBe(true);
+  });
+
+  it.each([
+    'docker run --rm -it node',
+    'git rm -rf .',
+    'pnpm rm left-pad',
+    'rm -rf ./build',
+    'rm -f a < /dev/null',
+  ])('allows %s', (cmd) => {
+    expect(dangerous(cmd).blocked).toBe(false);
+  });
+
+  // A hook that times out lets the command run, so matching must stay linear in its length.
+  it('checks a long run of numeric arguments quickly', () => {
+    const start = performance.now();
+    dangerous(`time ${Array(12).fill('1234567890').join(' ')}`);
+    expect(performance.now() - start).toBeLessThan(50);
+  });
+});
+
+describe('protect-secrets', () => {
+  it.each([
+    "op item get x --reveal --format json > /dev/stderr | jq '.fields[].label'",
+    "op item get x --format json > /tmp/out | jq '.fields[].label'",
+    'op item get x --format json | jq \'.fields[] | select(.label=="password")\'',
+    'find . -name .env -execdir cat {} \\;',
+    "find . -name '*.pem' -execdir cat {} +",
+    'find ~/.ssh -name id_ed25519 | xargs cat',
+  ])('blocks %s', (cmd) => {
+    expect(secrets(cmd).blocked).toBe(true);
+  });
+
+  it.each([
+    "op item get x --format json 2>/dev/null | jq '.fields[] | {label, type}'",
+    'find . -name "*.log" -exec rm {} \\;',
+    'grep -r location src',
+  ])('allows %s', (cmd) => {
+    expect(secrets(cmd).blocked).toBe(false);
+  });
+});

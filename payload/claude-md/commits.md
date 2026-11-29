@@ -1,4 +1,4 @@
-# Commits & working files
+## Commits & working files
 
 - Commits are surgical: one logical change per commit; use `git commit --fixup`
   when amending earlier commits on the branch

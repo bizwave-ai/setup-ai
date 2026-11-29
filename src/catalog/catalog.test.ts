@@ -40,6 +40,9 @@ describe('catalog', () => {
         expect(existsSync(payload(path)), `${item.id}: ${path}`).toBe(true);
         expect(item.files, `${item.id} must copy ${path}`).toContain(path);
       }
+      for (const fragment of item.claudeMd ?? []) {
+        expect(existsSync(payload(fragment)), `${item.id}: ${fragment}`).toBe(true);
+      }
     }
   });
 });

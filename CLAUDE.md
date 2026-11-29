@@ -5,9 +5,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 An interactive CLI that sets up the harness of AI coding agents: it installs hooks, rules,
-skills, agents, settings and MCP config. Targets: Claude Code (`~/.claude`, `.claude/`),
-Codex (`~/.codex/config.toml`, `AGENTS.md`), Gemini CLI (`~/.gemini/settings.json`,
-`GEMINI.md`) and multiple Claude config dirs (`CLAUDE_CONFIG_DIR`, ccs instances).
+skills, settings and MCP config. Targets: Claude Code (`~/.claude`, `.claude/`, and
+multiple config dirs through `CLAUDE_CONFIG_DIR` and ccs instances), Codex (`~/.codex` or
+`$CODEX_HOME`) and oh-my-pi (`~/.omp/agent` or `$PI_CODING_AGENT_DIR`), the last two
+globally only.
 
 Files in `payload/` are **content the CLI installs** into a user's harness, not instructions
 for working on this repo.
@@ -41,6 +42,35 @@ for working on this repo.
   commands, so they work on Windows.
 - Keep the change plan (what would be written where) a pure function separate from the UI,
   so it can be unit-tested and shown with `--dry-run`; clack has no testing helper.
+- Global items go to every config dir `findConfigDirs` returns: the default one (or
+  `$CLAUDE_CONFIG_DIR`) and each `~/.ccs/instances/*`. Plugins and MCP servers install per
+  dir through `CLAUDE_CONFIG_DIR`; files are written once per real dir, found through the
+  `settings.json` symlink; tools and skills install once.
+- Write through symlinks, never over them: ccs instances link `settings.json`, `CLAUDE.md`
+  and `rules/` to a shared dir.
+- Rules ship as fragments in `payload/claude-md/`, each written as its own marked section
+  of `CLAUDE.md`. `payload/rules/` holds only path-scoped rules, which work only from there.
+- MCP header values come from environment variables at install time and reach
+  `claude mcp add-json` on stdin. Keep them out of the plan, log lines and arguments.
+- Nothing personal goes into `payload/` or the catalog. A user's own MCP servers, skills and
+  plugins belong in the `--config` profile they keep elsewhere; each entry goes to every
+  agent that supports its kind unless its `agents` lists some. Their personal `CLAUDE.md` section
+  is `personal.md` beside that profile (or `~/.config/setup-ai/` without one), written by an
+  interview: `claude -p` with `payload/setup-ai/interview.md` as the system prompt and
+  `--json-schema` for each turn, continued with `--resume`. An existing `personal.md` is
+  reused without asking; `--interview` asks again.
+- Catalog skills install from their source repos with the `skills` CLI; never copy a skill
+  into `payload/`.
+- The zvec-grep embedding model is recommended from the machine (Apple Silicon, RAM, cores)
+  and whether repos hold non-English text, then set with `zg --config model set … --default`.
+- Mark items that need one OS with `platforms`; the plan lists what this OS skips.
+- Items reach Codex and oh-my-pi only when their `agents` names them; the plan lists what
+  each agent skips. oh-my-pi installs Claude-format marketplace plugins, but the catalog's
+  plugins rely on tools it lacks, so only profile plugins go there. Their rules go to `AGENTS.md`. Codex reads Claude's hook format from
+  `hooks.json`; oh-my-pi loads only TypeScript hooks, so `payload/omp/claude-hooks.ts` runs
+  the same scripts from `claude-hooks.json`. Their MCP config names the key's variable
+  (`env_http_headers`, `${VAR}`) and never holds its value. Skills for both go to
+  `~/.agents/skills`.
 
 ## Commits
 

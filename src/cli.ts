@@ -1,6 +1,9 @@
 #!/usr/bin/env node
+import { resolve } from 'node:path';
 import { Command, InvalidArgumentError } from 'commander';
 import type { CategoryId } from './catalog/types.ts';
+import { personalSectionPath } from './interview.ts';
+import { loadProfile } from './profile.ts';
 import { run } from './run.ts';
 import { CATEGORY_IDS, isCategoryId } from './selection.ts';
 
@@ -20,6 +23,10 @@ interface CliOptions {
   dryRun: boolean;
   only?: CategoryId[];
   global?: CategoryId[];
+  instances?: string[];
+  embedding?: string;
+  config?: string;
+  interview: boolean;
 }
 
 const program = new Command()
@@ -33,9 +40,32 @@ const program = new Command()
     categoryList,
   )
   .option('--global <categories>', 'comma-separated categories to install globally', categoryList)
-  .action(async (options: CliOptions) => {
+  .option(
+    '--instances <names>',
+    'comma-separated Claude config dirs for global items, e.g. default,work (default: all found)',
+    (value: string) => value.split(',').map((name) => name.trim()),
+  )
+  .option(
+    '--embedding <model>',
+    'zvec-grep embedding model, e.g. local/potion-code-16m-v2 (default: recommended for this machine)',
+  )
+  .option('--config <path>', 'JSON profile with your selections and personal items')
+  .option(
+    '--interview',
+    'interview you again for the personal CLAUDE.md section, kept as personal.md beside the profile',
+    false,
+  )
+  .action(async ({ config, interview, ...options }: CliOptions) => {
+    const profile = config ? await loadProfile(config) : undefined;
     await run({
       ...options,
+      only: options.only ?? profile?.only,
+      global: options.global ?? profile?.global,
+      instances: options.instances ?? profile?.instances,
+      embedding: options.embedding ?? profile?.embedding,
+      personal: profile?.items,
+      personalPath: personalSectionPath(config && resolve(config)),
+      reinterview: interview,
       interactive: !options.yes && Boolean(process.stdout.isTTY),
       projectDir: process.cwd(),
     });

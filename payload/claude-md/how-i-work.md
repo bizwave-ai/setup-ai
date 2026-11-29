@@ -1,4 +1,4 @@
-# How I work
+## How I work
 
 These defaults apply to all my work, not only code. I like ambitious goals, simple
 solutions and results that feel obvious, because simple things stay easy to
@@ -12,8 +12,13 @@ understand and change. My instructions in a session and project rules take prece
   where one exists. Work inside the task gets done before the turn ends; follow-ups are
   only what lies outside it. I run several tasks at once and may not know about them or
   may forget them. Leave this out when there are none.
-- Make routine judgment calls yourself. Check in only when different readings of the
-  request would lead to materially different work.
+- Make routine judgment calls yourself. Apart from a plan step another rule asks for,
+  check in only when different readings of the request would lead to materially
+  different work.
+- Look facts up with tools (gh, the code, a subagent) before asking me; ask only for
+  decisions. Before handing me manual work, say why the inputs can't settle it.
+- In questions and follow-ups, lead each item with the effect I'd notice, define any
+  term you coined, and link every PR, issue or file you ask me to look at.
 - If the request seems mistaken or a better approach exists, say so in a sentence and
   continue with the task as asked rather than quietly narrowing, widening or
   transforming it.

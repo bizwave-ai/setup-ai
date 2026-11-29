@@ -1,6 +1,7 @@
-import type { Category, HookSpec, Item, PluginItem, Scope } from './types.ts';
+import type { Agent, Category, Item, PluginItem, Scope, SkillItem } from './types.ts';
 
 const BOTH: readonly Scope[] = ['project', 'global'];
+export const ALL_AGENTS: readonly Agent[] = ['claude', 'codex', 'omp'];
 
 export const CATEGORIES: readonly Category[] = [
   {
@@ -16,9 +17,19 @@ export const CATEGORIES: readonly Category[] = [
   { id: 'process-flow', label: 'Process flow', hint: 'plan first, plan review in Plannotator' },
   { id: 'context-saving', label: 'Context saving', hint: 'lean tool use, compaction' },
   {
-    id: 'code-graph',
-    label: 'Code graph (CBM)',
-    hint: 'codebase-memory-mcp, its hooks and agents',
+    id: 'code-search',
+    label: 'Code search (zvec-grep)',
+    hint: 'zg CLI and the code-index plugin that sets it up per repo',
+  },
+  {
+    id: 'mcp-servers',
+    label: 'MCP servers',
+    hint: 'context7 docs, firecrawl web search; keys from $CONTEXT7_API_KEY, $FIRECRAWL_API_KEY',
+  },
+  {
+    id: 'skills',
+    label: 'Skills',
+    hint: 'writing for agents, humanizer, retro, teach, agent-browser, diagrams, Obsidian',
   },
   {
     id: 'security-hooks',
@@ -34,6 +45,19 @@ export const CATEGORIES: readonly Category[] = [
 
 const CC_TOOLKIT = { name: 'cc-toolkit', source: 'grixu/cc-toolkit' };
 
+function skill(name: string, source: string, label: string): SkillItem {
+  return {
+    kind: 'skill',
+    id: name,
+    category: 'skills',
+    label,
+    scopes: ['global'],
+    agents: ALL_AGENTS,
+    source,
+    skill: name,
+  };
+}
+
 function ccToolkit(plugin: string, category: PluginItem['category'], label: string): PluginItem {
   return {
     kind: 'plugin',
@@ -46,13 +70,6 @@ function ccToolkit(plugin: string, category: PluginItem['category'], label: stri
   };
 }
 
-const CBM_AUGMENT: Omit<HookSpec, 'event' | 'matcher'> = {
-  run: 'python3',
-  script: 'hooks/cbm-hook-augment',
-  timeout: 5,
-  replaces: 'hook-augment',
-};
-
 export const ITEMS: readonly Item[] = [
   {
     kind: 'files',
@@ -60,14 +77,17 @@ export const ITEMS: readonly Item[] = [
     category: 'engineering-rules',
     label: 'Engineering rules',
     scopes: BOTH,
-    files: [
-      'rules/how-i-work.md',
-      'rules/pnpm.md',
-      'rules/check-docs.md',
-      'rules/language.md',
-      'rules/scope-discipline.md',
-      'rules/commits.md',
-      'rules/comments.md',
+    agents: ALL_AGENTS,
+    // The full comments rule is path-scoped, which works only from rules/; CLAUDE.md gets its gist.
+    files: ['rules/comments.md'],
+    claudeMd: [
+      'claude-md/how-i-work.md',
+      'claude-md/pnpm.md',
+      'claude-md/check-docs.md',
+      'claude-md/comments.md',
+      'claude-md/language.md',
+      'claude-md/scope-discipline.md',
+      'claude-md/commits.md',
     ],
   },
 
@@ -94,7 +114,9 @@ export const ITEMS: readonly Item[] = [
     category: 'process-flow',
     label: 'Plan-first rule',
     scopes: BOTH,
-    files: ['rules/plan-first.md'],
+    agents: ALL_AGENTS,
+    files: [],
+    claudeMd: ['claude-md/plan-first.md'],
   },
 
   {
@@ -103,7 +125,12 @@ export const ITEMS: readonly Item[] = [
     category: 'context-saving',
     label: 'Context-saving rules',
     scopes: BOTH,
-    files: ['rules/save-context.md', 'rules/tool-hygiene.md', 'rules/after-compaction.md'],
+    files: [],
+    claudeMd: [
+      'claude-md/save-context.md',
+      'claude-md/tool-hygiene.md',
+      'claude-md/after-compaction.md',
+    ],
   },
   {
     kind: 'plugin',
@@ -117,73 +144,84 @@ export const ITEMS: readonly Item[] = [
 
   {
     kind: 'installer',
-    id: 'codebase-memory-mcp',
-    category: 'code-graph',
-    label: 'codebase-memory-mcp server',
+    id: 'zvec-grep',
+    category: 'code-search',
+    label: 'zvec-grep (zg): local semantic code search',
     scopes: ['global'],
-    detect: { cmd: 'codebase-memory-mcp', args: ['--version'] },
-    // Re-running the CBM installer fails on the patched agents from cbm-agents, hence the skip via mcpServer.
-    install: { cmd: 'codebase-memory-mcp', args: ['install', '-y', '--clients=claude'] },
-    // cbm-hooks replaces these; the installer re-creates them on every run.
-    obsolete: [
-      'hooks/cbm-code-discovery-gate',
-      'hooks/cbm-session-reminder',
-      'hooks/cbm-subagent-reminder',
-    ],
-    // Deferred behind ToolSearch, the model tends to load only search_code.
-    mcpServer: { name: 'codebase-memory-mcp', fields: { alwaysLoad: true } },
+    detect: { cmd: 'zg', args: ['--version'] },
+    install: { cmd: 'pnpm', args: ['add', '-g', '@zvec/zvec-grep'] },
+  },
+  // Indexing, the MCP server and its rules are per repo, set up there by /code-index:setup.
+  ccToolkit('code-index', 'code-search', 'code-index: /code-index:setup for zvec-grep per repo'),
+
+  {
+    kind: 'mcp',
+    id: 'context7',
+    category: 'mcp-servers',
+    label: 'context7: current library docs',
+    scopes: ['global'],
+    agents: ALL_AGENTS,
+    server: {
+      name: 'context7',
+      url: 'https://mcp.context7.com/mcp',
+      // Works without a key at a lower rate limit.
+      headers: { CONTEXT7_API_KEY: { env: 'CONTEXT7_API_KEY', optional: true } },
+    },
+  },
+  {
+    kind: 'mcp',
+    id: 'firecrawl',
+    category: 'mcp-servers',
+    label: 'firecrawl: web search and scraping',
+    scopes: ['global'],
+    agents: ALL_AGENTS,
+    server: {
+      name: 'firecrawl',
+      url: 'https://mcp.firecrawl.dev/v2/mcp',
+      headers: { Authorization: { env: 'FIRECRAWL_API_KEY', prefix: 'Bearer ' } },
+    },
   },
   {
     kind: 'files',
-    id: 'cbm-hooks',
-    category: 'code-graph',
-    label: 'CBM hooks (search gate, graph hints, filtered augment)',
+    id: 'web-search-rule',
+    category: 'mcp-servers',
+    label: 'Rule: search the web with firecrawl',
     scopes: BOTH,
-    files: [
-      'hooks/cbm-hook-augment',
-      'hooks/cbm-bash-search-gate',
-      'hooks/cbm-search-graph-hint',
-      'hooks/cbm_graph_suggest.py',
-    ],
-    hooks: [
-      ...(['startup', 'resume', 'clear', 'compact'] as const).map((matcher) => ({
-        ...CBM_AUGMENT,
-        event: 'SessionStart' as const,
-        matcher,
-      })),
-      { ...CBM_AUGMENT, event: 'SubagentStart', matcher: '*' },
-      { ...CBM_AUGMENT, event: 'PreToolUse', matcher: 'Grep|Glob|Bash' },
-      { ...CBM_AUGMENT, event: 'PostToolUse', matcher: 'Read' },
-      { event: 'PreToolUse', matcher: 'Bash', script: 'hooks/cbm-bash-search-gate', timeout: 5 },
-      {
-        event: 'PreToolUse',
-        matcher: 'mcp__codebase-memory-mcp__search_code',
-        run: 'python3',
-        script: 'hooks/cbm-search-graph-hint',
-        timeout: 5,
-      },
-    ],
+    agents: ALL_AGENTS,
+    files: [],
+    claudeMd: ['claude-md/web-search.md'],
   },
-  {
-    kind: 'files',
-    id: 'cbm-agents',
-    category: 'code-graph',
-    label: 'CBM subagents',
-    scopes: BOTH,
-    files: [
-      'agents/codebase-memory.md',
-      'agents/codebase-memory-scout.md',
-      'agents/codebase-memory-auditor.md',
-    ],
-  },
-  {
-    kind: 'files',
-    id: 'cbm-rule',
-    category: 'code-graph',
-    label: 'Code-exploration rule',
-    scopes: BOTH,
-    files: ['rules/code-graph.md'],
-  },
+
+  skill(
+    'writing-for-agents',
+    'mattpocock/skills',
+    'writing-for-agents: skills, AGENTS.md, CLAUDE.md',
+  ),
+  skill('retro', 'mattpocock/skills', 'retro: retrospective on a coding session'),
+  skill('teach', 'mattpocock/skills', 'teach: learn a skill or concept in the workspace'),
+  skill('wait-what', 'mattpocock/skills', 'wait-what: re-pitch a message that did not land'),
+  skill('humanizer', 'blader/humanizer', 'humanizer: make text sound less AI-generated'),
+  skill(
+    'agent-browser',
+    'vercel-labs/agent-browser',
+    'agent-browser: drive a real Chrome (needs Chrome)',
+  ),
+  skill(
+    'fireworks-tech-graph',
+    'yizhiyanhua-ai/fireworks-tech-graph',
+    'fireworks-tech-graph: technical diagrams',
+  ),
+  skill(
+    'obsidian-markdown',
+    'kepano/obsidian-skills',
+    'obsidian-markdown: Obsidian Flavored Markdown',
+  ),
+  skill('obsidian-bases', 'kepano/obsidian-skills', 'obsidian-bases: Obsidian Bases files'),
+  skill(
+    'obsidian-cli',
+    'kepano/obsidian-skills',
+    'obsidian-cli: manage a vault with the Obsidian CLI',
+  ),
 
   {
     kind: 'files',
@@ -191,6 +229,7 @@ export const ITEMS: readonly Item[] = [
     category: 'security-hooks',
     label: 'Block dangerous commands, protect secrets',
     scopes: BOTH,
+    agents: ALL_AGENTS,
     files: ['hooks/block-dangerous-commands.js', 'hooks/protect-secrets.js'],
     hooks: [
       {
@@ -213,10 +252,16 @@ export const ITEMS: readonly Item[] = [
     category: 'security-hooks',
     label: '1Password secrets rule',
     scopes: BOTH,
-    files: ['rules/1password.md'],
+    agents: ALL_AGENTS,
+    files: [],
+    claudeMd: ['claude-md/1password.md'],
   },
 
-  ccToolkit('stop-sound', 'conveniences', 'stop-sound: chime when Claude waits for you'),
+  {
+    ...ccToolkit('stop-sound', 'conveniences', 'stop-sound: chime when Claude waits for you'),
+    // It plays clips with afplay, which only macOS has.
+    platforms: ['darwin'],
+  },
   {
     kind: 'files',
     id: 'statusline',

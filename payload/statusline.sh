@@ -75,19 +75,44 @@ pct_remain=$(( 100 - pct_used ))
 used_comma=$(format_commas $current)
 remain_comma=$(format_commas $(( size - current )))
 
-# Check reasoning effort
-settings_path="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
-effort_level="medium"
-if [ -n "$CLAUDE_CODE_EFFORT_LEVEL" ]; then
+# When launched via CCS (or any caller setting CLAUDE_CONFIG_DIR), Claude Code:
+#   - reads settings from $CLAUDE_CONFIG_DIR/settings.json
+#   - stores OAuth creds in Keychain svc "Claude Code-credentials-<sha256(dir)|0..8>"
+# Mirror that so this bar shows data for the active account, not ~/.claude.
+config_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+if [ -n "$CLAUDE_CONFIG_DIR" ]; then
+    # Linux images often ship sha256sum without shasum.
+    if command -v shasum >/dev/null 2>&1; then
+        cfg_hash=$(printf '%s' "$config_dir" | shasum -a 256 | cut -c1-8)
+    else
+        cfg_hash=$(printf '%s' "$config_dir" | sha256sum | cut -c1-8)
+    fi
+    keychain_svc="Claude Code-credentials-${cfg_hash}"
+    account_label="${config_dir##*/}"
+else
+    cfg_hash="default"
+    keychain_svc="Claude Code-credentials"
+    account_label=""
+fi
+
+# Reasoning effort: the session's own level (after /effort, the env var or a fallback) comes
+# in effort.level; settings.json only holds the default a session starts with.
+settings_path="$config_dir/settings.json"
+effort_level=$(echo "$input" | jq -r '.effort.level // empty' 2>/dev/null)
+if [ -z "$effort_level" ] && [ -n "$CLAUDE_CODE_EFFORT_LEVEL" ]; then
     effort_level="$CLAUDE_CODE_EFFORT_LEVEL"
-elif [ -f "$settings_path" ]; then
-    effort_val=$(jq -r '.effortLevel // empty' "$settings_path" 2>/dev/null)
-    [ -n "$effort_val" ] && effort_level="$effort_val"
+elif [ -z "$effort_level" ] && [ -f "$settings_path" ]; then
+    effort_level=$(jq -r '.effortLevel // empty' "$settings_path" 2>/dev/null)
 fi
 
 # ===== Build single-line output =====
 out=""
 out+="${blue}${model_name}${reset}"
+
+# CCS account label (only when CLAUDE_CONFIG_DIR is active)
+if [ -n "$account_label" ]; then
+    out+=" ${dim}|${reset} ${yellow}${account_label}${reset}"
+fi
 
 # Current working directory
 cwd=$(echo "$input" | jq -r '.cwd // empty')
@@ -105,13 +130,17 @@ fi
 
 out+=" ${dim}|${reset} "
 out+="${orange}${used_tokens}/${total_tokens}${reset} ${dim}(${reset}${green}${pct_used}%${reset}${dim})${reset}"
-out+=" ${dim}|${reset} "
-out+="effort: "
-case "$effort_level" in
-    low)    out+="${dim}low${reset}" ;;
-    medium) out+="${orange}med${reset}" ;;
-    *)      out+="${green}high${reset}" ;;
-esac
+# No level from the session, the env var or settings.json leaves the segment out.
+if [ -n "$effort_level" ]; then
+    out+=" ${dim}|${reset} "
+    out+="effort: "
+    case "$effort_level" in
+        low)    out+="${dim}low${reset}" ;;
+        medium) out+="${orange}med${reset}" ;;
+        high)   out+="${green}high${reset}" ;;
+        *)      out+="${red}${effort_level}${reset}" ;;
+    esac
+fi
 
 # ===== Cross-platform OAuth token resolution (from statusline.sh) =====
 # Tries credential sources in order: env var → macOS Keychain → Linux creds file → GNOME Keyring
@@ -124,10 +153,10 @@ get_oauth_token() {
         return 0
     fi
 
-    # 2. macOS Keychain
+    # 2. macOS Keychain (per-instance svc when CLAUDE_CONFIG_DIR is set)
     if command -v security >/dev/null 2>&1; then
         local blob
-        blob=$(security find-generic-password -s "Claude Code-credentials" -w 2>/dev/null)
+        blob=$(security find-generic-password -s "$keychain_svc" -w 2>/dev/null)
         if [ -n "$blob" ]; then
             token=$(echo "$blob" | jq -r '.claudeAiOauth.accessToken // empty' 2>/dev/null)
             if [ -n "$token" ] && [ "$token" != "null" ]; then
@@ -138,7 +167,7 @@ get_oauth_token() {
     fi
 
     # 3. Linux credentials file
-    local creds_file="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json"
+    local creds_file="${config_dir}/.credentials.json"
     if [ -f "$creds_file" ]; then
         token=$(jq -r '.claudeAiOauth.accessToken // empty' "$creds_file" 2>/dev/null)
         if [ -n "$token" ] && [ "$token" != "null" ]; then
@@ -150,7 +179,7 @@ get_oauth_token() {
     # 4. GNOME Keyring via secret-tool
     if command -v secret-tool >/dev/null 2>&1; then
         local blob
-        blob=$(timeout 2 secret-tool lookup service "Claude Code-credentials" 2>/dev/null)
+        blob=$(timeout 2 secret-tool lookup service "$keychain_svc" 2>/dev/null)
         if [ -n "$blob" ]; then
             token=$(echo "$blob" | jq -r '.claudeAiOauth.accessToken // empty' 2>/dev/null)
             if [ -n "$token" ] && [ "$token" != "null" ]; then
@@ -164,7 +193,8 @@ get_oauth_token() {
 }
 
 # ===== LINE 2 & 3: Usage limits with progress bars (cached) =====
-cache_file="/tmp/claude/statusline-usage-cache.json"
+# Per-instance cache file: prevents account A's usage from leaking into account B.
+cache_file="/tmp/claude/statusline-usage-cache-${cfg_hash}.json"
 cache_max_age=60  # seconds between API calls
 mkdir -p /tmp/claude
 

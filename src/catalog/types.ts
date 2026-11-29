@@ -1,13 +1,19 @@
 export type Scope = 'project' | 'global';
 
+export type Agent = 'claude' | 'codex' | 'omp';
+
 export type CategoryId =
   | 'engineering-rules'
   | 'engineering-plugins'
   | 'process-flow'
   | 'context-saving'
-  | 'code-graph'
+  | 'code-search'
+  | 'mcp-servers'
+  | 'skills'
   | 'security-hooks'
-  | 'conveniences';
+  | 'conveniences'
+  /** Items from the user's --config profile; always installed, never offered as a choice. */
+  | 'personal';
 
 export interface Category {
   id: CategoryId;
@@ -49,6 +55,10 @@ interface ItemBase {
   label: string;
   /** Scopes the item can be installed in; the first one is used when the chosen scope is missing. */
   scopes: readonly Scope[];
+  /** Operating systems the item works on; all when omitted. */
+  platforms?: readonly NodeJS.Platform[];
+  /** Agents the item is set up for globally; Claude only when omitted. Project items go to `.claude/`. */
+  agents?: readonly Agent[];
 }
 
 export interface PluginItem extends ItemBase {
@@ -61,23 +71,48 @@ export interface FilesItem extends ItemBase {
   kind: 'files';
   /** Paths inside `payload/`, which mirrors the layout of a Claude config dir. */
   files: readonly string[];
+  /** CLAUDE.md sections: fragments inside `payload/claude-md/`, or absolute paths to the user's own. */
+  claudeMd?: readonly string[];
   hooks?: readonly HookSpec[];
   statusLine?: { script: string };
 }
 
 export interface InstallerItem extends ItemBase {
   kind: 'installer';
-  /** Succeeds when the tool is on PATH. */
+  /** Succeeds when the tool is already installed, so `install` is skipped. */
   detect: Command;
   install: Command;
-  /** Paths inside the config dir that the tool's installer creates but nothing uses; removed afterwards. */
-  obsolete?: readonly string[];
-  /**
-   * The user-scope MCP server the tool's installer registers, and fields set on it.
-   * An existing entry means the tool is set up, so `install` is skipped.
-   */
-  mcpServer?: { name: string; fields: Readonly<Record<string, unknown>> };
+  /** Runs after the tool is found or installed, on every run. */
+  postInstall?: readonly Command[];
 }
 
-export type Item = PluginItem | FilesItem | InstallerItem;
+export interface McpHeader {
+  /** Environment variable that holds the value when setup-ai runs; never written to the plan or logs. */
+  env: string;
+  prefix?: string;
+  /** Leave the header out when the variable is unset, for servers usable without a key. */
+  optional?: boolean;
+}
+
+export interface McpServer {
+  name: string;
+  url: string;
+  headers?: Readonly<Record<string, McpHeader>>;
+}
+
+/** A user-scope HTTP MCP server. */
+export interface McpItem extends ItemBase {
+  kind: 'mcp';
+  server: McpServer;
+}
+
+/** A skill installed with the `skills` CLI for Claude Code. */
+export interface SkillItem extends ItemBase {
+  kind: 'skill';
+  /** A GitHub `owner/repo` or URL holding the skill. */
+  source: string;
+  skill: string;
+}
+
+export type Item = PluginItem | FilesItem | InstallerItem | McpItem | SkillItem;
 export type ItemKind = Item['kind'];

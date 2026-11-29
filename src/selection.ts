@@ -1,11 +1,25 @@
 import { CATEGORIES, ITEMS } from './catalog/catalog.ts';
-import type { CategoryId, Item, Scope } from './catalog/types.ts';
-import { resolveTarget, type Target } from './target.ts';
+import type { Agent, CategoryId, Command, Item, Scope } from './catalog/types.ts';
+import {
+  type ConfigDir,
+  filesDir,
+  findConfigDirs,
+  globalTarget,
+  resolveTarget,
+  sharedSkillsDir,
+  type Target,
+} from './target.ts';
 
 export interface Selection {
   categories: readonly CategoryId[];
   /** Categories to install globally; the rest go to the project. */
   global: readonly CategoryId[];
+  /** Names of the config dirs global items go to; all of them when omitted. */
+  instances?: readonly string[];
+  /** Items from a --config profile, installed whatever the categories. */
+  personal?: readonly Item[];
+  /** Extra commands an installer item runs after its install, by item id. */
+  postInstall?: Readonly<Record<string, readonly Command[]>>;
 }
 
 export interface PlannedItem {
@@ -28,14 +42,117 @@ export function scopeChoices(categories: readonly CategoryId[]): CategoryId[] {
   );
 }
 
+export function chosenConfigDirs(
+  instances: readonly string[] | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): ConfigDir[] {
+  const all = findConfigDirs(env);
+  if (!instances) return all;
+  const unknown = instances.filter((name) => !all.some((config) => config.name === name));
+  if (unknown.length > 0) {
+    throw new Error(
+      `unknown config dir ${unknown.join(', ')}; found ${all.map((c) => c.name).join(', ')}`,
+    );
+  }
+  return all.filter((config) => instances.includes(config.name));
+}
+
+const agentsOf = (item: Item): readonly Agent[] => item.agents ?? ['claude'];
+
+/**
+ * Plugins and MCP servers live in each config dir; files are written once per real dir; a tool
+ * is installed once for the machine, and a skill once for Claude and once for the other agents.
+ */
+function globalTargets(
+  item: Item,
+  configs: readonly ConfigDir[],
+  projectDir: string,
+  env: NodeJS.ProcessEnv,
+): Target[] {
+  const mine = configs.filter((config) => agentsOf(item).includes(config.agent));
+  switch (item.kind) {
+    case 'plugin':
+    case 'mcp':
+      return mine.map((config) => globalTarget(config, projectDir));
+    case 'installer':
+      return mine.slice(0, 1).map((config) => globalTarget(config, projectDir));
+    case 'skill': {
+      const claude = mine.find((config) => config.agent === 'claude');
+      const others = mine.filter((config) => config.agent !== 'claude');
+      const targets: Target[] = [];
+      if (claude) targets.push(globalTarget(claude, projectDir));
+      if (others[0]) {
+        targets.push({
+          ...globalTarget(others[0], projectDir),
+          dir: sharedSkillsDir(env),
+          name: others.map((config) => config.name).join(', '),
+        });
+      }
+      return targets;
+    }
+    case 'files': {
+      const unseen = new Set(mine.map((config) => filesDir(config.dir)));
+      const firstPerFilesDir = mine.filter((config) => unseen.delete(filesDir(config.dir)));
+      return firstPerFilesDir.map((config) => ({
+        ...globalTarget(config, projectDir),
+        dir: filesDir(config.dir),
+        // Claude's dirs may share these files, so no single instance name fits them.
+        name: config.agent === 'claude' ? undefined : config.name,
+      }));
+    }
+  }
+}
+
+const supports = (item: Item, platform: NodeJS.Platform) =>
+  !item.platforms || item.platforms.includes(platform);
+
+/** Items of the chosen categories that an agent does not get. */
+export function itemsNotFor(agent: Agent, categories: readonly CategoryId[]): Item[] {
+  return ITEMS.filter(
+    (item) => categories.includes(item.category) && !agentsOf(item).includes(agent),
+  );
+}
+
+/** Items of the chosen categories that this OS skips. */
+export function unsupportedItems(
+  categories: readonly CategoryId[],
+  platform: NodeJS.Platform = process.platform,
+): Item[] {
+  return ITEMS.filter((item) => categories.includes(item.category) && !supports(item, platform));
+}
+
 export function resolveItems(
   selection: Selection,
   projectDir: string,
   env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
 ): PlannedItem[] {
-  return ITEMS.filter((item) => selection.categories.includes(item.category)).map((item) => {
-    const wanted: Scope = selection.global.includes(item.category) ? 'global' : 'project';
+  const configs = chosenConfigDirs(selection.instances, env);
+  const catalog = ITEMS.filter((item) => selection.categories.includes(item.category));
+  const skills = new Set(catalog.flatMap((item) => (item.kind === 'skill' ? [item.skill] : [])));
+  // A profile may list a skill the catalog also offers; one install is enough.
+  const personal = (selection.personal ?? []).filter(
+    (item) => item.kind !== 'skill' || !skills.has(item.skill),
+  );
+  const chosen = [...catalog, ...personal]
+    .filter((item) => supports(item, platform))
+    .map((item) => {
+      const extra = selection.postInstall?.[item.id];
+      return item.kind === 'installer' && extra
+        ? { ...item, postInstall: [...(item.postInstall ?? []), ...extra] }
+        : item;
+    });
+  return chosen.flatMap((item) => {
+    const wanted: Scope =
+      item.category === 'personal' || selection.global.includes(item.category)
+        ? 'global'
+        : 'project';
     const scope = item.scopes.includes(wanted) ? wanted : (item.scopes[0] ?? wanted);
-    return { item, target: resolveTarget(scope, projectDir, env), forced: scope !== wanted };
+    const forced = scope !== wanted;
+    const targets =
+      scope === 'global'
+        ? globalTargets(item, configs, projectDir, env)
+        : [resolveTarget('project', projectDir, env)];
+    return targets.map((target) => ({ item, target, forced }));
   });
 }

@@ -1,11 +1,15 @@
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { FilesItem } from '../catalog/types.ts';
+import type { Agent, FilesItem } from '../catalog/types.ts';
 import { BACKUP_SUFFIX } from '../fs.ts';
-import { resolveTarget } from '../target.ts';
+import { globalTarget, resolveTarget } from '../target.ts';
 import { FileInstaller } from './files.ts';
+
+const agentTarget = (agent: Agent, dir: string) =>
+  globalTarget({ agent, name: agent, dir, env: {}, mcpConfig: join(dir, 'mcp') }, '/proj');
 
 const item: FilesItem = {
   kind: 'files',
@@ -13,7 +17,8 @@ const item: FilesItem = {
   category: 'security-hooks',
   label: 'Security hooks',
   scopes: ['project', 'global'],
-  files: ['hooks/protect-secrets.js', 'rules/1password.md'],
+  files: ['hooks/protect-secrets.js', 'rules/comments.md'],
+  claudeMd: ['claude-md/1password.md'],
   hooks: [
     { event: 'PreToolUse', matcher: 'Read', run: 'node', script: 'hooks/protect-secrets.js' },
   ],
@@ -38,10 +43,13 @@ describe('FileInstaller', () => {
     await installer.install(item, target, { log });
 
     expect((await stat(join(root, '.claude/hooks/protect-secrets.js'))).mode & 0o777).toBe(0o755);
-    expect((await stat(join(root, '.claude/rules/1password.md'))).mode & 0o111).toBe(0);
+    expect((await stat(join(root, '.claude/rules/comments.md'))).mode & 0o111).toBe(0);
     const settings = JSON.parse(await readFile(join(root, '.claude/settings.json'), 'utf8'));
     expect(settings.hooks.PreToolUse[0].hooks[0].command).toBe(
       'node "$CLAUDE_PROJECT_DIR"/.claude/hooks/protect-secrets.js',
+    );
+    expect(await readFile(join(root, '.claude/CLAUDE.md'), 'utf8')).toMatch(
+      /^<!-- setup-ai:1password -->\n## 1Password\n/,
     );
   });
 
@@ -50,13 +58,30 @@ describe('FileInstaller', () => {
 
     expect(installer.plan(item, target)).toEqual([
       { type: 'write-file', path: join(root, 'cfg/hooks/protect-secrets.js') },
-      { type: 'write-file', path: join(root, 'cfg/rules/1password.md') },
+      { type: 'write-file', path: join(root, 'cfg/rules/comments.md') },
+      {
+        type: 'compose-claude-md',
+        path: join(root, 'cfg/CLAUDE.md'),
+        sections: ['1password'],
+      },
       {
         type: 'merge-settings',
         path: join(root, 'cfg/settings.json'),
         entries: ['PreToolUse(Read) → hooks/protect-secrets.js'],
       },
     ]);
+  });
+
+  it('adds a fragment given by absolute path as its own section', async () => {
+    const target = resolveTarget('project', root);
+    const personal = join(root, 'personal.md');
+    await writeFile(personal, '## About me\n\n- backend dev\n');
+
+    await installer.install({ ...item, claudeMd: [personal] }, target, { log });
+
+    expect(await readFile(join(root, '.claude/CLAUDE.md'), 'utf8')).toContain(
+      '<!-- setup-ai:personal -->\n## About me\n\n- backend dev\n<!-- /setup-ai:personal -->',
+    );
   });
 
   it('changes nothing on a second run', async () => {
@@ -69,10 +94,38 @@ describe('FileInstaller', () => {
     expect(lines.every((line) => line.startsWith('unchanged:'))).toBe(true);
   });
 
+  it('gives Codex its rules in AGENTS.md and the hooks in hooks.json, without Claude-only files', async () => {
+    const target = agentTarget('codex', join(root, 'codex'));
+    const lines: string[] = [];
+
+    await installer.install(item, target, { log: (line) => lines.push(line) });
+
+    expect(existsSync(join(root, 'codex/rules/comments.md'))).toBe(false);
+    expect(await readFile(join(root, 'codex/AGENTS.md'), 'utf8')).toMatch(/## 1Password/);
+    const hooks = JSON.parse(await readFile(join(root, 'codex/hooks.json'), 'utf8'));
+    expect(hooks.hooks.PreToolUse[0].hooks[0].command).toBe(
+      `node "${join(root, 'codex/hooks/protect-secrets.js')}"`,
+    );
+    expect(lines).toContain('Codex runs new or changed hooks only after you trust them in /hooks');
+  });
+
+  it('gives oh-my-pi the hook adapter and its list of Claude hooks', () => {
+    const target = agentTarget('omp', join(root, 'omp'));
+
+    expect(
+      installer.plan(item, target).map((change) => ('path' in change ? change.path : change.type)),
+    ).toEqual([
+      join(root, 'omp/hooks/protect-secrets.js'),
+      join(root, 'omp/hooks/pre/claude-hooks.ts'),
+      join(root, 'omp/AGENTS.md'),
+      join(root, 'omp/claude-hooks.json'),
+    ]);
+  });
+
   it('backs up a file with other content before replacing it', async () => {
     const target = resolveTarget('project', root);
     await installer.install(item, target, { log });
-    const rule = join(root, '.claude/rules/1password.md');
+    const rule = join(root, '.claude/rules/comments.md');
     await writeFile(rule, 'my own rule\n');
 
     await installer.install(item, target, { log });

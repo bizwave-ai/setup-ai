@@ -1,7 +1,12 @@
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import * as p from '@clack/prompts';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseProfile } from './profile.ts';
 import { run } from './run.ts';
-import { resolveItems, scopeChoices } from './selection.ts';
+import { CATEGORY_IDS, resolveItems, scopeChoices } from './selection.ts';
+import { findConfigDirs } from './target.ts';
 
 vi.mock('@clack/prompts', () => ({
   intro: vi.fn(),
@@ -11,19 +16,95 @@ vi.mock('@clack/prompts', () => ({
   isCancel: vi.fn(() => false),
   multiselect: vi.fn(),
   confirm: vi.fn(),
+  log: { info: vi.fn() },
 }));
 
-const env = { CLAUDE_CONFIG_DIR: '/cfg' };
+const env = { CLAUDE_CONFIG_DIR: '/cfg', HOME: '/no-home' };
 
 describe('run', () => {
   it('plans every category for the project without prompting when not interactive', async () => {
     const planned = await run({ interactive: false, dryRun: true, projectDir: '/proj', env });
 
     expect(p.multiselect).not.toHaveBeenCalled();
-    expect(new Set(planned.map(({ item }) => item.category)).size).toBe(7);
+    expect(new Set(planned.map(({ item }) => item.category)).size).toBe(9);
     expect(
-      planned.filter(({ target }) => target.scope === 'global').map(({ item }) => item.id),
-    ).toEqual(['codebase-memory-mcp', 'statusline']);
+      planned
+        .filter(({ target, item }) => target.scope === 'global' && item.kind !== 'skill')
+        .map(({ item }) => item.id),
+    ).toEqual(['zvec-grep', 'context7', 'firecrawl', 'statusline']);
+  });
+
+  it('skips macOS-only items on Linux and says so', async () => {
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['conveniences'],
+      projectDir: '/proj',
+      env,
+      machine: { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 },
+    });
+
+    expect(planned.map(({ item }) => item.id)).not.toContain('stop-sound');
+    expect(p.log.info).toHaveBeenCalledWith(
+      'Skipped on linux: stop-sound: chime when Claude waits for you (darwin only)',
+    );
+  });
+});
+
+describe('run with a personal section', () => {
+  it('adds an existing personal.md without interviewing', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'setup-ai-personal-'));
+    const personalPath = join(dir, 'personal.md');
+    await writeFile(personalPath, '## About me\n');
+
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['security-hooks'],
+      personalPath,
+      projectDir: '/proj',
+      env,
+    });
+
+    expect(planned.find(({ item }) => item.id === 'personal-section')?.item).toMatchObject({
+      claudeMd: [personalPath],
+    });
+    await rm(dir, { recursive: true });
+  });
+});
+
+describe('run with code search', () => {
+  const small = { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 } as const;
+  const zvecPostInstall = (planned: Awaited<ReturnType<typeof run>>) => {
+    const zg = planned.find(({ item }) => item.id === 'zvec-grep');
+    return zg?.item.kind === 'installer' ? zg.item.postInstall : undefined;
+  };
+
+  it('sets the recommended model when none is given', async () => {
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['code-search'],
+      projectDir: '/proj',
+      env,
+      machine: small,
+    });
+
+    expect(zvecPostInstall(planned)?.[0]?.args).toContain('local/potion-multilingual-128m');
+  });
+
+  it('uses the given model', async () => {
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['code-search'],
+      embedding: 'local/qwen3-embedding-0.6b',
+      projectDir: '/proj',
+      env,
+      machine: small,
+    });
+
+    expect(zvecPostInstall(planned)?.[0]?.args).toContain('local/qwen3-embedding-0.6b');
   });
 });
 
@@ -44,15 +125,177 @@ describe('resolveItems', () => {
   });
 
   it('keeps a global-only item global and flags it', () => {
-    const [cbm] = resolveItems({ categories: ['code-graph'], global: [] }, '/proj', env);
+    const [zg] = resolveItems({ categories: ['code-search'], global: [] }, '/proj', env);
 
-    expect(cbm).toMatchObject({ item: { id: 'codebase-memory-mcp' }, forced: true });
-    expect(cbm?.target.scope).toBe('global');
+    expect(zg).toMatchObject({ item: { id: 'zvec-grep' }, forced: true });
+    expect(zg?.target.scope).toBe('global');
+  });
+
+  describe('with ccs instances', () => {
+    let home: string;
+
+    beforeEach(async () => {
+      home = await mkdtemp(join(tmpdir(), 'setup-ai-home-'));
+      const shared = join(home, '.claude');
+      await mkdir(shared);
+      await writeFile(join(shared, 'settings.json'), '{}');
+      for (const name of ['personal', 'work']) {
+        const dir = join(home, '.ccs/instances', name);
+        await mkdir(dir, { recursive: true });
+        await symlink(join(shared, 'settings.json'), join(dir, 'settings.json'));
+      }
+      await mkdir(join(home, '.ccs/instances/solo'));
+      await mkdir(join(home, '.ccs/instances/.locks'));
+    });
+
+    afterEach(() => rm(home, { recursive: true, force: true }));
+
+    const plan = (instances?: string[]) =>
+      resolveItems(
+        { categories: ['security-hooks', 'engineering-plugins'], global: CATEGORY_IDS, instances },
+        '/proj',
+        { HOME: home },
+      ).filter(({ item }) => item.id === 'security-hooks' || item.id === 'fd3');
+
+    it('writes files once per real dir and installs plugins in every config dir', async () => {
+      const real = await realpath(home);
+
+      expect(
+        plan().map(({ item, target }) => [item.id, target.name ?? target.dir, target.env]),
+      ).toEqual([
+        ['fd3', 'default', { CLAUDE_CONFIG_DIR: undefined }],
+        ['fd3', 'personal', { CLAUDE_CONFIG_DIR: join(home, '.ccs/instances/personal') }],
+        ['fd3', 'solo', { CLAUDE_CONFIG_DIR: join(home, '.ccs/instances/solo') }],
+        ['fd3', 'work', { CLAUDE_CONFIG_DIR: join(home, '.ccs/instances/work') }],
+        ['security-hooks', join(real, '.claude'), { CLAUDE_CONFIG_DIR: undefined }],
+        [
+          'security-hooks',
+          join(home, '.ccs/instances/solo'),
+          { CLAUDE_CONFIG_DIR: join(home, '.ccs/instances/solo') },
+        ],
+      ]);
+    });
+
+    it('limits global items to the chosen config dirs', () => {
+      expect(plan(['work']).map(({ target }) => target.env.CLAUDE_CONFIG_DIR)).toEqual([
+        join(home, '.ccs/instances/work'),
+        join(home, '.ccs/instances/work'),
+      ]);
+    });
+
+    it('rejects an unknown config dir', () => {
+      expect(() => plan(['nope'])).toThrow('unknown config dir nope; found default, personal');
+    });
+
+    it('installs tools and skills once for the machine', () => {
+      const ids = resolveItems(
+        { categories: ['code-search', 'skills'], global: CATEGORY_IDS },
+        '/proj',
+        { HOME: home },
+      )
+        .filter(({ item }) => item.kind === 'installer' || item.kind === 'skill')
+        .map(({ item }) => item.id);
+
+      expect(ids).toContain('zvec-grep');
+      expect(ids).toEqual([...new Set(ids)]);
+    });
+
+    it('skips files and the dir CLAUDE_CONFIG_DIR already names', async () => {
+      await writeFile(join(home, '.ccs/instances/notes.txt'), '');
+
+      const names = findConfigDirs({
+        HOME: home,
+        CLAUDE_CONFIG_DIR: join(home, '.ccs/instances/work'),
+      }).map(({ name }) => name);
+
+      expect(names).toEqual(['work', 'personal', 'solo']);
+    });
+
+    it('finds Codex and oh-my-pi after the Claude dirs, at their env overrides too', async () => {
+      await mkdir(join(home, '.codex'));
+      await mkdir(join(home, 'omp-dir'));
+
+      const found = findConfigDirs({ HOME: home, PI_CODING_AGENT_DIR: join(home, 'omp-dir') })
+        .slice(-2)
+        .map(({ agent, dir, mcpConfig }) => [agent, dir, mcpConfig]);
+
+      expect(found).toEqual([
+        ['codex', join(home, '.codex'), join(home, '.codex/config.toml')],
+        ['omp', join(home, 'omp-dir'), join(home, 'omp-dir/mcp.json')],
+      ]);
+    });
+
+    it('sends Codex and oh-my-pi only the items marked for them', async () => {
+      await mkdir(join(home, '.codex'));
+      await mkdir(join(home, '.omp/agent'), { recursive: true });
+
+      const planned = resolveItems(
+        {
+          categories: ['security-hooks', 'engineering-plugins', 'conveniences'],
+          global: CATEGORY_IDS,
+          instances: ['codex', 'omp'],
+        },
+        '/proj',
+        { HOME: home },
+      ).map(({ item, target }) => [item.id, target.agent]);
+
+      expect(planned).toEqual([
+        ['security-hooks', 'codex'],
+        ['security-hooks', 'omp'],
+        ['1password-rule', 'codex'],
+        ['1password-rule', 'omp'],
+      ]);
+    });
+
+    it('installs a skill once for Claude and once in ~/.agents for Codex and oh-my-pi', async () => {
+      await mkdir(join(home, '.codex'));
+      await mkdir(join(home, '.omp/agent'), { recursive: true });
+
+      const targets = resolveItems({ categories: ['skills'], global: CATEGORY_IDS }, '/proj', {
+        HOME: home,
+      })
+        .filter(({ item }) => item.id === 'humanizer')
+        .map(({ target }) => [target.agent, target.dir, target.name]);
+
+      expect(targets).toEqual([
+        ['claude', join(home, '.claude'), 'default'],
+        ['codex', join(home, '.agents'), 'codex, omp'],
+      ]);
+    });
+
+    it('gives oh-my-pi a profile plugin but none of the catalog plugins', async () => {
+      await mkdir(join(home, '.omp/agent'), { recursive: true });
+      const { items } = parseProfile(
+        JSON.stringify({ plugins: [{ plugin: 'p', marketplace: { name: 'm', source: 'o/r' } }] }),
+        '/profile.json',
+      );
+
+      const ids = resolveItems(
+        {
+          categories: ['engineering-plugins'],
+          global: CATEGORY_IDS,
+          instances: ['omp'],
+          personal: items,
+        },
+        '/proj',
+        { HOME: home },
+      ).map(({ item, target }) => [item.id, target.agent]);
+
+      expect(ids).toEqual([['plugin-p@m', 'omp']]);
+    });
+
+    it('leaves out Codex and oh-my-pi when their dirs are missing', () => {
+      const agents = findConfigDirs({ HOME: home, CODEX_HOME: join(home, 'none') }).map(
+        ({ agent }) => agent,
+      );
+
+      expect(agents).toEqual(['claude', 'claude', 'claude', 'claude']);
+    });
   });
 });
 
 describe('scopeChoices', () => {
   it('offers only categories with an item that supports both scopes', () => {
-    expect(scopeChoices(['code-graph', 'conveniences'])).toEqual(['code-graph', 'conveniences']);
+    expect(scopeChoices(['code-search', 'conveniences'])).toEqual(['code-search', 'conveniences']);
   });
 });

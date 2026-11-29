@@ -23,15 +23,20 @@ const fs = require('fs');
 const path = require('path');
 
 const SAFETY_LEVEL = 'high';
+const RM = /(?:^\s*|[;&|(`\n{!]\s*|\b(?:then|do|else|sudo|xargs|command|exec|nohup|time|timeout|nice|env|doas|eval)\s+|\b(?:ba|z)?sh\s+-\w*c\s+["']\s*)(?:(?:-|\d|[A-Za-z_]\w*=)\S*\s+)*(?:\S*\/|\\)?["']?rm["']?/.source;
+const RM_ARGS = RM + /\s+([^\s;&|<>]+\s+)*/.source;
 
 const PATTERNS = [
   // CRITICAL - Catastrophic, unrecoverable
-  { level: 'critical', id: 'rm-home',          regex: /\brm\s+(-.+\s+)*["']?~\/?["']?(\s|$|[;&|])/,                        reason: 'rm targeting home directory' },
-  { level: 'critical', id: 'rm-home-var',      regex: /\brm\s+(-.+\s+)*["']?\$HOME["']?(\s|$|[;&|])/,                      reason: 'rm targeting $HOME' },
-  { level: 'critical', id: 'rm-home-trailing', regex: /\brm\s+.+\s+["']?(~\/?|\$HOME)["']?(\s*$|[;&|])/,                   reason: 'rm with trailing ~/ or $HOME' },
-  { level: 'critical', id: 'rm-root',          regex: /\brm\s+(-.+\s+)*\/(\*|\s|$|[;&|])/,                                 reason: 'rm targeting root filesystem' },
-  { level: 'critical', id: 'rm-system',        regex: /\brm\s+(-.+\s+)*\/(etc|usr|var|bin|sbin|lib|boot|dev|proc|sys)(\/|\s|$)/, reason: 'rm targeting system directory' },
-  { level: 'critical', id: 'rm-cwd',           regex: /\brm\s+(-.+\s+)*(\.\/?|\*|\.\/\*)(\s|$|[;&|])/,                     reason: 'rm deleting current directory contents' },
+  // RM: `rm` only in command position, so `docker run --rm …` never matches; its arguments
+  // stay inside one command, so a later `< /dev/null` or `| /usr/bin/grep` is not a target.
+  { level: 'critical', id: 'rm-home',          regex: new RegExp(RM_ARGS + /["']?~\/?["']?(\s|$|[;&|])/.source),                     reason: 'rm targeting home directory' },
+  { level: 'critical', id: 'rm-home-var',      regex: new RegExp(RM_ARGS + /["']?\$HOME["']?(\s|$|[;&|])/.source),                   reason: 'rm targeting $HOME' },
+  { level: 'critical', id: 'rm-home-trailing', regex: new RegExp(RM_ARGS + /[^\s;&|]+\s+["']?(~\/?|\$HOME)["']?(\s*$|[;&|])/.source),  reason: 'rm with trailing ~/ or $HOME' },
+  { level: 'critical', id: 'rm-root',          regex: new RegExp(RM_ARGS + /\/(\*|\s|$|[;&|])/.source),                              reason: 'rm targeting root filesystem' },
+  // /var/folders is the per-user macOS temp dir that mktemp uses.
+  { level: 'critical', id: 'rm-system',        regex: new RegExp(RM_ARGS + /\/(etc|usr|var(?!\/folders)|bin|sbin|lib|boot|dev|proc|sys)(\/|\s|$)/.source), reason: 'rm targeting system directory' },
+  { level: 'critical', id: 'rm-cwd',           regex: new RegExp(RM_ARGS + /(\.\/?|\*|\.\/\*)(\s|$|[;&|])/.source),                  reason: 'rm deleting current directory contents' },
   { level: 'critical', id: 'dd-disk',          regex: /\bdd\b.+of=\/dev\/(sd[a-z]|nvme|hd[a-z]|vd[a-z]|xvd[a-z])/,         reason: 'dd writing to disk device' },
   { level: 'critical', id: 'mkfs',             regex: /\bmkfs(\.\w+)?\s+\/dev\/(sd[a-z]|nvme|hd[a-z]|vd[a-z])/,            reason: 'mkfs formatting disk' },
   { level: 'critical', id: 'fork-bomb',        regex: /:\(\)\s*\{.*:\s*\|\s*:.*&/,                                         reason: 'fork bomb detected' },
@@ -46,9 +51,11 @@ const PATTERNS = [
   // verb must be in command position (segment start / after wrapper), and the sensitive
   // token must sit in that verb's own segment ([^|;&\n]*) — otherwise `node test-cat-x.js`
   // or `cat settings.json | jq '.key'` false-positive on argument substrings
-  { level: 'high', id: 'cat-secrets',    regex: /(^|[;&|(`]\s*|\b(?:sudo|xargs|command|nohup|time|env)\s+)(cat|less|head|tail|more)\s+[^|;&\n]*(credentials|secrets?|\.pem\b|\.key\b|id_rsa|id_ed25519)/im, reason: 'reading secrets file' },
+  // A Markdown note that only names a secrets file (e.g. a memory runbook) holds no secret.
+  { level: 'high', id: 'cat-secrets',    regex: /(^|[;&|(`]\s*|\b(?:sudo|xargs|command|nohup|time|env)\s+)(cat|less|head|tail|more)\s+[^|;&\n]*(credentials|secrets?|\.pem\b|\.key\b|id_rsa|id_ed25519)(?![\w.-]*\.mdx?\b)/im, reason: 'reading secrets file' },
   { level: 'high', id: 'env-dump',       regex: /\b(printenv|^env)\s*([;&|]|$)/,                                          reason: 'env dump may expose secrets' },
-  { level: 'high', id: 'echo-secret',    regex: /\becho\b.+\$\w*(SECRET|KEY|TOKEN|PASSWORD|API_|PRIVATE)/i,               reason: 'echoing secret variable' },
+  // One command segment only: `test -n "$X_KEY" && echo set` must pass.
+  { level: 'high', id: 'echo-secret',    regex: /\becho\b[^;&|\n]*\$\{?\w*(SECRET|KEY|TOKEN|PASSWORD|API_|PRIVATE)/i,     reason: 'echoing secret variable' },
   { level: 'high', id: 'docker-vol-rm',  regex: /\bdocker\s+volume\s+(rm|prune)/,                                         reason: 'docker volume deletion loses data' },
   { level: 'high', id: 'rm-ssh',         regex: /\brm\b.+\.ssh\/(id_|authorized_keys|known_hosts)/,                       reason: 'deleting SSH keys' },
 

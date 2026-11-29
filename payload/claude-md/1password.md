@@ -1,4 +1,4 @@
-# 1Password
+## 1Password
 
 - NEVER print anything from 1Password to output — no field value, no notes
   (`notesPlain`), no bare `op item get`; notes often hold plaintext tokens, so every

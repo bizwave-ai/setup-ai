@@ -1,24 +1,130 @@
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-import type { Scope } from './catalog/types.ts';
+import { basename, dirname, join } from 'node:path';
+import type { Agent, Scope } from './catalog/types.ts';
+
+/** Variables for the `claude` commands run against a target; `undefined` removes one. */
+export type TargetEnv = Readonly<Record<string, string | undefined>>;
 
 export interface Target {
+  agent: Agent;
   scope: Scope;
-  /** The Claude config dir this scope writes to: `~/.claude` or `<project>/.claude`. */
+  /** The config dir this target writes to: `~/.claude`, a ccs instance, `<project>/.claude`, `~/.codex` or `~/.omp/agent`. */
   dir: string;
   projectDir: string;
-  /** Claude Code's user state, which holds user-scope MCP servers. */
-  userState: string;
+  /** Where the agent keeps user-scope MCP servers: Claude's user state, Codex's config.toml or omp's mcp.json. */
+  mcpConfig: string;
+  /** Points `claude` at this config dir. */
+  env: TargetEnv;
+  /** The config dir's name in the plan, such as a ccs instance. */
+  name?: string;
 }
 
-export function globalConfigDir(env: NodeJS.ProcessEnv = process.env): string {
-  return env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+export interface ConfigDir {
+  agent: Agent;
+  name: string;
+  dir: string;
+  env: TargetEnv;
+  mcpConfig: string;
 }
 
-function userStatePath(env: NodeJS.ProcessEnv): string {
-  return env.CLAUDE_CONFIG_DIR
-    ? join(env.CLAUDE_CONFIG_DIR, '.claude.json')
-    : join(homedir(), '.claude.json');
+function homeOf(env: NodeJS.ProcessEnv): string {
+  return env.HOME || homedir();
+}
+
+function sameDir(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return a === b;
+  }
+}
+
+/**
+ * Every agent config dir on this machine. Claude's come first: the default one (or
+ * `$CLAUDE_CONFIG_DIR`) and each ccs instance, since ccs keeps plugins and MCP servers per
+ * instance. Codex and oh-my-pi follow when their dir exists.
+ */
+export function findConfigDirs(env: NodeJS.ProcessEnv = process.env): ConfigDir[] {
+  const home = homeOf(env);
+  const dirs: ConfigDir[] = [];
+  if (env.CLAUDE_CONFIG_DIR) {
+    dirs.push(namedConfigDir(basename(env.CLAUDE_CONFIG_DIR), env.CLAUDE_CONFIG_DIR));
+  } else {
+    dirs.push({
+      agent: 'claude',
+      name: 'default',
+      dir: join(home, '.claude'),
+      env: { CLAUDE_CONFIG_DIR: undefined },
+      mcpConfig: join(home, '.claude.json'),
+    });
+  }
+
+  const instances = join(home, '.ccs', 'instances');
+  if (existsSync(instances)) {
+    for (const entry of readdirSync(instances, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      const dir = join(instances, entry.name);
+      if (dirs.some((known) => sameDir(known.dir, dir))) continue;
+      dirs.push(namedConfigDir(entry.name, dir));
+    }
+  }
+
+  const codex = env.CODEX_HOME || join(home, '.codex');
+  if (existsSync(codex)) {
+    dirs.push({
+      agent: 'codex',
+      name: 'codex',
+      dir: codex,
+      env: {},
+      mcpConfig: join(codex, 'config.toml'),
+    });
+  }
+  const omp = env.PI_CODING_AGENT_DIR || join(home, '.omp', 'agent');
+  if (existsSync(omp)) {
+    dirs.push({ agent: 'omp', name: 'omp', dir: omp, env: {}, mcpConfig: join(omp, 'mcp.json') });
+  }
+  return dirs;
+}
+
+function namedConfigDir(name: string, dir: string): ConfigDir {
+  return {
+    agent: 'claude',
+    name,
+    dir,
+    env: { CLAUDE_CONFIG_DIR: dir },
+    mcpConfig: join(dir, '.claude.json'),
+  };
+}
+
+/** Codex and oh-my-pi both read skills from `~/.agents/skills`, where the skills CLI puts Codex's. */
+export function sharedSkillsDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(homeOf(env), '.agents');
+}
+
+/**
+ * Where files for a config dir go: the dir its settings.json really lives in. ccs instances
+ * usually symlink settings.json, CLAUDE.md and rules/ to one shared dir, and hooks registered
+ * once per instance in that shared settings.json would run once per instance.
+ */
+export function filesDir(dir: string): string {
+  try {
+    return dirname(realpathSync(join(dir, 'settings.json')));
+  } catch {
+    return dir;
+  }
+}
+
+export function globalTarget(config: ConfigDir, projectDir: string): Target {
+  return {
+    agent: config.agent,
+    scope: 'global',
+    projectDir,
+    dir: config.dir,
+    mcpConfig: config.mcpConfig,
+    env: config.env,
+    name: config.name,
+  };
 }
 
 export function resolveTarget(
@@ -26,11 +132,16 @@ export function resolveTarget(
   projectDir: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Target {
+  const [current] = findConfigDirs(env);
+  if (!current) throw new Error('no Claude config dir found');
+  if (scope === 'global') return globalTarget(current, projectDir);
   return {
-    scope,
+    agent: 'claude',
+    scope: 'project',
     projectDir,
-    userState: userStatePath(env),
-    dir: scope === 'global' ? globalConfigDir(env) : join(projectDir, '.claude'),
+    dir: join(projectDir, '.claude'),
+    mcpConfig: current.mcpConfig,
+    env: {},
   };
 }
 

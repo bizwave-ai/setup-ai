@@ -1,0 +1,193 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { McpItem } from '../catalog/types.ts';
+import { exec } from '../exec.ts';
+import { globalTarget, resolveTarget, type Target } from '../target.ts';
+import { McpInstaller } from './mcp.ts';
+
+vi.mock('../exec.ts', () => ({ exec: vi.fn(async () => []) }));
+
+const item: McpItem = {
+  kind: 'mcp',
+  id: 'firecrawl',
+  category: 'mcp-servers',
+  label: 'firecrawl',
+  scopes: ['global'],
+  server: {
+    name: 'firecrawl',
+    url: 'https://mcp.example/mcp',
+    headers: { Authorization: { env: 'TEST_FC_KEY', prefix: 'Bearer ' } },
+  },
+};
+
+const installer = new McpInstaller();
+const log = () => {};
+const ran = () =>
+  vi.mocked(exec).mock.calls.map(([command, options]) => ({
+    args: command.args.join(' '),
+    stdin: options?.stdin,
+    config: options?.env?.CLAUDE_CONFIG_DIR,
+  }));
+let dir: string;
+let target: Target;
+const writeState = (servers: object) =>
+  writeFile(target.mcpConfig, JSON.stringify({ mcpServers: servers }));
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  dir = await mkdtemp(join(tmpdir(), 'setup-ai-mcp-'));
+  target = resolveTarget('global', '/proj', { CLAUDE_CONFIG_DIR: dir, HOME: '/no-home' });
+});
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe('McpInstaller', () => {
+  it('names the secret variables in the plan, not their values', () => {
+    vi.stubEnv('TEST_FC_KEY', 'fc-secret');
+
+    expect(installer.plan(item)).toEqual([
+      {
+        type: 'register-mcp-server',
+        name: 'firecrawl',
+        url: 'https://mcp.example/mcp',
+        secretVars: ['TEST_FC_KEY'],
+      },
+    ]);
+  });
+
+  it('registers the server through stdin in the target config dir', async () => {
+    vi.stubEnv('TEST_FC_KEY', 'fc-secret');
+
+    await installer.install(item, target, { log });
+
+    expect(ran()).toEqual([
+      {
+        args: 'mcp add-json -s user firecrawl -',
+        stdin: JSON.stringify({
+          type: 'http',
+          url: 'https://mcp.example/mcp',
+          headers: { Authorization: 'Bearer fc-secret' },
+        }),
+        config: dir,
+      },
+    ]);
+  });
+
+  it('changes nothing when the same server is registered', async () => {
+    vi.stubEnv('TEST_FC_KEY', 'fc-secret');
+    await writeState({
+      firecrawl: {
+        type: 'http',
+        url: 'https://mcp.example/mcp',
+        headers: { Authorization: 'Bearer fc-secret' },
+      },
+    });
+
+    await installer.install(item, target, { log });
+
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it('replaces a changed key and keeps fields the user added', async () => {
+    vi.stubEnv('TEST_FC_KEY', 'fc-new');
+    await writeState({
+      firecrawl: {
+        type: 'http',
+        url: 'https://mcp.example/mcp',
+        headers: { Authorization: 'Bearer fc-old' },
+        alwaysLoad: true,
+      },
+    });
+
+    await installer.install(item, target, { log });
+
+    expect(ran().map(({ args }) => args)).toEqual([
+      'mcp remove -s user firecrawl',
+      'mcp add-json -s user firecrawl -',
+    ]);
+    expect(JSON.parse(ran()[1]?.stdin ?? '{}')).toMatchObject({
+      alwaysLoad: true,
+      headers: { Authorization: 'Bearer fc-new' },
+    });
+  });
+
+  it('keeps a registered server when its key is not set', async () => {
+    await writeState({ firecrawl: { type: 'http', url: 'https://mcp.example/mcp' } });
+
+    await installer.install(item, target, { log });
+
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it('asks for the missing key when the server moved to another URL', async () => {
+    await writeState({ firecrawl: { type: 'http', url: 'https://old.example/mcp' } });
+
+    await expect(installer.install(item, target, { log })).rejects.toThrow(
+      'set $TEST_FC_KEY to register firecrawl',
+    );
+  });
+
+  it('asks for the missing key of a new server', async () => {
+    await expect(installer.install(item, target, { log })).rejects.toThrow(
+      'set $TEST_FC_KEY to register firecrawl',
+    );
+  });
+
+  it('leaves out an optional header without its variable', async () => {
+    const open: McpItem = {
+      ...item,
+      server: { ...item.server, headers: { Key: { env: 'TEST_UNSET_KEY', optional: true } } },
+    };
+
+    await installer.install(open, target, { log });
+
+    expect(ran()[0]?.stdin).toBe(JSON.stringify({ type: 'http', url: 'https://mcp.example/mcp' }));
+  });
+});
+
+describe('McpInstaller for Codex and oh-my-pi', () => {
+  const agentTarget = (agent: 'codex' | 'omp', file: string) =>
+    globalTarget({ agent, name: agent, dir, env: {}, mcpConfig: join(dir, file) }, '/proj');
+
+  it('writes a Codex table that names the variable, keeping the rest of config.toml', async () => {
+    vi.stubEnv('TEST_FC_KEY', 'fc-secret');
+    const codex = agentTarget('codex', 'config.toml');
+    await writeFile(codex.mcpConfig, '# mine\nmodel = "gpt-5"\n');
+    const lines: string[] = [];
+
+    await installer.install(item, codex, { log: (line) => lines.push(line) });
+    await installer.install(item, codex, { log: (line) => lines.push(line) });
+
+    const toml = await readFile(codex.mcpConfig, 'utf8');
+    expect(toml).toBe(
+      '# mine\nmodel = "gpt-5"\n\n[mcp_servers.firecrawl]\nurl = "https://mcp.example/mcp"\nbearer_token_env_var = "TEST_FC_KEY"\n',
+    );
+    expect(toml).not.toContain('fc-secret');
+    expect(lines.at(-1)).toBe('firecrawl is already registered');
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it('writes an oh-my-pi server that expands the variable at start-up, even when unset now', async () => {
+    const omp = agentTarget('omp', 'mcp.json');
+    const lines: string[] = [];
+
+    await installer.install(item, omp, { log: (line) => lines.push(line) });
+
+    expect(JSON.parse(await readFile(omp.mcpConfig, 'utf8'))).toEqual({
+      mcpServers: {
+        firecrawl: {
+          type: 'http',
+          url: 'https://mcp.example/mcp',
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: oh-my-pi expands ${VAR} itself
+          headers: { Authorization: 'Bearer ${TEST_FC_KEY}' },
+        },
+      },
+    });
+    expect(lines.at(-1)).toMatch(/^oh-my-pi reads \$TEST_FC_KEY when it starts/);
+  });
+});
