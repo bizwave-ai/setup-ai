@@ -57,7 +57,7 @@ describe('protect-secrets', () => {
   it.each([
     "op item get x --reveal --format json > /dev/stderr | jq '.fields[].label'",
     "op item get x --format json > /tmp/out | jq '.fields[].label'",
-    "op item get x --format json | jq '.fields[] | select(.label==\"password\")'",
+    'op item get x --format json | jq \'.fields[] | select(.label=="password")\'',
     'find . -name .env -execdir cat {} \\;',
     "find . -name '*.pem' -execdir cat {} +",
     'find ~/.ssh -name id_ed25519 | xargs cat',
