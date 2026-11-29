@@ -27,7 +27,7 @@ import {
   scopeChoices,
   unsupportedItems,
 } from './selection.ts';
-import { findConfigDirs, type Target } from './target.ts';
+import { findConfigDirs, isHomeDir, type Target } from './target.ts';
 
 export interface RunOptions {
   interactive: boolean;
@@ -271,6 +271,19 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   if (planned.length === 0) {
     p.outro('Nothing to set up.');
     return planned;
+  }
+  // Here ./.claude is ~/.claude, and project hooks there point at $CLAUDE_PROJECT_DIR, which breaks in every other project.
+  const projectCategories = [
+    ...new Set(
+      planned.filter(({ target }) => target.scope === 'project').map(({ item }) => item.category),
+    ),
+  ];
+  if (projectCategories.length > 0 && isHomeDir(options.projectDir, env)) {
+    p.cancel(
+      `Project items cannot go to your home directory. Run setup-ai from a project, or install them globally: --global ${projectCategories.join(',')}`,
+    );
+    process.exitCode = 1;
+    return [];
   }
   p.note(summary(planned, options.projectDir), 'Plan');
   for (const item of skipped) {

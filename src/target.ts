@@ -40,6 +40,10 @@ function sameDir(a: string, b: string): boolean {
   }
 }
 
+export function isHomeDir(dir: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  return sameDir(dir, homeOf(env));
+}
+
 /**
  * Every agent config dir on this machine. Claude's come first: the default one (or
  * `$CLAUDE_CONFIG_DIR`) and each ccs instance, since ccs keeps plugins and MCP servers per

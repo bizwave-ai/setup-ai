@@ -34,6 +34,36 @@ describe('run', () => {
     ).toEqual(['zvec-grep', 'context7', 'firecrawl', 'statusline']);
   });
 
+  it('refuses project items in the home directory and names the categories to send global', async () => {
+    process.exitCode = undefined;
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['skills', 'security-hooks', 'process-flow'],
+      projectDir: '/no-home',
+      env,
+    });
+
+    expect(planned).toEqual([]);
+    expect(p.cancel).toHaveBeenCalledWith(
+      expect.stringContaining('--global process-flow,security-hooks'),
+    );
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+  });
+
+  it('installs global-only items from the home directory', async () => {
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['skills'],
+      projectDir: '/no-home',
+      env,
+    });
+
+    expect(planned.length).toBeGreaterThan(0);
+  });
+
   it('skips macOS-only items on Linux and says so', async () => {
     const planned = await run({
       interactive: false,

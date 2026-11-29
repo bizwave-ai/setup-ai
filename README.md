@@ -120,6 +120,10 @@ The defaults are all categories, nothing global, every config dir and no intervi
 current directory. Without `--embedding`, it assumes non-English text when it recommends
 a model.
 
+The CLI refuses project items in your home directory, where `./.claude` is your global
+config and their hook paths would break in every other project. Run it from a project,
+or send those categories global with `--global`; the error names them.
+
 Category ids: `engineering-rules`, `engineering-plugins`, `process-flow`,
 `context-saving`, `code-search`, `mcp-servers`, `skills`, `security-hooks`,
 `conveniences`.
