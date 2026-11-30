@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!payload"]
+    "includes": ["**", "!payload", "!CHANGELOG.md"]
   },
   "formatter": {
     "indentStyle": "space",
