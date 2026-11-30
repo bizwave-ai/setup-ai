@@ -10,12 +10,10 @@ a file, it saves a copy with the `.bak-setup-ai` suffix.
 
 ## Run it
 
-You need Node 22 or newer and pnpm.
+You need Node 22.18 or newer and pnpm.
 
 ```sh
-pnpm install
-pnpm build
-node dist/cli.mjs          # or: pnpm dev
+pnpm dlx @bizwave/setup-ai
 ```
 
 Run it from the project you want to set up. Items you do not install globally go to
@@ -157,3 +155,15 @@ Your own items always install globally. Each goes to every agent that supports i
 add `"agents": ["claude"]` to limit it. Plugins go to Claude Code and oh-my-pi, never
 Codex. Header values come from the named environment variables at install time, so the
 profile never holds a key.
+
+## Develop
+
+```sh
+pnpm install
+pnpm dev                   # runs src/cli.ts directly
+pnpm check                 # typecheck, lint and tests
+pnpm build                 # bundles dist/cli.mjs
+```
+
+Releases come from [release-please](https://github.com/googleapis/release-please): merging
+its release PR tags the version and publishes it to npm.
