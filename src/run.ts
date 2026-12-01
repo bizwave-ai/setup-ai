@@ -14,6 +14,7 @@ import {
   recommendModel,
   setModelCommand,
 } from './embedding.ts';
+import { removeInstallBackups } from './fs.ts';
 import { installItem, planItem } from './installers/index.ts';
 import { describeChange } from './installers/types.ts';
 import { claudeInterviewer, type Interviewer, type InterviewUi, interview } from './interview.ts';
@@ -321,6 +322,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   const onSigint = () => abort.abort();
   process.once('SIGINT', onSigint);
 
+  const backups = new Set<string>();
   const failed: string[] = [];
   for (const { item, target } of planned) {
     if (abort.signal.aborted) break;
@@ -330,6 +332,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
       await installItem(item, target, {
         log: (line) => log.message(line),
         signal: abort.signal,
+        backups,
       });
       log.success(item.label);
     } catch (error) {
@@ -346,6 +349,17 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   if (failed.length > 0) {
     process.exitCode = 1;
     p.outro(`Done with errors in: ${failed.join(', ')}`);
+    return planned;
+  }
+  const leftovers = await removeInstallBackups(backups);
+  for (const { path, error } of leftovers) {
+    p.log.error(
+      `Could not remove backup ${path}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (leftovers.length > 0) {
+    process.exitCode = 1;
+    p.outro('Installed, but could not remove some backups.');
   } else {
     p.outro('Done.');
   }

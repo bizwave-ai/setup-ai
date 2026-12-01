@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { McpItem } from '../catalog/types.ts';
 import { exec } from '../exec.ts';
-import { readIfExists, writeFileAtomic } from '../fs.ts';
+import { readIfExists, trackExistingBackup, writeFileAtomic } from '../fs.ts';
 import type { Target } from '../target.ts';
 import { tableAt, upsertTable } from '../toml.ts';
 import type { Change, InstallContext, Installer } from './types.ts';
@@ -134,32 +134,44 @@ export class McpInstaller implements Installer<McpItem> {
     log(`${existing ? 'updated' : 'registered'} ${name}`);
   }
 
-  private async installCodex(item: McpItem, target: Target, { log }: InstallContext) {
+  private async installCodex(item: McpItem, target: Target, { log, backups }: InstallContext) {
     const { name } = item.server;
     const doc = (await readIfExists(target.mcpConfig))?.toString('utf8') ?? '';
     const existing = tableAt(doc, 'mcp_servers', name);
     const next = { ...existing, ...codexTable(item) };
     // smol-toml builds prototype-less objects, which isDeepStrictEqual tells apart from plain ones.
     if (existing && JSON.stringify(existing) === JSON.stringify(next)) {
+      await trackExistingBackup(target.mcpConfig, backups);
       log(`${name} is already registered`);
     } else {
-      await writeFileAtomic(target.mcpConfig, upsertTable(doc, 'mcp_servers', name, next));
+      await writeFileAtomic(
+        target.mcpConfig,
+        upsertTable(doc, 'mcp_servers', name, next),
+        undefined,
+        backups,
+      );
       log(`${existing ? 'updated' : 'registered'} ${name} in ${target.mcpConfig}`);
     }
     remindOfVars(item, 'Codex', log);
   }
 
-  private async installOmp(item: McpItem, target: Target, { log }: InstallContext) {
+  private async installOmp(item: McpItem, target: Target, { log, backups }: InstallContext) {
     const { name } = item.server;
     const config = (await readJson(target.mcpConfig)) ?? {};
     const servers = (config.mcpServers ?? {}) as Json;
     const existing = servers[name] as Json | undefined;
     const next = { ...existing, ...ompServer(item) };
     if (existing && isDeepStrictEqual(existing, next)) {
+      await trackExistingBackup(target.mcpConfig, backups);
       log(`${name} is already registered`);
     } else {
       const doc = { ...config, mcpServers: { ...servers, [name]: next } };
-      await writeFileAtomic(target.mcpConfig, `${JSON.stringify(doc, null, 2)}\n`);
+      await writeFileAtomic(
+        target.mcpConfig,
+        `${JSON.stringify(doc, null, 2)}\n`,
+        undefined,
+        backups,
+      );
       log(`${existing ? 'updated' : 'registered'} ${name} in ${target.mcpConfig}`);
     }
     remindOfVars(item, 'oh-my-pi', log);

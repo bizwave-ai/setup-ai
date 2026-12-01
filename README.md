@@ -5,8 +5,10 @@ MCP servers. It works with Claude Code, including several config dirs through
 `CLAUDE_CONFIG_DIR` and ccs instances, Codex and oh-my-pi.
 
 Run it twice and nothing changes the second time. It keeps your own keys in
-`settings.json` and `config.toml`, and your own text in `CLAUDE.md`. Before it overwrites
-a file, it saves a copy with the `.bak-setup-ai` suffix.
+`settings.json` and `config.toml`, and your own text in `CLAUDE.md`. While it runs, it
+keeps a copy of every file it overwrites, with the `.bak-setup-ai` suffix, and removes
+those copies when every item succeeded. A failed or interrupted run leaves them, so you
+can restore what it replaced.
 
 ## Run it
 
@@ -102,7 +104,8 @@ items this OS skips and the items Codex or oh-my-pi do not get.
 
 Confirm to install. Items install one at a time. If one fails, the rest still install,
 and the CLI lists the failures at the end. If you press Ctrl+C, files already written
-stay complete and the remaining items are skipped.
+stay complete and the remaining items are skipped. The `.bak-setup-ai` copies stay until
+every item succeeded; a run that fails or is interrupted leaves them for recovery.
 
 ## Run it without prompts
 

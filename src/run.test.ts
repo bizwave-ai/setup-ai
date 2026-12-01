@@ -1,11 +1,22 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as p from '@clack/prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CategoryId } from './catalog/types.ts';
+import { BACKUP_SUFFIX } from './fs.ts';
 import { parseProfile } from './profile.ts';
-import { run } from './run.ts';
+import { type RunOptions, run } from './run.ts';
 import { CATEGORY_IDS, type PlannedItem, resolveItems, scopeChoices } from './selection.ts';
 import { findConfigDirs } from './target.ts';
 
@@ -17,7 +28,7 @@ vi.mock('@clack/prompts', () => ({
   isCancel: vi.fn(() => false),
   multiselect: vi.fn(),
   confirm: vi.fn(),
-  log: { info: vi.fn() },
+  log: { info: vi.fn(), step: vi.fn(), message: vi.fn(), error: vi.fn() },
 }));
 
 const env = { CLAUDE_CONFIG_DIR: '/cfg', HOME: '/no-home' };
@@ -183,6 +194,136 @@ describe('run with code search', () => {
     });
 
     expect(zvecPostInstall(planned)?.[0]?.args).toContain('local/qwen3-embedding-0.6b');
+  });
+});
+
+describe('run with backups', () => {
+  const small = { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 } as const;
+  let root: string;
+  let claude: string;
+
+  const install = (options: Partial<RunOptions> = {}) =>
+    run({
+      interactive: false,
+      dryRun: false,
+      only: ['engineering-rules', 'security-hooks'],
+      global: [],
+      projectDir: join(root, 'project'),
+      env,
+      machine: small,
+      ...options,
+    });
+  const backup = (file: string) => join(claude, file + BACKUP_SUFFIX);
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'setup-ai-run-'));
+    claude = join(root, 'project/.claude');
+    await mkdir(claude, { recursive: true });
+    vi.mocked(p.log.step).mockClear();
+    vi.mocked(p.log.message).mockClear();
+    vi.mocked(p.log.error).mockClear();
+    vi.mocked(p.outro).mockClear();
+  });
+
+  afterEach(async () => {
+    process.exitCode = undefined;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it('removes the backups of the files it managed and leaves other backups alone', async () => {
+    await writeFile(join(claude, 'CLAUDE.md'), 'My rules\n');
+    await install({ only: ['security-hooks'] });
+    const settings = join(claude, 'settings.json');
+    const settingsBefore = await readFile(settings, 'utf8');
+    for (const file of ['CLAUDE.md', 'settings.json', 'unrelated']) {
+      await writeFile(backup(file), `old ${file}\n`);
+    }
+
+    await install();
+
+    const doc = await readFile(join(claude, 'CLAUDE.md'), 'utf8');
+    expect(doc).toMatch(/^My rules\n/);
+    expect(doc).toContain('<!-- setup-ai:how-i-work -->');
+    expect(doc).toContain('<!-- setup-ai:1password -->');
+    expect(await readFile(settings, 'utf8')).toBe(settingsBefore);
+    expect(await readFile(backup('unrelated'), 'utf8')).toBe('old unrelated\n');
+    expect(existsSync(backup('CLAUDE.md'))).toBe(false);
+    expect(existsSync(backup('settings.json'))).toBe(false);
+    expect(p.outro).toHaveBeenLastCalledWith('Done.');
+  });
+
+  it('removes the backup next to the file a symlink points to and keeps the link', async () => {
+    const shared = join(root, 'shared');
+    await mkdir(shared);
+    await writeFile(join(shared, 'CLAUDE.md'), 'My rules\n');
+    const link = join(claude, 'CLAUDE.md');
+    await symlink(join(shared, 'CLAUDE.md'), link);
+    await install();
+    await writeFile(join(shared, `CLAUDE.md${BACKUP_SUFFIX}`), 'old\n');
+
+    await install();
+
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    expect(await readFile(link, 'utf8')).toContain('<!-- setup-ai:how-i-work -->');
+    expect(existsSync(join(shared, `CLAUDE.md${BACKUP_SUFFIX}`))).toBe(false);
+    expect(existsSync(backup('CLAUDE.md'))).toBe(false);
+  });
+
+  it('keeps the original copy through a failed install and removes it after a successful retry', async () => {
+    const claudeMd = join(claude, 'CLAUDE.md');
+    const settings = join(claude, 'settings.json');
+    await writeFile(claudeMd, 'My rules\n');
+    await writeFile(settings, '{ broken');
+
+    await install();
+
+    expect(process.exitCode).toBe(1);
+    expect(p.outro).toHaveBeenLastCalledWith(
+      expect.stringContaining('Done with errors in: Block dangerous commands, protect secrets'),
+    );
+    expect(await readFile(backup('CLAUDE.md'), 'utf8')).toBe('My rules\n');
+    const doc = await readFile(claudeMd, 'utf8');
+    expect(doc).toContain('<!-- setup-ai:how-i-work -->');
+    expect(doc).toContain('<!-- setup-ai:1password -->');
+
+    await writeFile(settings, '{}');
+    await install({ dryRun: true });
+    expect(await readFile(backup('CLAUDE.md'), 'utf8')).toBe('My rules\n');
+
+    process.exitCode = undefined;
+    await install();
+
+    expect(process.exitCode).toBeUndefined();
+    expect(p.outro).toHaveBeenLastCalledWith('Done.');
+    expect(await readFile(claudeMd, 'utf8')).toBe(doc);
+    expect(existsSync(backup('CLAUDE.md'))).toBe(false);
+    expect(existsSync(backup('settings.json'))).toBe(false);
+  });
+
+  it('keeps every copy when interrupted', async () => {
+    const claudeMd = join(claude, 'CLAUDE.md');
+    await writeFile(claudeMd, 'My rules\n');
+    const sentinel = new Error('exited');
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw sentinel;
+    });
+    const earlier = process.listeners('SIGINT');
+    vi.mocked(p.log.message).mockImplementationOnce(() => {
+      process.listeners('SIGINT').find((listener) => !earlier.includes(listener))?.('SIGINT');
+    });
+
+    try {
+      await expect(install()).rejects.toBe(sentinel);
+      expect(exit).toHaveBeenCalledWith(130);
+    } finally {
+      exit.mockRestore();
+    }
+
+    expect(vi.mocked(p.log.step).mock.calls.map(([title]) => title)).toEqual([
+      'Engineering rules (project)',
+    ]);
+    expect(existsSync(join(claude, 'hooks/block-dangerous-commands.js'))).toBe(false);
+    expect(await readFile(backup('CLAUDE.md'), 'utf8')).toBe('My rules\n');
   });
 });
 

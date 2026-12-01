@@ -48,6 +48,10 @@ for working on this repo.
   `settings.json` symlink; tools and skills install once.
 - Write through symlinks, never over them: ccs instances link `settings.json`, `CLAUDE.md`
   and `rules/` to a shared dir.
+- Every file write goes through `writeFileAtomic` with the run's backup set: one
+  `.bak-setup-ai` copy per managed path, kept while items install and removed by
+  `removeInstallBackups` only after every item succeeded. A failed or interrupted run keeps
+  the copies; there is no automatic rollback.
 - Rules ship as fragments in `payload/claude-md/`, each written as its own marked section
   of `CLAUDE.md`. `payload/rules/` holds only path-scoped rules, which work only from there.
 - MCP header values come from environment variables at install time and reach

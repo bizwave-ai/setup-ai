@@ -37,7 +37,8 @@ export function upsertSections(doc: string, sections: readonly Section[]): strin
 export async function updateClaudeMd(
   path: string,
   sections: readonly Section[],
+  backups?: Set<string>,
 ): Promise<WriteResult> {
   const current = (await readIfExists(path))?.toString('utf8') ?? '';
-  return writeFileAtomic(path, upsertSections(current, sections));
+  return writeFileAtomic(path, upsertSections(current, sections), undefined, backups);
 }

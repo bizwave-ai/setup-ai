@@ -13,6 +13,8 @@ export type Log = (line: string) => void;
 export interface InstallContext {
   log: Log;
   signal?: AbortSignal;
+  /** Recovery copies of the files this run replaces; the run removes them once every item succeeded. */
+  backups?: Set<string>;
 }
 
 export interface Installer<T extends Item> {
