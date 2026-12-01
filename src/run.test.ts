@@ -330,6 +330,9 @@ describe('run with backups', () => {
   });
 
   it('keeps every copy when interrupted', async () => {
+    const rule = join(claude, 'rules/comments.md');
+    await mkdir(join(claude, 'rules'), { recursive: true });
+    await writeFile(rule, 'my own rule\n');
     const claudeMd = join(claude, 'CLAUDE.md');
     await writeFile(claudeMd, 'My rules\n');
     const sentinel = new Error('exited');
@@ -352,6 +355,7 @@ describe('run with backups', () => {
       'Engineering rules (project)',
     ]);
     expect(existsSync(join(claude, 'hooks/block-dangerous-commands.js'))).toBe(false);
+    expect(await readFile(rule + BACKUP_SUFFIX, 'utf8')).toBe('my own rule\n');
     expect(await readFile(backup('CLAUDE.md'), 'utf8')).toBe('My rules\n');
   });
 });
