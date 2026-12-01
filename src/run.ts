@@ -89,9 +89,7 @@ async function offerInterview(options: RunOptions, path: string): Promise<void> 
   try {
     section = await interview(options.interviewer ?? claudeInterviewer(options.env), clackUi);
   } catch (error) {
-    p.log.warn(
-      `Skipped the personal section: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    p.log.warn(`Skipped the personal section: ${messageOf(error)}`);
     return;
   }
   if (!section) return;
@@ -159,6 +157,7 @@ const RECOMMENDED_GLOBAL: readonly CategoryId[] = CATEGORIES.filter(
 ).map((c) => c.id);
 
 const labelOf = (id: CategoryId) => CATEGORIES.find((c) => c.id === id)?.label ?? id;
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 async function ask(selection: Selection, env: NodeJS.ProcessEnv): Promise<Selection> {
   const chosen = answered(
@@ -337,7 +336,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
       log.success(item.label);
     } catch (error) {
       failed.push(title);
-      log.error(`${item.label}: ${error instanceof Error ? error.message : String(error)}`);
+      log.error(`${item.label}: ${messageOf(error)}`);
     }
   }
   process.off('SIGINT', onSigint);
@@ -353,9 +352,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   }
   const leftovers = await removeInstallBackups(backups);
   for (const { path, error } of leftovers) {
-    p.log.error(
-      `Could not remove backup ${path}: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    p.log.error(`Could not remove backup ${path}: ${messageOf(error)}`);
   }
   if (leftovers.length > 0) {
     process.exitCode = 1;

@@ -33,14 +33,22 @@ vi.mock('@clack/prompts', () => ({
 
 const env = { CLAUDE_CONFIG_DIR: '/cfg', HOME: '/no-home' };
 
+const small = { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 } as const;
+
 describe('run', () => {
   it('plans the categories that are not opt-in without prompting when not interactive', async () => {
     const planned = await run({ interactive: false, dryRun: true, projectDir: '/proj', env });
 
     expect(p.multiselect).not.toHaveBeenCalled();
     const categories = new Set(planned.map(({ item }) => item.category));
-    for (const optIn of ['context-saving', 'tool-call-hygiene', 'output-style', 'event-logger']) {
-      expect(categories.has(optIn as CategoryId)).toBe(false);
+    const optIns: readonly CategoryId[] = [
+      'context-saving',
+      'tool-call-hygiene',
+      'output-style',
+      'event-logger',
+    ];
+    for (const optIn of optIns) {
+      expect(categories.has(optIn)).toBe(false);
     }
     expect(
       planned
@@ -86,7 +94,7 @@ describe('run', () => {
       only: ['conveniences'],
       projectDir: '/proj',
       env,
-      machine: { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 },
+      machine: small,
     });
 
     expect(planned.map(({ item }) => item.id)).toEqual(['statusline']);
@@ -163,7 +171,6 @@ describe('run with a personal section', () => {
 });
 
 describe('run with code search', () => {
-  const small = { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 } as const;
   const zvecPostInstall = (planned: Awaited<ReturnType<typeof run>>) => {
     const zg = planned.find(({ item }) => item.id === 'zvec-grep');
     return zg?.item.kind === 'installer' ? zg.item.postInstall : undefined;
@@ -198,7 +205,6 @@ describe('run with code search', () => {
 });
 
 describe('run with backups', () => {
-  const small = { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 } as const;
   let root: string;
   let claude: string;
 
@@ -220,9 +226,6 @@ describe('run with backups', () => {
     claude = join(root, 'project/.claude');
     await mkdir(claude, { recursive: true });
     vi.mocked(p.log.step).mockClear();
-    vi.mocked(p.log.message).mockClear();
-    vi.mocked(p.log.error).mockClear();
-    vi.mocked(p.outro).mockClear();
   });
 
   afterEach(async () => {

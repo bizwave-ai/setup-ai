@@ -51,19 +51,16 @@ export async function writeFileAtomic(
   const next = typeof content === 'string' ? Buffer.from(content) : content;
   const current = await readIfExists(path);
   const backupPath = path + BACKUP_SUFFIX;
+  if (current) backups?.add(backupPath);
 
   if (current?.equals(next)) {
-    backups?.add(backupPath);
     if (mode === undefined || ((await stat(path)).mode & 0o777) === mode) return 'unchanged';
     await chmod(path, mode);
     return 'updated';
   }
 
   await mkdir(dirname(path), { recursive: true });
-  if (current) {
-    backups?.add(backupPath);
-    await copyBackup(path, backupPath);
-  }
+  if (current) await copyBackup(path, backupPath);
 
   const tmp = `${path}.${process.pid}.tmp`;
   try {
