@@ -7,11 +7,14 @@ export type CategoryId =
   | 'engineering-plugins'
   | 'process-flow'
   | 'context-saving'
+  | 'tool-call-hygiene'
   | 'code-search'
   | 'mcp-servers'
   | 'skills'
   | 'security-hooks'
   | 'conveniences'
+  | 'output-style'
+  | 'event-logger'
   /** Items from the user's --config profile; always installed, never offered as a choice. */
   | 'personal';
 
@@ -19,6 +22,10 @@ export interface Category {
   id: CategoryId;
   label: string;
   hint: string;
+  /** Left out of the default selection, so a quiet run installs it only when asked. */
+  optIn?: boolean;
+  /** Preselected in the global prompt; it changes no placement rule. */
+  recommendedScope?: Scope;
 }
 
 export type HookEvent =

@@ -64,6 +64,10 @@ for working on this repo.
 - The zvec-grep embedding model is recommended from the machine (Apple Silicon, RAM, cores)
   and whether repos hold non-English text, then set with `zg --config model set … --default`.
 - Mark items that need one OS with `platforms`; the plan lists what this OS skips.
+- A category with `optIn` is left out of the default `--only`; `recommendedScope` only
+  preselects it in the global prompt and never overrides a flag, a profile or an unchecked
+  box. Installation is additive: nothing uninstalls or migrates what an earlier run left
+  in a project.
 - Items reach Codex and oh-my-pi only when their `agents` names them; the plan lists what
   each agent skips. oh-my-pi installs Claude-format marketplace plugins, but the catalog's
   plugins rely on tools it lacks, so only profile plugins go there. Their rules go to `AGENTS.md`. Codex reads Claude's hook format from

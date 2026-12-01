@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as p from '@clack/prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CategoryId } from './catalog/types.ts';
 import { parseProfile } from './profile.ts';
 import { run } from './run.ts';
-import { CATEGORY_IDS, resolveItems, scopeChoices } from './selection.ts';
+import { CATEGORY_IDS, type PlannedItem, resolveItems, scopeChoices } from './selection.ts';
 import { findConfigDirs } from './target.ts';
 
 vi.mock('@clack/prompts', () => ({
@@ -22,11 +23,14 @@ vi.mock('@clack/prompts', () => ({
 const env = { CLAUDE_CONFIG_DIR: '/cfg', HOME: '/no-home' };
 
 describe('run', () => {
-  it('plans every category for the project without prompting when not interactive', async () => {
+  it('plans the categories that are not opt-in without prompting when not interactive', async () => {
     const planned = await run({ interactive: false, dryRun: true, projectDir: '/proj', env });
 
     expect(p.multiselect).not.toHaveBeenCalled();
-    expect(new Set(planned.map(({ item }) => item.category)).size).toBe(9);
+    const categories = new Set(planned.map(({ item }) => item.category));
+    for (const optIn of ['context-saving', 'tool-call-hygiene', 'output-style', 'event-logger']) {
+      expect(categories.has(optIn as CategoryId)).toBe(false);
+    }
     expect(
       planned
         .filter(({ target, item }) => target.scope === 'global' && item.kind !== 'skill')
@@ -74,10 +78,54 @@ describe('run', () => {
       machine: { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 },
     });
 
-    expect(planned.map(({ item }) => item.id)).not.toContain('stop-sound');
+    expect(planned.map(({ item }) => item.id)).toEqual(['statusline']);
     expect(p.log.info).toHaveBeenCalledWith(
       'Skipped on linux: stop-sound: chime when Claude waits for you (darwin only)',
     );
+  });
+
+  it('sends tool call hygiene, output style and the event logger global unless told otherwise', async () => {
+    const only: readonly CategoryId[] = ['tool-call-hygiene', 'output-style', 'event-logger'];
+    const ids = (planned: readonly PlannedItem[]) => planned.map(({ item }) => item.id);
+    const dirs = (planned: readonly PlannedItem[]) => planned.map(({ target }) => target.dir);
+
+    const recommended = await run({
+      interactive: false,
+      dryRun: true,
+      only,
+      projectDir: '/proj',
+      env,
+    });
+    const local = await run({
+      interactive: false,
+      dryRun: true,
+      only,
+      global: [],
+      projectDir: '/proj',
+      env,
+    });
+
+    expect(ids(recommended)).toEqual(['tool-call-hygiene', 'attention-kind', 'event-logger']);
+    expect(dirs(recommended)).toEqual(['/cfg', '/cfg', '/cfg']);
+    expect(ids(local)).toEqual(ids(recommended));
+    expect(dirs(local)).toEqual(['/proj/.claude', '/proj/.claude', '/proj/.claude']);
+  });
+
+  it('installs context saving globally only', async () => {
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['context-saving'],
+      global: [],
+      projectDir: '/proj',
+      env,
+    });
+
+    expect(planned.map(({ item, target }) => [item.id, target.scope])).toEqual([
+      ['context-rules', 'global'],
+      ['fast-jev-compaction', 'global'],
+    ]);
+    expect(scopeChoices(['context-saving'])).toEqual([]);
   });
 });
 
@@ -141,14 +189,14 @@ describe('run with code search', () => {
 describe('resolveItems', () => {
   it('sends the chosen categories global and keeps the rest in the project', () => {
     const planned = resolveItems(
-      { categories: ['security-hooks', 'context-saving'], global: ['security-hooks'] },
+      { categories: ['security-hooks', 'process-flow'], global: ['security-hooks'] },
       '/proj',
       env,
     );
 
     expect(planned.map(({ item, target }) => [item.id, target.dir])).toEqual([
-      ['context-rules', '/proj/.claude'],
-      ['fast-jev-compaction', '/proj/.claude'],
+      ['plannotator', '/proj/.claude'],
+      ['plan-first', '/proj/.claude'],
       ['security-hooks', '/cfg'],
       ['1password-rule', '/cfg'],
     ]);
