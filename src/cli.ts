@@ -36,10 +36,14 @@ const program = new Command()
   .option('--dry-run', 'show what would change without writing anything', false)
   .option(
     '--only <categories>',
-    'comma-separated categories to set up (default: all)',
+    'comma-separated categories to set up (default: recommended categories)',
     categoryList,
   )
-  .option('--global <categories>', 'comma-separated categories to install globally', categoryList)
+  .option(
+    '--global <categories>',
+    "comma-separated categories to install globally; '' opts out of the global recommendations",
+    (value: string) => (value.trim() === '' ? [] : categoryList(value)),
+  )
   .option(
     '--instances <names>',
     'comma-separated Claude config dirs for global items, e.g. default,work (default: all found)',

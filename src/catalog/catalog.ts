@@ -14,22 +14,34 @@ export const CATEGORIES: readonly Category[] = [
     label: 'Engineering plugins',
     hint: 'fd3, dev-kit, code-review, tester, code-story, anti-slop, pr-proof',
   },
-  { id: 'process-flow', label: 'Process flow', hint: 'plan first, plan review in Plannotator' },
-  { id: 'context-saving', label: 'Context saving', hint: 'lean tool use, compaction' },
+  { id: 'process-flow', label: 'AI process flow', hint: 'plan first, plan review in Plannotator' },
+  {
+    id: 'context-saving',
+    label: 'Context saving',
+    hint: 'global only: save context, after compaction, verbatim compaction',
+    optIn: true,
+  },
+  {
+    id: 'tool-call-hygiene',
+    label: 'Tool call hygiene',
+    hint: 'rule for making tool calls',
+    optIn: true,
+    recommendedScope: 'global',
+  },
   {
     id: 'code-search',
     label: 'Code search (zvec-grep)',
-    hint: 'zg CLI and the code-index plugin that sets it up per repo',
+    hint: 'global zg CLI, code-index plugin for per-repo setup',
   },
   {
     id: 'mcp-servers',
     label: 'MCP servers',
-    hint: 'context7 docs, firecrawl web search; keys from $CONTEXT7_API_KEY, $FIRECRAWL_API_KEY',
+    hint: 'global Context7 and Firecrawl servers, web search rule; keys from $CONTEXT7_API_KEY, $FIRECRAWL_API_KEY',
   },
   {
     id: 'skills',
     label: 'Skills',
-    hint: 'writing for agents, humanizer, retro, teach, agent-browser, diagrams, Obsidian',
+    hint: 'writing for agents, humanizer, retro, teach, agent-browser, diagrams, Obsidian; always global',
   },
   {
     id: 'security-hooks',
@@ -39,7 +51,21 @@ export const CATEGORIES: readonly Category[] = [
   {
     id: 'conveniences',
     label: 'Conveniences',
-    hint: 'sound notifications, status line, output style',
+    hint: 'macOS chime, global-only status line',
+  },
+  {
+    id: 'output-style',
+    label: 'Output style',
+    hint: 'Attention-kind output style',
+    optIn: true,
+    recommendedScope: 'global',
+  },
+  {
+    id: 'event-logger',
+    label: 'Event logger',
+    hint: 'records hook events for debugging',
+    optIn: true,
+    recommendedScope: 'global',
   },
 ];
 
@@ -124,22 +150,28 @@ export const ITEMS: readonly Item[] = [
     id: 'context-rules',
     category: 'context-saving',
     label: 'Context-saving rules',
-    scopes: BOTH,
+    scopes: ['global'],
     files: [],
-    claudeMd: [
-      'claude-md/save-context.md',
-      'claude-md/tool-hygiene.md',
-      'claude-md/after-compaction.md',
-    ],
+    claudeMd: ['claude-md/save-context.md', 'claude-md/after-compaction.md'],
   },
   {
     kind: 'plugin',
     id: 'fast-jev-compaction',
     category: 'context-saving',
     label: 'fast-jev-compaction: verbatim compaction',
-    scopes: BOTH,
+    scopes: ['global'],
     plugin: 'fast-jev-compaction',
     marketplace: { name: 'fast-jev-compaction', source: 'tamaratran/fast-jev-compaction' },
+  },
+
+  {
+    kind: 'files',
+    id: 'tool-call-hygiene',
+    category: 'tool-call-hygiene',
+    label: 'Tool call hygiene rule',
+    scopes: BOTH,
+    files: [],
+    claudeMd: ['claude-md/tool-hygiene.md'],
   },
 
   {
@@ -149,7 +181,11 @@ export const ITEMS: readonly Item[] = [
     label: 'zvec-grep (zg): local semantic code search',
     scopes: ['global'],
     detect: { cmd: 'zg', args: ['--version'] },
-    install: { cmd: 'pnpm', args: ['add', '-g', '@zvec/zvec-grep'] },
+    // pnpm 10+ runs a package's postinstall only for an approved build; it never asks without a TTY.
+    install: {
+      cmd: 'pnpm',
+      args: ['add', '-g', '@zvec/zvec-grep', '--allow-build=@zvec/zvec-grep'],
+    },
   },
   // Indexing, the MCP server and its rules are per repo, set up there by /code-index:setup.
   ccToolkit('code-index', 'code-search', 'code-index: /code-index:setup for zvec-grep per repo'),
@@ -275,7 +311,7 @@ export const ITEMS: readonly Item[] = [
   {
     kind: 'files',
     id: 'attention-kind',
-    category: 'conveniences',
+    category: 'output-style',
     label: 'Attention-kind output style',
     scopes: BOTH,
     files: ['output-styles/attention-kind.md'],
@@ -283,7 +319,7 @@ export const ITEMS: readonly Item[] = [
   {
     kind: 'files',
     id: 'event-logger',
-    category: 'conveniences',
+    category: 'event-logger',
     label: 'Hook event logger (debugging)',
     scopes: BOTH,
     files: ['hooks/event-logger.py'],

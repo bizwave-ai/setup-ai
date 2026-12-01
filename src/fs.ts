@@ -1,6 +1,8 @@
 import {
   chmod,
+  constants,
   copyFile,
+  lstat,
   mkdir,
   readFile,
   realpath,
@@ -36,16 +38,20 @@ async function resolveLink(path: string): Promise<string> {
 
 /**
  * Writes through a temp file and a rename, so an interrupted run never leaves a
- * half-written file; a file with other content is backed up first.
+ * half-written file; a file with other content is backed up first. The backup path goes
+ * into `backups`, so the run can remove it once every item succeeded.
  */
 export async function writeFileAtomic(
   linkOrPath: string,
   content: string | Buffer,
   mode?: number,
+  backups?: Set<string>,
 ): Promise<WriteResult> {
   const path = await resolveLink(linkOrPath);
   const next = typeof content === 'string' ? Buffer.from(content) : content;
   const current = await readIfExists(path);
+  const backupPath = path + BACKUP_SUFFIX;
+  if (current) backups?.add(backupPath);
 
   if (current?.equals(next)) {
     if (mode === undefined || ((await stat(path)).mode & 0o777) === mode) return 'unchanged';
@@ -54,7 +60,7 @@ export async function writeFileAtomic(
   }
 
   await mkdir(dirname(path), { recursive: true });
-  if (current) await copyFile(path, path + BACKUP_SUFFIX);
+  if (current) await copyBackup(path, backupPath);
 
   const tmp = `${path}.${process.pid}.tmp`;
   try {
@@ -65,4 +71,38 @@ export async function writeFileAtomic(
     throw error;
   }
   return current ? 'updated' : 'created';
+}
+
+/** The copy of the first overwrite stays: it holds the contents from before this run. */
+async function copyBackup(path: string, backupPath: string): Promise<void> {
+  try {
+    await copyFile(path, backupPath, constants.COPYFILE_EXCL);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    if (!(await lstat(backupPath)).isFile()) throw error;
+  }
+}
+
+/** Records the backup of a file an item left as it found it, so a successful run removes it. */
+export async function trackExistingBackup(
+  linkOrPath: string,
+  backups?: Set<string>,
+): Promise<void> {
+  if (backups) backups.add((await resolveLink(linkOrPath)) + BACKUP_SUFFIX);
+}
+
+/** Removes the recovery copies of a complete install; anything else stays for a retry. */
+export async function removeInstallBackups(
+  backups: ReadonlySet<string>,
+): Promise<{ path: string; error: unknown }[]> {
+  const failures: { path: string; error: unknown }[] = [];
+  for (const path of backups) {
+    try {
+      if ((await lstat(path)).isFile()) await unlink(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      failures.push({ path, error });
+    }
+  }
+  return failures;
 }

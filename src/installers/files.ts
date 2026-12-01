@@ -81,12 +81,17 @@ export class FileInstaller implements Installer<FilesItem> {
     return changes;
   }
 
-  async install(item: FilesItem, target: Target, { log }: InstallContext): Promise<void> {
+  async install(item: FilesItem, target: Target, { log, backups }: InstallContext): Promise<void> {
     const layout = LAYOUT[target.agent];
     for (const { from, to } of copies(item, target)) {
       const content = await readFile(new URL(from, PAYLOAD_DIR));
       const path = join(target.dir, to);
-      const result = await writeFileAtomic(path, content, isExecutable(to) ? 0o755 : undefined);
+      const result = await writeFileAtomic(
+        path,
+        content,
+        isExecutable(to) ? 0o755 : undefined,
+        backups,
+      );
       log(`${result}: ${path}`);
     }
 
@@ -102,13 +107,13 @@ export class FileInstaller implements Installer<FilesItem> {
         })),
       );
       const path = join(target.dir, layout.instructions);
-      log(`${await updateClaudeMd(path, sections)}: ${path}`);
+      log(`${await updateClaudeMd(path, sections, backups)}: ${path}`);
     }
 
     const patch = settingsPatch(item, target);
     if (patch) {
       const path = join(target.dir, layout.hooks);
-      const result = await updateSettingsFile(path, patch);
+      const result = await updateSettingsFile(path, patch, backups);
       log(`${result}: ${path}`);
       if (target.agent === 'codex' && result !== 'unchanged') {
         log('Codex runs new or changed hooks only after you trust them in /hooks');

@@ -1,11 +1,24 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as p from '@clack/prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CategoryId } from './catalog/types.ts';
+import type * as Fs from './fs.ts';
+import { BACKUP_SUFFIX, removeInstallBackups } from './fs.ts';
 import { parseProfile } from './profile.ts';
-import { run } from './run.ts';
-import { CATEGORY_IDS, resolveItems, scopeChoices } from './selection.ts';
+import { type RunOptions, run } from './run.ts';
+import { CATEGORY_IDS, type PlannedItem, resolveItems, scopeChoices } from './selection.ts';
 import { findConfigDirs } from './target.ts';
 
 vi.mock('@clack/prompts', () => ({
@@ -16,17 +29,33 @@ vi.mock('@clack/prompts', () => ({
   isCancel: vi.fn(() => false),
   multiselect: vi.fn(),
   confirm: vi.fn(),
-  log: { info: vi.fn() },
+  log: { info: vi.fn(), step: vi.fn(), message: vi.fn(), error: vi.fn() },
 }));
+
+vi.mock('./fs.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof Fs>();
+  return { ...actual, removeInstallBackups: vi.fn(actual.removeInstallBackups) };
+});
 
 const env = { CLAUDE_CONFIG_DIR: '/cfg', HOME: '/no-home' };
 
+const small = { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 } as const;
+
 describe('run', () => {
-  it('plans every category for the project without prompting when not interactive', async () => {
+  it('plans the categories that are not opt-in without prompting when not interactive', async () => {
     const planned = await run({ interactive: false, dryRun: true, projectDir: '/proj', env });
 
     expect(p.multiselect).not.toHaveBeenCalled();
-    expect(new Set(planned.map(({ item }) => item.category)).size).toBe(9);
+    const categories = new Set(planned.map(({ item }) => item.category));
+    const optIns: readonly CategoryId[] = [
+      'context-saving',
+      'tool-call-hygiene',
+      'output-style',
+      'event-logger',
+    ];
+    for (const optIn of optIns) {
+      expect(categories.has(optIn)).toBe(false);
+    }
     expect(
       planned
         .filter(({ target, item }) => target.scope === 'global' && item.kind !== 'skill')
@@ -71,13 +100,57 @@ describe('run', () => {
       only: ['conveniences'],
       projectDir: '/proj',
       env,
-      machine: { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 },
+      machine: small,
     });
 
-    expect(planned.map(({ item }) => item.id)).not.toContain('stop-sound');
+    expect(planned.map(({ item }) => item.id)).toEqual(['statusline']);
     expect(p.log.info).toHaveBeenCalledWith(
       'Skipped on linux: stop-sound: chime when Claude waits for you (darwin only)',
     );
+  });
+
+  it('sends tool call hygiene, output style and the event logger global unless told otherwise', async () => {
+    const only: readonly CategoryId[] = ['tool-call-hygiene', 'output-style', 'event-logger'];
+    const ids = (planned: readonly PlannedItem[]) => planned.map(({ item }) => item.id);
+    const dirs = (planned: readonly PlannedItem[]) => planned.map(({ target }) => target.dir);
+
+    const recommended = await run({
+      interactive: false,
+      dryRun: true,
+      only,
+      projectDir: '/proj',
+      env,
+    });
+    const local = await run({
+      interactive: false,
+      dryRun: true,
+      only,
+      global: [],
+      projectDir: '/proj',
+      env,
+    });
+
+    expect(ids(recommended)).toEqual(['tool-call-hygiene', 'attention-kind', 'event-logger']);
+    expect(dirs(recommended)).toEqual(['/cfg', '/cfg', '/cfg']);
+    expect(ids(local)).toEqual(ids(recommended));
+    expect(dirs(local)).toEqual(['/proj/.claude', '/proj/.claude', '/proj/.claude']);
+  });
+
+  it('installs context saving globally only', async () => {
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['context-saving'],
+      global: [],
+      projectDir: '/proj',
+      env,
+    });
+
+    expect(planned.map(({ item, target }) => [item.id, target.scope])).toEqual([
+      ['context-rules', 'global'],
+      ['fast-jev-compaction', 'global'],
+    ]);
+    expect(scopeChoices(['context-saving'])).toEqual([]);
   });
 });
 
@@ -104,7 +177,6 @@ describe('run with a personal section', () => {
 });
 
 describe('run with code search', () => {
-  const small = { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 } as const;
   const zvecPostInstall = (planned: Awaited<ReturnType<typeof run>>) => {
     const zg = planned.find(({ item }) => item.id === 'zvec-grep');
     return zg?.item.kind === 'installer' ? zg.item.postInstall : undefined;
@@ -138,17 +210,167 @@ describe('run with code search', () => {
   });
 });
 
+describe('run with backups', () => {
+  let root: string;
+  let claude: string;
+
+  const install = (options: Partial<RunOptions> = {}) =>
+    run({
+      interactive: false,
+      dryRun: false,
+      only: ['engineering-rules', 'security-hooks'],
+      global: [],
+      projectDir: join(root, 'project'),
+      env,
+      machine: small,
+      ...options,
+    });
+  const backup = (file: string) => join(claude, file + BACKUP_SUFFIX);
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'setup-ai-run-'));
+    claude = join(root, 'project/.claude');
+    await mkdir(claude, { recursive: true });
+    vi.mocked(p.log.step).mockClear();
+  });
+
+  afterEach(async () => {
+    process.exitCode = undefined;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it('removes the backups of the files it managed and leaves other backups alone', async () => {
+    await writeFile(join(claude, 'CLAUDE.md'), 'My rules\n');
+    await install({ only: ['security-hooks'] });
+    const settings = join(claude, 'settings.json');
+    const settingsBefore = await readFile(settings, 'utf8');
+    for (const file of ['CLAUDE.md', 'settings.json', 'unrelated']) {
+      await writeFile(backup(file), `old ${file}\n`);
+    }
+
+    const hook = join(claude, 'hooks/protect-secrets.js');
+    await writeFile(hook, 'my own hook\n');
+
+    await install();
+
+    const doc = await readFile(join(claude, 'CLAUDE.md'), 'utf8');
+    expect(doc).toMatch(/^My rules\n/);
+    expect(doc).toContain('<!-- setup-ai:how-i-work -->');
+    expect(doc).toContain('<!-- setup-ai:1password -->');
+    expect(await readFile(settings, 'utf8')).toBe(settingsBefore);
+    expect(await readFile(backup('unrelated'), 'utf8')).toBe('old unrelated\n');
+    expect(existsSync(backup('CLAUDE.md'))).toBe(false);
+    expect(existsSync(backup('settings.json'))).toBe(false);
+    expect(existsSync(hook + BACKUP_SUFFIX)).toBe(false);
+    expect(await readFile(hook, 'utf8')).not.toBe('my own hook\n');
+    expect(p.outro).toHaveBeenLastCalledWith('Done.');
+  });
+
+  it('reports backups it could not remove without failing the install', async () => {
+    const leftover = '/cfg/settings.json.bak-setup-ai';
+    vi.mocked(removeInstallBackups).mockResolvedValueOnce([
+      { path: leftover, error: new Error('EACCES: permission denied') },
+    ]);
+
+    await install();
+
+    expect(p.log.error).toHaveBeenCalledWith(
+      `Could not remove backup ${leftover}: EACCES: permission denied`,
+    );
+    expect(process.exitCode).toBe(1);
+    expect(p.outro).toHaveBeenLastCalledWith('Installed, but could not remove some backups.');
+  });
+
+  it('removes the backup next to the file a symlink points to and keeps the link', async () => {
+    const shared = join(root, 'shared');
+    await mkdir(shared);
+    await writeFile(join(shared, 'CLAUDE.md'), 'My rules\n');
+    const link = join(claude, 'CLAUDE.md');
+    await symlink(join(shared, 'CLAUDE.md'), link);
+    await install();
+    await writeFile(join(shared, `CLAUDE.md${BACKUP_SUFFIX}`), 'old\n');
+
+    await install();
+
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    expect(await readFile(link, 'utf8')).toContain('<!-- setup-ai:how-i-work -->');
+    expect(existsSync(join(shared, `CLAUDE.md${BACKUP_SUFFIX}`))).toBe(false);
+    expect(existsSync(backup('CLAUDE.md'))).toBe(false);
+  });
+
+  it('keeps the original copy through a failed install and removes it after a successful retry', async () => {
+    const claudeMd = join(claude, 'CLAUDE.md');
+    const settings = join(claude, 'settings.json');
+    await writeFile(claudeMd, 'My rules\n');
+    await writeFile(settings, '{ broken');
+
+    await install();
+
+    expect(process.exitCode).toBe(1);
+    expect(p.outro).toHaveBeenLastCalledWith(
+      expect.stringContaining('Done with errors in: Block dangerous commands, protect secrets'),
+    );
+    expect(await readFile(backup('CLAUDE.md'), 'utf8')).toBe('My rules\n');
+    const doc = await readFile(claudeMd, 'utf8');
+    expect(doc).toContain('<!-- setup-ai:how-i-work -->');
+    expect(doc).toContain('<!-- setup-ai:1password -->');
+
+    await writeFile(settings, '{}');
+    await install({ dryRun: true });
+    expect(await readFile(backup('CLAUDE.md'), 'utf8')).toBe('My rules\n');
+
+    process.exitCode = undefined;
+    await install();
+
+    expect(process.exitCode).toBeUndefined();
+    expect(p.outro).toHaveBeenLastCalledWith('Done.');
+    expect(await readFile(claudeMd, 'utf8')).toBe(doc);
+    expect(existsSync(backup('CLAUDE.md'))).toBe(false);
+    expect(existsSync(backup('settings.json'))).toBe(false);
+  });
+
+  it('keeps every copy when interrupted', async () => {
+    const rule = join(claude, 'rules/comments.md');
+    await mkdir(join(claude, 'rules'), { recursive: true });
+    await writeFile(rule, 'my own rule\n');
+    const claudeMd = join(claude, 'CLAUDE.md');
+    await writeFile(claudeMd, 'My rules\n');
+    const sentinel = new Error('exited');
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw sentinel;
+    });
+    const earlier = process.listeners('SIGINT');
+    vi.mocked(p.log.message).mockImplementationOnce(() => {
+      process.listeners('SIGINT').find((listener) => !earlier.includes(listener))?.('SIGINT');
+    });
+
+    try {
+      await expect(install()).rejects.toBe(sentinel);
+      expect(exit).toHaveBeenCalledWith(130);
+    } finally {
+      exit.mockRestore();
+    }
+
+    expect(vi.mocked(p.log.step).mock.calls.map(([title]) => title)).toEqual([
+      'Engineering rules (project)',
+    ]);
+    expect(existsSync(join(claude, 'hooks/block-dangerous-commands.js'))).toBe(false);
+    expect(await readFile(rule + BACKUP_SUFFIX, 'utf8')).toBe('my own rule\n');
+    expect(await readFile(backup('CLAUDE.md'), 'utf8')).toBe('My rules\n');
+  });
+});
+
 describe('resolveItems', () => {
   it('sends the chosen categories global and keeps the rest in the project', () => {
     const planned = resolveItems(
-      { categories: ['security-hooks', 'context-saving'], global: ['security-hooks'] },
+      { categories: ['security-hooks', 'process-flow'], global: ['security-hooks'] },
       '/proj',
       env,
     );
 
     expect(planned.map(({ item, target }) => [item.id, target.dir])).toEqual([
-      ['context-rules', '/proj/.claude'],
-      ['fast-jev-compaction', '/proj/.claude'],
+      ['plannotator', '/proj/.claude'],
+      ['plan-first', '/proj/.claude'],
       ['security-hooks', '/cfg'],
       ['1password-rule', '/cfg'],
     ]);

@@ -1,9 +1,11 @@
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { McpItem } from '../catalog/types.ts';
 import { exec } from '../exec.ts';
+import { BACKUP_SUFFIX, removeInstallBackups } from '../fs.ts';
 import { globalTarget, resolveTarget, type Target } from '../target.ts';
 import { McpInstaller } from './mcp.ts';
 
@@ -157,11 +159,13 @@ describe('McpInstaller for Codex and oh-my-pi', () => {
   it('writes a Codex table that names the variable, keeping the rest of config.toml', async () => {
     vi.stubEnv('TEST_FC_KEY', 'fc-secret');
     const codex = agentTarget('codex', 'config.toml');
-    await writeFile(codex.mcpConfig, '# mine\nmodel = "gpt-5"\n');
+    const seeded = '# mine\nmodel = "gpt-5"\n';
+    await writeFile(codex.mcpConfig, seeded);
     const lines: string[] = [];
 
     await installer.install(item, codex, { log: (line) => lines.push(line) });
-    await installer.install(item, codex, { log: (line) => lines.push(line) });
+    const backups = new Set<string>();
+    await installer.install(item, codex, { log: (line) => lines.push(line), backups });
 
     const toml = await readFile(codex.mcpConfig, 'utf8');
     expect(toml).toBe(
@@ -170,15 +174,25 @@ describe('McpInstaller for Codex and oh-my-pi', () => {
     expect(toml).not.toContain('fc-secret');
     expect(lines.at(-1)).toBe('firecrawl is already registered');
     expect(exec).not.toHaveBeenCalled();
+
+    const backup = codex.mcpConfig + BACKUP_SUFFIX;
+    expect(await readFile(backup, 'utf8')).toBe(seeded);
+    expect(await removeInstallBackups(backups)).toEqual([]);
+    expect(existsSync(backup)).toBe(false);
+    expect(await readFile(codex.mcpConfig, 'utf8')).toBe(toml);
   });
 
   it('writes an oh-my-pi server that expands the variable at start-up, even when unset now', async () => {
     const omp = agentTarget('omp', 'mcp.json');
+    await writeFile(omp.mcpConfig, '{}\n');
     const lines: string[] = [];
 
     await installer.install(item, omp, { log: (line) => lines.push(line) });
+    const backups = new Set<string>();
+    await installer.install(item, omp, { log: (line) => lines.push(line), backups });
+    const config = await readFile(omp.mcpConfig, 'utf8');
 
-    expect(JSON.parse(await readFile(omp.mcpConfig, 'utf8'))).toEqual({
+    expect(JSON.parse(config)).toEqual({
       mcpServers: {
         firecrawl: {
           type: 'http',
@@ -189,5 +203,11 @@ describe('McpInstaller for Codex and oh-my-pi', () => {
       },
     });
     expect(lines.at(-1)).toMatch(/^oh-my-pi reads \$TEST_FC_KEY when it starts/);
+
+    const backup = omp.mcpConfig + BACKUP_SUFFIX;
+    expect(await readFile(backup, 'utf8')).toBe('{}\n');
+    expect(await removeInstallBackups(backups)).toEqual([]);
+    expect(existsSync(backup)).toBe(false);
+    expect(await readFile(omp.mcpConfig, 'utf8')).toBe(config);
   });
 });

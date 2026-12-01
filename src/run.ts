@@ -14,11 +14,11 @@ import {
   recommendModel,
   setModelCommand,
 } from './embedding.ts';
+import { removeInstallBackups } from './fs.ts';
 import { installItem, planItem } from './installers/index.ts';
 import { describeChange } from './installers/types.ts';
 import { claudeInterviewer, type Interviewer, type InterviewUi, interview } from './interview.ts';
 import {
-  CATEGORY_IDS,
   chosenConfigDirs,
   itemsNotFor,
   type PlannedItem,
@@ -89,9 +89,7 @@ async function offerInterview(options: RunOptions, path: string): Promise<void> 
   try {
     section = await interview(options.interviewer ?? claudeInterviewer(options.env), clackUi);
   } catch (error) {
-    p.log.warn(
-      `Skipped the personal section: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    p.log.warn(`Skipped the personal section: ${messageOf(error)}`);
     return;
   }
   if (!section) return;
@@ -151,12 +149,20 @@ function answered<T>(value: T): Exclude<T, symbol> {
   return value as Exclude<T, symbol>;
 }
 
+const DEFAULT_CATEGORIES: readonly CategoryId[] = CATEGORIES.filter((c) => !c.optIn).map(
+  (c) => c.id,
+);
+const RECOMMENDED_GLOBAL: readonly CategoryId[] = CATEGORIES.filter(
+  (c) => c.recommendedScope === 'global',
+).map((c) => c.id);
+
 const labelOf = (id: CategoryId) => CATEGORIES.find((c) => c.id === id)?.label ?? id;
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 async function ask(selection: Selection, env: NodeJS.ProcessEnv): Promise<Selection> {
   const chosen = answered(
     await p.multiselect<CategoryId>({
-      message: 'What should be set up?',
+      message: 'What should be set up? Unchecked categories are not installed.',
       options: CATEGORIES.map((c) => ({ value: c.id, label: c.label, hint: c.hint })),
       initialValues: [...selection.categories],
       required: true,
@@ -169,8 +175,14 @@ async function ask(selection: Selection, env: NodeJS.ProcessEnv): Promise<Select
       ? []
       : answered(
           await p.multiselect<CategoryId>({
-            message: 'Which of them should be installed globally? The rest goes to this project.',
-            options: choices.map((id) => ({ value: id, label: labelOf(id) })),
+            message:
+              'Which selected categories should be installed globally? Unchecked categories go to this project, except global-only items.',
+            options: choices.map((id) => ({
+              value: id,
+              label: RECOMMENDED_GLOBAL.includes(id)
+                ? `${labelOf(id)} (global recommended)`
+                : labelOf(id),
+            })),
             initialValues: selection.global.filter((id) => choices.includes(id)),
             required: false,
           }),
@@ -234,8 +246,8 @@ async function finalSelection(
   machine: Machine,
 ): Promise<Selection> {
   let selection: Selection = {
-    categories: options.only ?? CATEGORY_IDS,
-    global: options.global ?? [],
+    categories: options.only ?? DEFAULT_CATEGORIES,
+    global: options.global ?? RECOMMENDED_GLOBAL,
     instances: options.instances,
     personal: options.personal,
   };
@@ -309,6 +321,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   const onSigint = () => abort.abort();
   process.once('SIGINT', onSigint);
 
+  const backups = new Set<string>();
   const failed: string[] = [];
   for (const { item, target } of planned) {
     if (abort.signal.aborted) break;
@@ -318,11 +331,12 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
       await installItem(item, target, {
         log: (line) => log.message(line),
         signal: abort.signal,
+        backups,
       });
       log.success(item.label);
     } catch (error) {
       failed.push(title);
-      log.error(`${item.label}: ${error instanceof Error ? error.message : String(error)}`);
+      log.error(`${item.label}: ${messageOf(error)}`);
     }
   }
   process.off('SIGINT', onSigint);
@@ -334,6 +348,15 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   if (failed.length > 0) {
     process.exitCode = 1;
     p.outro(`Done with errors in: ${failed.join(', ')}`);
+    return planned;
+  }
+  const leftovers = await removeInstallBackups(backups);
+  for (const { path, error } of leftovers) {
+    p.log.error(`Could not remove backup ${path}: ${messageOf(error)}`);
+  }
+  if (leftovers.length > 0) {
+    process.exitCode = 1;
+    p.outro('Installed, but could not remove some backups.');
   } else {
     p.outro('Done.');
   }

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { readIfExists, type WriteResult, writeFileAtomic } from './fs.ts';
+import { readIfExists, trackExistingBackup, type WriteResult, writeFileAtomic } from './fs.ts';
 
 interface HookEntry {
   type: string;
@@ -77,7 +77,11 @@ export function mergeSettings(settings: Settings, patch: SettingsPatch): Setting
   return next;
 }
 
-export async function updateSettingsFile(path: string, patch: SettingsPatch): Promise<WriteResult> {
+export async function updateSettingsFile(
+  path: string,
+  patch: SettingsPatch,
+  backups?: Set<string>,
+): Promise<WriteResult> {
   const raw = await readIfExists(path);
   let current: Settings = {};
   if (raw) {
@@ -90,6 +94,9 @@ export async function updateSettingsFile(path: string, patch: SettingsPatch): Pr
 
   const next = mergeSettings(current, patch);
   // Skipping the write keeps the user's own formatting when there is nothing to add.
-  if (raw && isDeepStrictEqual(current, next)) return 'unchanged';
-  return writeFileAtomic(path, `${JSON.stringify(next, null, 2)}\n`);
+  if (raw && isDeepStrictEqual(current, next)) {
+    await trackExistingBackup(path, backups);
+    return 'unchanged';
+  }
+  return writeFileAtomic(path, `${JSON.stringify(next, null, 2)}\n`, undefined, backups);
 }
