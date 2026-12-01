@@ -45,10 +45,10 @@ Output style and Event logger, which you opt into.
 
 ### 2. What goes global
 
-The CLI lists the categories where you have a choice. Context saving, Skills and MCP
-servers are always global, so they are not listed. Tool call hygiene, Output style and
-Event logger start selected, because they work the same in every project; the rest starts
-unselected.
+The CLI lists the categories where you have a choice. Context saving and Skills are always
+global, so they are not listed; of MCP servers, only the web-search rule has a choice. Tool
+call hygiene, Output style and Event logger start selected, because they work the same in
+every project; the rest starts unselected.
 
 - **Global** items go to `~/.claude` and every other config dir from step 3, and apply
   to all your projects.
@@ -112,15 +112,15 @@ every item succeeded; a run that fails or is interrupted leaves them for recover
 Each question has a flag. With `--yes`, or when output is not a terminal, the CLI never
 prompts.
 
-| Flag                    | Replaces                                                         |
-| ----------------------- | ---------------------------------------------------------------- |
-| `--only <categories>`   | Step 1. Comma-separated, for example `engineering-rules,skills`. |
-| `--global <categories>` | Step 2. `--global ''` sends every category to the project.       |
-| `--instances <names>`   | Step 3, for example `default,work`                               |
-| `--interview`           | Writes step 4 again                                              |
-| `--embedding <model>`   | Step 5                                                           |
-| `--dry-run`             | Shows the plan and writes nothing                                |
-| `--yes`                 | Accepts the defaults                                             |
+| Flag                    | Replaces                                                                              |
+| ----------------------- | ------------------------------------------------------------------------------------- |
+| `--only <categories>`   | Step 1. Comma-separated, for example `engineering-rules,skills`.                      |
+| `--global <categories>` | Step 2. `--global ''` opts out of the recommendations; global-only items stay global. |
+| `--instances <names>`   | Step 3, for example `default,work`                                                    |
+| `--interview`           | Writes step 4 again                                                                   |
+| `--embedding <model>`   | Step 5                                                                                |
+| `--dry-run`             | Shows the plan and writes nothing                                                     |
+| `--yes`                 | Accepts the defaults                                                                  |
 
 The defaults are every category that is not opt-in, the three global recommendations,
 every config dir and no interview. A `--yes` run therefore installs every default item

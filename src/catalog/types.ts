@@ -24,7 +24,7 @@ export interface Category {
   hint: string;
   /** Left out of the default selection, so a quiet run installs it only when asked. */
   optIn?: boolean;
-  /** Preselected in the global prompt; it changes no placement rule. */
+  /** The default global selection, preselected in the prompt; it changes no placement rule. */
   recommendedScope?: Scope;
 }
 
