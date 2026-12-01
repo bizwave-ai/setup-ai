@@ -28,7 +28,10 @@ const zg: InstallerItem = {
   label: 'zvec-grep',
   scopes: ['global'],
   detect: { cmd: 'zg', args: ['--version'] },
-  install: { cmd: 'pnpm', args: ['add', '-g', '@zvec/zvec-grep'] },
+  install: {
+    cmd: 'pnpm',
+    args: ['add', '-g', '@zvec/zvec-grep', '--allow-build=@zvec/zvec-grep'],
+  },
 };
 
 const log = () => {};
@@ -119,7 +122,7 @@ describe('ExternalInstaller', () => {
 
     await new ExternalInstaller().install(zg, global, { log });
 
-    expect(ran()).toEqual(['add -g @zvec/zvec-grep']);
+    expect(ran()).toEqual(['add -g @zvec/zvec-grep --allow-build=@zvec/zvec-grep']);
   });
 
   it('skips a tool that is already installed', async () => {

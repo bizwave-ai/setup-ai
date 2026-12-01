@@ -149,7 +149,11 @@ export const ITEMS: readonly Item[] = [
     label: 'zvec-grep (zg): local semantic code search',
     scopes: ['global'],
     detect: { cmd: 'zg', args: ['--version'] },
-    install: { cmd: 'pnpm', args: ['add', '-g', '@zvec/zvec-grep'] },
+    // pnpm 10+ runs a package's postinstall only for an approved build; it never asks without a TTY.
+    install: {
+      cmd: 'pnpm',
+      args: ['add', '-g', '@zvec/zvec-grep', '--allow-build=@zvec/zvec-grep'],
+    },
   },
   // Indexing, the MCP server and its rules are per repo, set up there by /code-index:setup.
   ccToolkit('code-index', 'code-search', 'code-index: /code-index:setup for zvec-grep per repo'),
