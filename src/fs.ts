@@ -78,9 +78,8 @@ async function copyBackup(path: string, backupPath: string): Promise<void> {
   try {
     await copyFile(path, backupPath, constants.COPYFILE_EXCL);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !(await lstat(backupPath)).isFile()) {
-      throw error;
-    }
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    if (!(await lstat(backupPath)).isFile()) throw error;
   }
 }
 
