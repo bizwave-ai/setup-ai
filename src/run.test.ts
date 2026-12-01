@@ -14,7 +14,8 @@ import { join } from 'node:path';
 import * as p from '@clack/prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CategoryId } from './catalog/types.ts';
-import { BACKUP_SUFFIX } from './fs.ts';
+import type * as Fs from './fs.ts';
+import { BACKUP_SUFFIX, removeInstallBackups } from './fs.ts';
 import { parseProfile } from './profile.ts';
 import { type RunOptions, run } from './run.ts';
 import { CATEGORY_IDS, type PlannedItem, resolveItems, scopeChoices } from './selection.ts';
@@ -30,6 +31,11 @@ vi.mock('@clack/prompts', () => ({
   confirm: vi.fn(),
   log: { info: vi.fn(), step: vi.fn(), message: vi.fn(), error: vi.fn() },
 }));
+
+vi.mock('./fs.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof Fs>();
+  return { ...actual, removeInstallBackups: vi.fn(actual.removeInstallBackups) };
+});
 
 const env = { CLAUDE_CONFIG_DIR: '/cfg', HOME: '/no-home' };
 
@@ -242,6 +248,9 @@ describe('run with backups', () => {
       await writeFile(backup(file), `old ${file}\n`);
     }
 
+    const hook = join(claude, 'hooks/protect-secrets.js');
+    await writeFile(hook, 'my own hook\n');
+
     await install();
 
     const doc = await readFile(join(claude, 'CLAUDE.md'), 'utf8');
@@ -252,7 +261,24 @@ describe('run with backups', () => {
     expect(await readFile(backup('unrelated'), 'utf8')).toBe('old unrelated\n');
     expect(existsSync(backup('CLAUDE.md'))).toBe(false);
     expect(existsSync(backup('settings.json'))).toBe(false);
+    expect(existsSync(hook + BACKUP_SUFFIX)).toBe(false);
+    expect(await readFile(hook, 'utf8')).not.toBe('my own hook\n');
     expect(p.outro).toHaveBeenLastCalledWith('Done.');
+  });
+
+  it('reports backups it could not remove without failing the install', async () => {
+    const leftover = '/cfg/settings.json.bak-setup-ai';
+    vi.mocked(removeInstallBackups).mockResolvedValueOnce([
+      { path: leftover, error: new Error('EACCES: permission denied') },
+    ]);
+
+    await install();
+
+    expect(p.log.error).toHaveBeenCalledWith(
+      `Could not remove backup ${leftover}: EACCES: permission denied`,
+    );
+    expect(process.exitCode).toBe(1);
+    expect(p.outro).toHaveBeenLastCalledWith('Installed, but could not remove some backups.');
   });
 
   it('removes the backup next to the file a symlink points to and keeps the link', async () => {
