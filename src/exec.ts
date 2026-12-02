@@ -32,11 +32,14 @@ export async function capture(
   { cmd, args }: Command,
   options: Pick<ExecOptions, 'cwd' | 'env' | 'signal' | 'stdin'> = {},
 ): Promise<string> {
-  const { stdout } = await x(cmd, args, {
+  const proc = x(cmd, args, {
     throwOnError: true,
     nodeOptions: { cwd: options.cwd, env: options.env },
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
   });
+  proc.process?.stdout?.setEncoding('utf8');
+  proc.process?.stderr?.setEncoding('utf8');
+  const { stdout } = await proc;
   return stdout;
 }
