@@ -7,31 +7,7 @@ import { capture } from '../exec.ts';
 import type { Target } from '../target.ts';
 import type { Change, InstallContext, Installer } from './types.ts';
 
-function addSkill(item: SkillItem, target: Target): Command {
-  // The skills CLI installs Codex's skills into ~/.agents/skills, which oh-my-pi reads too.
-  const agent = target.agent === 'claude' ? 'claude-code' : 'codex';
-  return {
-    cmd: 'pnpm',
-    args: ['dlx', 'skills', 'add', item.source, '-g', '-a', agent, '-s', item.skill, '-y'],
-  };
-}
-
 const DETAIL_LIMIT = 600;
-
-function lastNonblankLine(output: string | undefined): string {
-  const text = stripVTControlCharacters(output ?? '').trimEnd();
-  return text.slice(Math.max(text.lastIndexOf('\n'), text.lastIndexOf('\r')) + 1).trimStart();
-}
-
-function skillFailure(error: NonZeroExitError): Error {
-  const reason =
-    error.signalCode === null
-      ? `pnpm dlx skills exited with status ${error.exitCode}`
-      : `pnpm dlx skills was killed by ${error.signalCode}`;
-  const line = lastNonblankLine(error.output?.stderr) || lastNonblankLine(error.output?.stdout);
-  const detail = line.length > DETAIL_LIMIT ? `${line.slice(0, DETAIL_LIMIT)}…` : line;
-  return new Error(detail ? `${reason}: ${detail}` : reason, { cause: error });
-}
 
 export class SkillInstaller implements Installer<SkillItem> {
   plan(item: SkillItem, target: Target): Change[] {
@@ -50,4 +26,29 @@ export class SkillInstaller implements Installer<SkillItem> {
       throw error;
     }
   }
+}
+
+function addSkill(item: SkillItem, target: Target): Command {
+  // The skills CLI installs Codex's skills into ~/.agents/skills, which oh-my-pi reads too.
+  const agent = target.agent === 'claude' ? 'claude-code' : 'codex';
+  return {
+    cmd: 'pnpm',
+    args: ['dlx', 'skills', 'add', item.source, '-g', '-a', agent, '-s', item.skill, '-y'],
+  };
+}
+
+function skillFailure(error: NonZeroExitError): Error {
+  const reason =
+    error.signalCode === null
+      ? `pnpm dlx skills exited with status ${error.exitCode}`
+      : `pnpm dlx skills was killed by ${error.signalCode}`;
+  const line = lastNonblankLine(error.output?.stderr) || lastNonblankLine(error.output?.stdout);
+  const detail = line.length > DETAIL_LIMIT ? `${line.slice(0, DETAIL_LIMIT)}…` : line;
+  return new Error(detail ? `${reason}: ${detail}` : reason, { cause: error });
+}
+
+function lastNonblankLine(output: string | undefined): string {
+  const text = stripVTControlCharacters(output ?? '').trimEnd();
+  const lastLineBreak = Math.max(text.lastIndexOf('\n'), text.lastIndexOf('\r'));
+  return text.slice(lastLineBreak + 1).trimStart();
 }
