@@ -1,5 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { NonZeroExitError } from 'tinyexec';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { capture } from './exec.ts';
 import {
+  claudeInterviewer,
   type Interviewer,
   type InterviewUi,
   interview,
@@ -90,5 +96,157 @@ describe('personalSectionPath', () => {
     expect(personalSectionPath(undefined, { XDG_CONFIG_HOME: '/xdg' })).toBe(
       '/xdg/setup-ai/personal.md',
     );
+  });
+});
+
+const NESTED = 'Claude Code cannot be launched inside another Claude Code session';
+
+/** Asks one question, then writes the section, but refuses a nested launch or a changed call. */
+const TURNS = `
+const args = process.argv.slice(2);
+const value = (flag) => args[args.indexOf(flag) + 1];
+const answer = (turn) => console.log(JSON.stringify({ session_id: 's1', structured_output: turn }));
+const refuse = (problem) => {
+  console.error(problem);
+  process.exitCode = 2;
+};
+let stdin = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => (stdin += chunk));
+process.stdin.on('end', () => {
+  const tmp = require('node:fs').realpathSync(require('node:os').tmpdir());
+  const schema = JSON.parse(value('--json-schema') ?? 'null');
+  if (process.env.CLAUDECODE) {
+    console.log(JSON.stringify({ is_error: true, result: '${NESTED}' }));
+    process.exitCode = 1;
+  } else if (process.cwd() !== tmp) {
+    refuse('cwd ' + process.cwd());
+  } else if (!value('--system-prompt') || !schema.properties?.status) {
+    refuse('argv');
+  } else if (args.includes('--resume')) {
+    if (value('--resume') === 's1' && stdin === 'Backend developer') {
+      answer({ status: 'done', section: '## About me' });
+    } else {
+      refuse('resume ' + value('--resume') + ' / ' + stdin);
+    }
+  } else if (stdin === 'Start the interview.') {
+    answer({ status: 'ask', question: 'Role?' });
+  } else {
+    refuse('stdin ' + stdin);
+  }
+});
+`;
+
+/** Reads its prompt, writes the given output and exits with `code`. */
+const failsWith = (stdout: string, stderr = '', code = 1) => `
+process.stdin.resume();
+process.stdin.on('end', () => {
+  process.stdout.write(${JSON.stringify(stdout)});
+  process.stderr.write(${JSON.stringify(stderr)});
+  process.exitCode = ${code};
+});
+`;
+
+const KILLED = `
+process.stdin.resume();
+process.stdin.on('end', () => process.kill(process.pid, 'SIGKILL'));
+`;
+
+const fixtureDirs: string[] = [];
+afterAll(async () => {
+  await Promise.all(fixtureDirs.map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+/** Puts a `claude` that runs `source` first on the PATH it returns. */
+async function claudeOnPath(source: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'setup-ai-interview-'));
+  fixtureDirs.push(dir);
+  const script = join(dir, 'claude');
+  await writeFile(script, `#!/usr/bin/env node\n${source}\n`);
+  await chmod(script, 0o755);
+  return `${dir}${delimiter}${process.env.PATH}`;
+}
+
+describe.skipIf(process.platform === 'win32')('claudeInterviewer', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('strips CLAUDECODE, inherited or passed, without touching the caller’s environment', async () => {
+    const PATH = await claudeOnPath(TURNS);
+    const asked = { sessionId: 's1', turn: { status: 'ask', question: 'Role?' } };
+    // The stand-in refuses the marker, so the turns below show that it did not arrive.
+    await expect(
+      capture({ cmd: 'claude', args: [] }, { env: { PATH, CLAUDECODE: '1' }, stdin: '' }),
+    ).rejects.toBeInstanceOf(NonZeroExitError);
+
+    vi.stubEnv('CLAUDECODE', '1');
+    const claude = claudeInterviewer({ PATH });
+    expect(await claude('Start the interview.')).toEqual(asked);
+    expect(await claude('Backend developer', 's1')).toEqual({
+      sessionId: 's1',
+      turn: { status: 'done', section: '## About me' },
+    });
+    expect(process.env.CLAUDECODE).toBe('1');
+
+    const given = Object.freeze({ PATH, CLAUDECODE: '1' });
+    expect(await claudeInterviewer(given)('Start the interview.')).toEqual(asked);
+    expect(given.CLAUDECODE).toBe('1');
+  });
+
+  it.each([
+    {
+      reason: 'a hint on stderr, without its colors',
+      stdout: '',
+      stderr: '\x1b[31mNot logged in: run claude auth login\x1b[0m\n',
+      message: 'claude interview exited with status 1: Not logged in: run claude auth login',
+    },
+    {
+      reason: 'the result of an error envelope',
+      stdout: '{"is_error":true,"result":"Invalid API key"}',
+      stderr: '',
+      message: 'claude interview exited with status 1: Invalid API key',
+    },
+    {
+      reason: 'nothing from malformed stdout',
+      stdout: 'SENTINEL {"broken"',
+      stderr: '',
+      message: 'claude interview exited with status 1',
+    },
+    {
+      reason: 'nothing from a non-error envelope',
+      stdout: '{"is_error":false,"result":"SENTINEL"}',
+      stderr: '',
+      message: 'claude interview exited with status 1',
+    },
+    {
+      reason: 'the first 600 characters of a long hint',
+      stdout: '',
+      stderr: 'x'.repeat(700),
+      message: `claude interview exited with status 1: ${'x'.repeat(600)}…`,
+    },
+  ])('fails with $reason', async ({ stdout, stderr, message }) => {
+    const claude = claudeInterviewer({ PATH: await claudeOnPath(failsWith(stdout, stderr)) });
+
+    // The command carries the whole system prompt and schema, so only Claude's own reason shows.
+    await expect(claude('Start the interview.')).rejects.toMatchObject({
+      message,
+      cause: expect.any(NonZeroExitError),
+    });
+  });
+
+  it('names the signal when claude was killed', async () => {
+    const claude = claudeInterviewer({ PATH: await claudeOnPath(KILLED) });
+
+    await expect(claude('Start the interview.')).rejects.toMatchObject({
+      message: 'claude interview was killed by SIGKILL',
+    });
+  });
+
+  it('leaves a missing claude to the caller', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'setup-ai-interview-'));
+    fixtureDirs.push(dir);
+
+    await expect(claudeInterviewer({ PATH: dir })('Start the interview.')).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
   });
 });
