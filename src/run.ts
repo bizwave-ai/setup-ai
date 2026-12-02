@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, sep } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import * as p from '@clack/prompts';
 import { ALL_AGENTS, CATEGORIES } from './catalog/catalog.ts';
 import type { CategoryId, FilesItem, Item } from './catalog/types.ts';
@@ -320,7 +321,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
     }
     try {
       await installItem(item, target, {
-        log: (line) => p.log.message(line),
+        log: (line) => p.log.message(stripVTControlCharacters(line)),
         signal: abort.signal,
         backups,
       });
