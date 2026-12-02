@@ -18,7 +18,7 @@ function addSkill(item: SkillItem, target: Target): Command {
 
 const DETAIL_LIMIT = 600;
 
-function lastLine(output: string | undefined): string {
+function lastNonblankLine(output: string | undefined): string {
   const text = stripVTControlCharacters(output ?? '').trimEnd();
   return text.slice(Math.max(text.lastIndexOf('\n'), text.lastIndexOf('\r')) + 1).trimStart();
 }
@@ -28,7 +28,7 @@ function skillFailure(error: NonZeroExitError): Error {
     error.signalCode === null
       ? `pnpm dlx skills exited with status ${error.exitCode}`
       : `pnpm dlx skills was killed by ${error.signalCode}`;
-  const line = lastLine(error.output?.stderr) || lastLine(error.output?.stdout);
+  const line = lastNonblankLine(error.output?.stderr) || lastNonblankLine(error.output?.stdout);
   const detail = line.length > DETAIL_LIMIT ? `${line.slice(0, DETAIL_LIMIT)}…` : line;
   return new Error(detail ? `${reason}: ${detail}` : reason, { cause: error });
 }
