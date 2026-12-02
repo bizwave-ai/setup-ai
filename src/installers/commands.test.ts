@@ -46,6 +46,7 @@ function listing(marketplaces: object[], plugins: object[]) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(capture).mockReset();
 });
 
 describe('PluginInstaller', () => {
@@ -165,7 +166,7 @@ describe('SkillInstaller', () => {
     ]);
   });
 
-  it('installs into ~/.agents/skills for Codex and oh-my-pi', async () => {
+  it('installs the skill for oh-my-pi using the Codex backend', async () => {
     await new SkillInstaller().install(skill, { ...global, agent: 'omp', dir: '/none' }, { log });
 
     expect(vi.mocked(capture).mock.calls.map(([command]) => command.args.join(' '))).toEqual([
