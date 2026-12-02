@@ -12,13 +12,8 @@ export interface ExecOptions {
 }
 
 /** Runs a command, streams its stdout and stderr lines, and throws on a non-zero exit. */
-export async function exec({ cmd, args }: Command, options: ExecOptions = {}): Promise<string[]> {
-  const proc = x(cmd, args, {
-    throwOnError: true,
-    nodeOptions: { cwd: options.cwd, env: options.env },
-    ...(options.signal ? { signal: options.signal } : {}),
-    ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
-  });
+export async function exec(command: Command, options: ExecOptions = {}): Promise<string[]> {
+  const proc = spawnCommand(command, options);
   const lines: string[] = [];
   for await (const line of proc) {
     lines.push(line);
@@ -29,17 +24,21 @@ export async function exec({ cmd, args }: Command, options: ExecOptions = {}): P
 
 /** Runs a command quietly and returns its stdout. */
 export async function capture(
-  { cmd, args }: Command,
+  command: Command,
   options: Pick<ExecOptions, 'cwd' | 'env' | 'signal' | 'stdin'> = {},
 ): Promise<string> {
-  const proc = x(cmd, args, {
+  const proc = spawnCommand(command, options);
+  proc.process?.stdout?.setEncoding('utf8');
+  proc.process?.stderr?.setEncoding('utf8');
+  const { stdout } = await proc;
+  return stdout;
+}
+
+function spawnCommand({ cmd, args }: Command, options: ExecOptions) {
+  return x(cmd, args, {
     throwOnError: true,
     nodeOptions: { cwd: options.cwd, env: options.env },
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
   });
-  proc.process?.stdout?.setEncoding('utf8');
-  proc.process?.stderr?.setEncoding('utf8');
-  const { stdout } = await proc;
-  return stdout;
 }

@@ -10,7 +10,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import * as p from '@clack/prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CategoryId } from './catalog/types.ts';
@@ -245,8 +245,8 @@ describe('run with backups', () => {
     async (interactive) => {
       const home = join(root, 'home');
       const files = ['.claude/CLAUDE.md', '.codex/AGENTS.md', '.omp/agent/AGENTS.md'];
-      for (const dir of ['.claude', '.codex', '.omp/agent']) {
-        await mkdir(join(home, dir), { recursive: true });
+      for (const file of files) {
+        await mkdir(dirname(join(home, file)), { recursive: true });
       }
       if (interactive) {
         vi.mocked(p.multiselect)
