@@ -228,18 +228,6 @@ function summary(planned: readonly PlannedItem[], projectDir: string): string {
     .join('\n');
 }
 
-/** taskLog redraws with cursor escapes, which turn into noise in CI and agent logs. */
-function plainLog(
-  title: string,
-): Pick<ReturnType<typeof p.taskLog>, 'message' | 'success' | 'error'> {
-  p.log.step(title);
-  return {
-    message: (line) => p.log.message(line),
-    success: () => {},
-    error: (message) => p.log.error(message),
-  };
-}
-
 async function finalSelection(
   options: RunOptions,
   env: NodeJS.ProcessEnv,
@@ -323,20 +311,21 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
 
   const backups = new Set<string>();
   const failed: string[] = [];
-  for (const { item, target } of planned) {
+  for (const [index, { item, target }] of planned.entries()) {
     if (abort.signal.aborted) break;
     const title = `${item.label} (${targetLabel(target)})`;
-    const log = options.interactive ? p.taskLog({ title }) : plainLog(title);
+    if (planned[index - 1]?.item !== item) {
+      p.log.step(planned[index + 1]?.item === item ? `${item.label} (${target.scope})` : title);
+    }
     try {
       await installItem(item, target, {
-        log: (line) => log.message(line),
+        log: (line) => p.log.message(line),
         signal: abort.signal,
         backups,
       });
-      log.success(item.label);
     } catch (error) {
       failed.push(title);
-      log.error(`${item.label}: ${messageOf(error)}`);
+      p.log.error(`${title}: ${messageOf(error)}`);
     }
   }
   process.off('SIGINT', onSigint);

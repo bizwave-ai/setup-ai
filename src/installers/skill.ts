@@ -1,7 +1,9 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
+import { NonZeroExitError } from 'tinyexec';
 import type { Command, SkillItem } from '../catalog/types.ts';
-import { exec } from '../exec.ts';
+import { capture } from '../exec.ts';
 import type { Target } from '../target.ts';
 import type { Change, InstallContext, Installer } from './types.ts';
 
@@ -14,6 +16,23 @@ function addSkill(item: SkillItem, target: Target): Command {
   };
 }
 
+const DETAIL_LIMIT = 600;
+
+function lastLine(output: string | undefined): string {
+  const text = stripVTControlCharacters(output ?? '').trimEnd();
+  return text.slice(Math.max(text.lastIndexOf('\n'), text.lastIndexOf('\r')) + 1).trimStart();
+}
+
+function skillFailure(error: NonZeroExitError): Error {
+  const reason =
+    error.signalCode === null
+      ? `pnpm dlx skills exited with status ${error.exitCode}`
+      : `pnpm dlx skills was killed by ${error.signalCode}`;
+  const line = lastLine(error.output?.stderr) || lastLine(error.output?.stdout);
+  const detail = line.length > DETAIL_LIMIT ? `${line.slice(0, DETAIL_LIMIT)}…` : line;
+  return new Error(detail ? `${reason}: ${detail}` : reason, { cause: error });
+}
+
 export class SkillInstaller implements Installer<SkillItem> {
   plan(item: SkillItem, target: Target): Change[] {
     return [{ type: 'run', ...addSkill(item, target) }];
@@ -24,7 +43,11 @@ export class SkillInstaller implements Installer<SkillItem> {
       log(`skill ${item.skill} is already installed`);
       return;
     }
-    const options = { cwd: target.projectDir, env: target.env, signal, onLine: log };
-    await exec(addSkill(item, target), options);
+    try {
+      await capture(addSkill(item, target), { cwd: target.projectDir, env: target.env, signal });
+    } catch (error) {
+      if (error instanceof NonZeroExitError) throw skillFailure(error);
+      throw error;
+    }
   }
 }

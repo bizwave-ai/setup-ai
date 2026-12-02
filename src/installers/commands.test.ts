@@ -160,13 +160,17 @@ describe('SkillInstaller', () => {
   it('installs the skill for Claude Code globally without prompting', async () => {
     await new SkillInstaller().install(skill, global, { log });
 
-    expect(ran()).toEqual(['dlx skills add blader/humanizer -g -a claude-code -s humanizer -y']);
+    expect(vi.mocked(capture).mock.calls.map(([command]) => command.args.join(' '))).toEqual([
+      'dlx skills add blader/humanizer -g -a claude-code -s humanizer -y',
+    ]);
   });
 
   it('installs into ~/.agents/skills for Codex and oh-my-pi', async () => {
     await new SkillInstaller().install(skill, { ...global, agent: 'omp', dir: '/none' }, { log });
 
-    expect(ran()).toEqual(['dlx skills add blader/humanizer -g -a codex -s humanizer -y']);
+    expect(vi.mocked(capture).mock.calls.map(([command]) => command.args.join(' '))).toEqual([
+      'dlx skills add blader/humanizer -g -a codex -s humanizer -y',
+    ]);
   });
 
   it('skips a skill that is already installed', async () => {
@@ -177,6 +181,7 @@ describe('SkillInstaller', () => {
       await new SkillInstaller().install(skill, { ...global, dir }, { log });
 
       expect(exec).not.toHaveBeenCalled();
+      expect(capture).not.toHaveBeenCalled();
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
