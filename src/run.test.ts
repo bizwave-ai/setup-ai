@@ -10,7 +10,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import * as p from '@clack/prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CategoryId } from './catalog/types.ts';
@@ -232,12 +232,44 @@ describe('run with backups', () => {
     claude = join(root, 'project/.claude');
     await mkdir(claude, { recursive: true });
     vi.mocked(p.log.step).mockClear();
+    vi.mocked(p.outro).mockClear();
   });
 
   afterEach(async () => {
     process.exitCode = undefined;
     await rm(root, { recursive: true, force: true });
   });
+
+  it.each([true, false])(
+    'prints one heading for global rules (interactive: %s)',
+    async (interactive) => {
+      const home = join(root, 'home');
+      const files = ['.claude/CLAUDE.md', '.codex/AGENTS.md', '.omp/agent/AGENTS.md'];
+      for (const file of files) {
+        await mkdir(dirname(join(home, file)), { recursive: true });
+      }
+      if (interactive) {
+        vi.mocked(p.multiselect)
+          .mockResolvedValueOnce(['engineering-rules'])
+          .mockResolvedValueOnce(['engineering-rules'])
+          .mockResolvedValueOnce(['default', 'codex', 'omp']);
+        vi.mocked(p.confirm).mockResolvedValueOnce(true);
+      }
+
+      await install({
+        interactive,
+        only: ['engineering-rules'],
+        global: ['engineering-rules'],
+        env: { HOME: home },
+      });
+
+      expect(vi.mocked(p.log.step).mock.calls).toEqual([['Engineering rules (global)']]);
+      expect(p.outro).toHaveBeenLastCalledWith('Done.');
+      for (const file of files) {
+        expect(await readFile(join(home, file), 'utf8')).toContain('<!-- setup-ai:how-i-work -->');
+      }
+    },
+  );
 
   it('removes the backups of the files it managed and leaves other backups alone', async () => {
     await writeFile(join(claude, 'CLAUDE.md'), 'My rules\n');

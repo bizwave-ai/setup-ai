@@ -36,7 +36,9 @@ const zg: InstallerItem = {
 
 const log = () => {};
 const global = resolveTarget('global', '/proj', { CLAUDE_CONFIG_DIR: '/cfg' });
-const ran = () => vi.mocked(exec).mock.calls.map(([command]) => command.args.join(' '));
+function recordedArgs(commandMock: typeof exec | typeof capture): string[] {
+  return vi.mocked(commandMock).mock.calls.map(([command]) => command.args.join(' '));
+}
 
 function listing(marketplaces: object[], plugins: object[]) {
   vi.mocked(capture).mockImplementation(async ({ args }) =>
@@ -46,6 +48,7 @@ function listing(marketplaces: object[], plugins: object[]) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(capture).mockReset();
 });
 
 describe('PluginInstaller', () => {
@@ -54,7 +57,7 @@ describe('PluginInstaller', () => {
 
     await new PluginInstaller().install(plugin, global, { log });
 
-    expect(ran()).toEqual([
+    expect(recordedArgs(exec)).toEqual([
       'plugin marketplace add grixu/cc-toolkit --scope user',
       'plugin install fd3@cc-toolkit --scope user',
     ]);
@@ -76,7 +79,7 @@ describe('PluginInstaller', () => {
 
     await new PluginInstaller().install(plugin, resolveTarget('project', '/proj'), { log });
 
-    expect(ran()).toEqual([
+    expect(recordedArgs(exec)).toEqual([
       'plugin marketplace add grixu/cc-toolkit --scope project',
       'plugin install fd3@cc-toolkit --scope project',
     ]);
@@ -122,7 +125,7 @@ describe('ExternalInstaller', () => {
 
     await new ExternalInstaller().install(zg, global, { log });
 
-    expect(ran()).toEqual(['add -g @zvec/zvec-grep --allow-build=@zvec/zvec-grep']);
+    expect(recordedArgs(exec)).toEqual(['add -g @zvec/zvec-grep --allow-build=@zvec/zvec-grep']);
   });
 
   it('skips a tool that is already installed', async () => {
@@ -142,7 +145,7 @@ describe('ExternalInstaller', () => {
 
     await new ExternalInstaller().install(configured, global, { log });
 
-    expect(ran()).toEqual(['--config model set m --default']);
+    expect(recordedArgs(exec)).toEqual(['--config model set m --default']);
   });
 });
 
@@ -157,16 +160,23 @@ describe('SkillInstaller', () => {
     skill: 'humanizer',
   };
 
-  it('installs the skill for Claude Code globally without prompting', async () => {
-    await new SkillInstaller().install(skill, global, { log });
+  it.each([
+    {
+      name: 'installs the skill for Claude Code globally without prompting',
+      target: global,
+      backend: 'claude-code',
+    },
+    {
+      name: 'installs the skill for oh-my-pi using the Codex backend',
+      target: { ...global, agent: 'omp' as const, dir: '/none' },
+      backend: 'codex',
+    },
+  ])('$name', async ({ target, backend }) => {
+    await new SkillInstaller().install(skill, target, { log });
 
-    expect(ran()).toEqual(['dlx skills add blader/humanizer -g -a claude-code -s humanizer -y']);
-  });
-
-  it('installs into ~/.agents/skills for Codex and oh-my-pi', async () => {
-    await new SkillInstaller().install(skill, { ...global, agent: 'omp', dir: '/none' }, { log });
-
-    expect(ran()).toEqual(['dlx skills add blader/humanizer -g -a codex -s humanizer -y']);
+    expect(recordedArgs(capture)).toEqual([
+      `dlx skills add blader/humanizer -g -a ${backend} -s humanizer -y`,
+    ]);
   });
 
   it('skips a skill that is already installed', async () => {
@@ -177,6 +187,7 @@ describe('SkillInstaller', () => {
       await new SkillInstaller().install(skill, { ...global, dir }, { log });
 
       expect(exec).not.toHaveBeenCalled();
+      expect(capture).not.toHaveBeenCalled();
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
