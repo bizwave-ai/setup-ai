@@ -12,7 +12,8 @@ can restore what it replaced.
 
 ## Run it
 
-You need Node 22.18 or newer and pnpm.
+You need Node 22.18 or newer and pnpm 10.4 or newer. Installing zvec-grep relies on
+`pnpm add --allow-build`, which pnpm 10.4 introduced.
 
 ```sh
 pnpm dlx @bizwave/setup-ai
