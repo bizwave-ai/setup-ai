@@ -314,6 +314,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   for (const [index, { item, target }] of planned.entries()) {
     if (abort.signal.aborted) break;
     const title = `${item.label} (${targetLabel(target)})`;
+    // The plan keeps each item's targets adjacent and gives them the same item object.
     if (planned[index - 1]?.item !== item) {
       p.log.step(planned[index + 1]?.item === item ? `${item.label} (${target.scope})` : title);
     }
