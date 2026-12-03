@@ -1,5 +1,10 @@
 ---
+description: 'Read before you write or change a code comment, to know when one earns its place and what to leave out.'
 paths:
+  - '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,vue,astro}'
+  - '**/*.{php,py,go,rs,sh,bash,zsh,sql,css,scss}'
+  - '**/*.{tf,hcl,yml,yaml,toml}'
+globs:
   - '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,vue,astro}'
   - '**/*.{php,py,go,rs,sh,bash,zsh,sql,css,scss}'
   - '**/*.{tf,hcl,yml,yaml,toml}'

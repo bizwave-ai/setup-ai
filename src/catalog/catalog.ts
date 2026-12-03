@@ -104,13 +104,14 @@ export const ITEMS: readonly Item[] = [
     label: 'Engineering rules',
     scopes: BOTH,
     agents: ALL_AGENTS,
-    // The full comments rule is path-scoped, which works only from rules/; CLAUDE.md gets its gist.
-    files: ['rules/comments.md'],
+    // The full rules are path-scoped, which works only from rules/; CLAUDE.md gets their gist.
+    files: ['rules/comments.md', 'rules/engineering-rules.md', 'rules/tests.md'],
     claudeMd: [
       'claude-md/how-i-work.md',
       'claude-md/pnpm.md',
       'claude-md/check-docs.md',
       'claude-md/comments.md',
+      'claude-md/readability.md',
       'claude-md/language.md',
       'claude-md/scope-discipline.md',
       'claude-md/commits.md',

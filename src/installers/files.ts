@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import type { Agent, FilesItem, HookSpec } from '../catalog/types.ts';
-import { sectionId, updateClaudeMd } from '../claude-md.ts';
+import { type Section, sectionId, updateClaudeMd } from '../claude-md.ts';
 import { writeFileAtomic } from '../fs.ts';
 import { type ResolvedHook, type SettingsPatch, updateSettingsFile } from '../settings.ts';
 import { PAYLOAD_DIR, type Target } from '../target.ts';
@@ -43,12 +43,33 @@ function settingsPatch(item: FilesItem, target: Target): SettingsPatch | undefin
   };
 }
 
-/** Other agents have no use for Claude's rules, styles or status line, only for hook scripts. */
-function copies(item: FilesItem, target: Target): { from: string; to: string }[] {
+interface Copy {
+  from: string;
+  path: string;
+  executable: boolean;
+}
+
+const isRule = (file: string) => file.startsWith('rules/');
+
+/**
+ * Other agents have no use for Claude's styles or status line. They get hook scripts in their
+ * own dir and rules in `~/.agents/rules`, which oh-my-pi loads and Codex is pointed to.
+ */
+function copies(item: FilesItem, target: Target): Copy[] {
+  const copy = (from: string, dir: string, to = from): Copy => ({
+    from,
+    path: join(dir, to),
+    executable: isExecutable(to),
+  });
+  if (target.agent === 'claude') return item.files.map((file) => copy(file, target.dir));
+
   const scripts = new Set((item.hooks ?? []).map((hook) => hook.script));
-  const files = target.agent === 'claude' ? item.files : item.files.filter((f) => scripts.has(f));
-  const list = files.map((file) => ({ from: file, to: file }));
-  if (target.agent === 'omp' && scripts.size > 0) list.push(OMP_ADAPTER);
+  const list = item.files.filter((file) => scripts.has(file)).map((file) => copy(file, target.dir));
+  const { agentsDir } = target;
+  if (agentsDir) list.push(...item.files.filter(isRule).map((file) => copy(file, agentsDir)));
+  if (target.agent === 'omp' && scripts.size > 0) {
+    list.push(copy(OMP_ADAPTER.from, target.dir, OMP_ADAPTER.to));
+  }
   return list;
 }
 
@@ -56,18 +77,42 @@ function isExecutable(file: string): boolean {
   return file.startsWith('hooks/') || file.endsWith('.sh');
 }
 
+/** Codex has no rules of its own, so its AGENTS.md lists them; the section is named after the item. */
+function rulesIndexId(item: FilesItem, target: Target): string | undefined {
+  const indexed = target.agent === 'codex' && target.agentsDir && item.files.some(isRule);
+  return indexed ? `${item.id}-index` : undefined;
+}
+
+async function rulesIndex(item: FilesItem, agentsDir: string, id: string): Promise<Section> {
+  const lines = await Promise.all(
+    item.files.filter(isRule).map(async (rule) => {
+      const text = await readFile(new URL(rule, PAYLOAD_DIR), 'utf8');
+      const description = /^description: '(.+)'$/m.exec(text)?.[1];
+      return `- \`${join(agentsDir, rule)}\`${description ? ` — ${description}` : ''}`;
+    }),
+  );
+  const intro = 'These rules live outside this file. Read each one before the work it names:';
+  return { id, body: `## Rules for the files you edit\n\n${intro}\n\n${lines.join('\n')}` };
+}
+
+function sectionIds(item: FilesItem, target: Target): string[] {
+  const index = rulesIndexId(item, target);
+  return [...(item.claudeMd ?? []).map(sectionId), ...(index ? [index] : [])];
+}
+
 export class FileInstaller implements Installer<FilesItem> {
   plan(item: FilesItem, target: Target): Change[] {
     const layout = LAYOUT[target.agent];
-    const changes: Change[] = copies(item, target).map(({ to }) => ({
+    const changes: Change[] = copies(item, target).map(({ path }) => ({
       type: 'write-file',
-      path: join(target.dir, to),
+      path,
     }));
-    if (item.claudeMd?.length) {
+    const sections = sectionIds(item, target);
+    if (sections.length) {
       changes.push({
         type: 'compose-claude-md',
         path: join(target.dir, layout.instructions),
-        sections: item.claudeMd.map(sectionId),
+        sections,
       });
     }
     const patch = settingsPatch(item, target);
@@ -83,21 +128,16 @@ export class FileInstaller implements Installer<FilesItem> {
 
   async install(item: FilesItem, target: Target, { log, backups }: InstallContext): Promise<void> {
     const layout = LAYOUT[target.agent];
-    for (const { from, to } of copies(item, target)) {
+    for (const { from, path, executable } of copies(item, target)) {
       const content = await readFile(new URL(from, PAYLOAD_DIR));
-      const path = join(target.dir, to);
-      const result = await writeFileAtomic(
-        path,
-        content,
-        isExecutable(to) ? 0o755 : undefined,
-        backups,
-      );
+      const result = await writeFileAtomic(path, content, executable ? 0o755 : undefined, backups);
       log(`${result}: ${path}`);
     }
 
-    if (item.claudeMd?.length) {
+    const indexId = rulesIndexId(item, target);
+    if (item.claudeMd?.length || indexId) {
       const sections = await Promise.all(
-        item.claudeMd.map(async (fragment) => ({
+        (item.claudeMd ?? []).map(async (fragment) => ({
           id: sectionId(fragment),
           // Absolute paths are the user's own fragments from a --config profile.
           body: await readFile(
@@ -106,6 +146,9 @@ export class FileInstaller implements Installer<FilesItem> {
           ),
         })),
       );
+      if (indexId && target.agentsDir) {
+        sections.push(await rulesIndex(item, target.agentsDir, indexId));
+      }
       const path = join(target.dir, layout.instructions);
       log(`${await updateClaudeMd(path, sections, backups)}: ${path}`);
     }

@@ -6,7 +6,7 @@ import {
   findConfigDirs,
   globalTarget,
   resolveTarget,
-  sharedSkillsDir,
+  sharedAgentsDir,
   type Target,
 } from './target.ts';
 
@@ -84,7 +84,7 @@ function globalTargets(
       if (others[0]) {
         targets.push({
           ...globalTarget(others[0], projectDir),
-          dir: sharedSkillsDir(env),
+          dir: sharedAgentsDir(env),
           name: others.map((config) => config.name).join(', '),
         });
       }
@@ -98,6 +98,7 @@ function globalTargets(
         dir: filesDir(config.dir),
         // Claude's dirs may share these files, so no single instance name fits them.
         name: config.agent === 'claude' ? undefined : config.name,
+        agentsDir: config.agent === 'claude' ? undefined : sharedAgentsDir(env),
       }));
     }
   }

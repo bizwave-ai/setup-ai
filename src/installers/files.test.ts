@@ -95,13 +95,21 @@ describe('FileInstaller', () => {
   });
 
   it('gives Codex its rules in AGENTS.md and the hooks in hooks.json, without Claude-only files', async () => {
-    const target = agentTarget('codex', join(root, 'codex'));
+    const target = {
+      ...agentTarget('codex', join(root, 'codex')),
+      agentsDir: join(root, 'agents'),
+    };
     const lines: string[] = [];
 
     await installer.install(item, target, { log: (line) => lines.push(line) });
 
     expect(existsSync(join(root, 'codex/rules/comments.md'))).toBe(false);
-    expect(await readFile(join(root, 'codex/AGENTS.md'), 'utf8')).toMatch(/## 1Password/);
+    expect(existsSync(join(root, 'agents/rules/comments.md'))).toBe(true);
+    const agentsMd = await readFile(join(root, 'codex/AGENTS.md'), 'utf8');
+    expect(agentsMd).toMatch(/## 1Password/);
+    expect(agentsMd).toContain(
+      `- \`${join(root, 'agents/rules/comments.md')}\` — Read before you write or change a code comment`,
+    );
     const hooks = JSON.parse(await readFile(join(root, 'codex/hooks.json'), 'utf8'));
     expect(hooks.hooks.PreToolUse[0].hooks[0].command).toBe(
       `node "${join(root, 'codex/hooks/protect-secrets.js')}"`,
@@ -109,17 +117,21 @@ describe('FileInstaller', () => {
     expect(lines).toContain('Codex runs new or changed hooks only after you trust them in /hooks');
   });
 
-  it('gives oh-my-pi the hook adapter and its list of Claude hooks', () => {
-    const target = agentTarget('omp', join(root, 'omp'));
+  it('gives oh-my-pi the hook adapter, its list of Claude hooks and the rules it loads itself', () => {
+    const target = { ...agentTarget('omp', join(root, 'omp')), agentsDir: join(root, 'agents') };
 
-    expect(
-      installer.plan(item, target).map((change) => ('path' in change ? change.path : change.type)),
-    ).toEqual([
+    const changes = installer.plan(item, target);
+
+    expect(changes.map((change) => ('path' in change ? change.path : change.type))).toEqual([
       join(root, 'omp/hooks/protect-secrets.js'),
+      join(root, 'agents/rules/comments.md'),
       join(root, 'omp/hooks/pre/claude-hooks.ts'),
       join(root, 'omp/AGENTS.md'),
       join(root, 'omp/claude-hooks.json'),
     ]);
+    expect(changes).toContainEqual(
+      expect.objectContaining({ type: 'compose-claude-md', sections: ['1password'] }),
+    );
   });
 
   it('backs up a file with other content before replacing it', async () => {

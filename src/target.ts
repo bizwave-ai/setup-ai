@@ -18,6 +18,8 @@ export interface Target {
   env: TargetEnv;
   /** The config dir's name in the plan, such as a ccs instance. */
   name?: string;
+  /** `~/.agents`, where Codex and oh-my-pi get the rules they cannot load from `dir`. */
+  agentsDir?: string;
 }
 
 export interface ConfigDir {
@@ -101,8 +103,11 @@ function namedConfigDir(name: string, dir: string): ConfigDir {
   };
 }
 
-/** Codex and oh-my-pi both read skills from `~/.agents/skills`, where the skills CLI puts Codex's. */
-export function sharedSkillsDir(env: NodeJS.ProcessEnv = process.env): string {
+/**
+ * Codex and oh-my-pi share `~/.agents`: both read skills from `skills/`, where the skills CLI
+ * puts Codex's, and oh-my-pi reads rules from `rules/`.
+ */
+export function sharedAgentsDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(homeOf(env), '.agents');
 }
 
