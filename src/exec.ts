@@ -9,6 +9,9 @@ export interface ExecOptions {
   /** Fed to the command, so secrets stay out of its arguments and the process list. */
   stdin?: string;
   onLine?: (line: string) => void;
+  nodePath?: boolean;
+  detached?: boolean;
+  stdinMode?: 'inherit' | 'ignore';
 }
 
 /** Runs a command, streams its stdout and stderr lines, and throws on a non-zero exit. */
@@ -25,7 +28,7 @@ export async function exec(command: Command, options: ExecOptions = {}): Promise
 /** Runs a command quietly and returns its stdout. */
 export async function capture(
   command: Command,
-  options: Pick<ExecOptions, 'cwd' | 'env' | 'signal' | 'stdin'> = {},
+  options: Pick<ExecOptions, 'cwd' | 'env' | 'signal' | 'stdin' | 'nodePath'> = {},
 ): Promise<string> {
   const proc = spawnCommand(command, options);
   proc.process?.stdout?.setEncoding('utf8');
@@ -37,7 +40,13 @@ export async function capture(
 function spawnCommand({ cmd, args }: Command, options: ExecOptions) {
   return x(cmd, args, {
     throwOnError: true,
-    nodeOptions: { cwd: options.cwd, env: options.env },
+    nodePath: options.nodePath,
+    nodeOptions: {
+      cwd: options.cwd,
+      env: options.env,
+      detached: options.detached,
+      stdio: options.stdinMode ? [options.stdinMode, 'pipe', 'pipe'] : undefined,
+    },
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
   });

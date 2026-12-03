@@ -1,5 +1,6 @@
 import type { Item, ItemKind } from '../catalog/types.ts';
 import type { Target } from '../target.ts';
+import { AgentBrowserInstaller } from './agent-browser.ts';
 import { ExternalInstaller } from './external.ts';
 import { FileInstaller } from './files.ts';
 import { McpInstaller } from './mcp.ts';
@@ -16,14 +17,22 @@ const installers: { [K in ItemKind]: Installer<Extract<Item, { kind: K }>> } = {
   skill: new SkillInstaller(),
 };
 
-function installerFor(item: Item): Installer<Item> {
+function installerFor(item: Item, platform: NodeJS.Platform): Installer<Item> {
+  if (item.kind === 'installer' && item.id === 'agent-browser-runtime') {
+    return new AgentBrowserInstaller(platform);
+  }
   return installers[item.kind] as Installer<Item>;
 }
 
-export function planItem(item: Item, target: Target): Change[] {
-  return installerFor(item).plan(item, target);
+export function planItem(item: Item, target: Target, platform: NodeJS.Platform): Change[] {
+  return installerFor(item, platform).plan(item, target);
 }
 
-export function installItem(item: Item, target: Target, ctx: InstallContext): Promise<void> {
-  return installerFor(item).install(item, target, ctx);
+export function installItem(
+  item: Item,
+  target: Target,
+  ctx: InstallContext,
+  platform: NodeJS.Platform,
+): Promise<void> {
+  return installerFor(item, platform).install(item, target, ctx);
 }
