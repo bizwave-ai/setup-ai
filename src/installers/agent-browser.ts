@@ -121,7 +121,7 @@ async function checkLaunch(
   if (!Array.isArray(report?.checks)) {
     throw new Error('agent-browser doctor did not return a checks array');
   }
-  let launch: { id?: unknown; status?: unknown; message?: unknown } | undefined;
+  let launch: { id?: unknown; status?: unknown; message?: unknown; fix?: unknown } | undefined;
   for (const check of report.checks) {
     if (typeof check?.id !== 'string' || !check.id.startsWith('launch.')) continue;
     if (check.id === 'launch.elapsed' && (check.status === 'pass' || check.status === 'warn')) {
@@ -134,7 +134,10 @@ async function checkLaunch(
       ? launch.message
       : 'agent-browser doctor did not verify Chromium launch';
   return {
-    message,
+    message:
+      typeof launch?.fix === 'string' && launch.fix
+        ? `${message}. Doctor suggests: ${launch.fix}`
+        : message,
     missingLibrary:
       launch?.id === 'launch.launch' && launch.status === 'fail' && MISSING_LIBRARY.test(message),
   };

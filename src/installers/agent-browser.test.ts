@@ -54,7 +54,7 @@ switch (command) {
       if (mode === 'unrelated') checks.push({ id: 'config.user', status: 'fail' });
       if (mode === 'skipped') checks = [{ id: 'launch.skipped.provider', status: 'info', message: 'Launch skipped' }];
       if (mode === 'absent') checks = [{ id: 'config.user', status: 'pass' }];
-      if (mode === 'sandbox') checks = [{ id: 'launch.launch', status: 'fail', message: 'No usable sandbox' }];
+      if (mode === 'sandbox') checks = [{ id: 'launch.launch', status: 'fail', message: 'No usable sandbox', fix: 'Check the Chromium AppArmor profile' }];
       if (mode === 'network') checks = [{ id: 'launch.launch', status: 'fail', message: 'Network error' }];
       if (mode === 'missing' || (mode === 'repair' && !prior.includes(${JSON.stringify(repair)}))) {
         checks = [{ id: 'launch.launch', status: 'fail', message: ${JSON.stringify(library)} }];
@@ -73,7 +73,13 @@ switch (command) {
       fail('sudo: a terminal is required to read the password');
     }
     if (env.FIXTURE_FAIL === 'repair-cancel') {
-      fs.writeSync(1, 'repair started\\n');
+      const { spawn } = require('node:child_process');
+      spawn(process.execPath, ['-e', \`
+        require('node:fs').writeSync(1, 'repair worker ready\\\\n');
+        // Watchdog so a cancellation regression cannot leave the fixture running.
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+        console.log('repair worker was not stopped');
+      \`], { stdio: 'inherit' });
       waitForAbort();
     }
     break;
@@ -182,7 +188,7 @@ describe.skipIf(process.platform === 'win32')('Agent Browser runtime', () => {
   });
 
   it.each([
-    ['sandbox', 'No usable sandbox'],
+    ['sandbox', 'No usable sandbox. Doctor suggests: Check the Chromium AppArmor profile'],
     ['malformed', 'did not return valid JSON'],
     ['skipped', 'Launch skipped'],
     ['network', 'Network error'],
@@ -232,14 +238,15 @@ describe.skipIf(process.platform === 'win32')('Agent Browser runtime', () => {
     },
   );
 
-  it('can abort the non-interactive repair without probing again', async () => {
+  it('aborts the non-interactive repair and its worker without probing again', async () => {
     vi.stubEnv('FIXTURE_PROBE', 'repair');
     vi.stubEnv('FIXTURE_FAIL', 'repair-cancel');
     const abort = new AbortController();
     const log = vi.fn((line: string) => {
-      if (line === 'repair started') abort.abort(new Error('cancelled'));
+      if (line === 'repair worker ready') abort.abort(new Error('cancelled'));
     });
     await expect(install('linux', abort.signal, log)).rejects.toThrow('cancelled');
+    expect(log).not.toHaveBeenCalledWith('repair worker was not stopped');
     expect(await commands()).toEqual([version, download, doctor, repair]);
   });
 
