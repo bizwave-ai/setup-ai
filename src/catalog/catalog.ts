@@ -238,11 +238,18 @@ export const ITEMS: readonly Item[] = [
   skill('teach', 'mattpocock/skills', 'teach: learn a skill or concept in the workspace'),
   skill('wait-what', 'mattpocock/skills', 'wait-what: re-pitch a message that did not land'),
   skill('humanizer', 'blader/humanizer', 'humanizer: make text sound less AI-generated'),
-  skill(
-    'agent-browser',
-    'vercel-labs/agent-browser',
-    'agent-browser: drive a real Chrome (needs Chrome)',
-  ),
+  {
+    kind: 'installer',
+    id: 'agent-browser-runtime',
+    category: 'skills',
+    label: 'Agent Browser CLI and Chromium',
+    scopes: ['global'],
+    agents: ALL_AGENTS,
+    detect: { cmd: 'agent-browser', args: ['--version'] },
+    install: { cmd: 'pnpm', args: ['add', '-g', 'agent-browser'] },
+    postInstall: [{ cmd: 'agent-browser', args: ['install'] }],
+  },
+  skill('agent-browser', 'vercel-labs/agent-browser', 'agent-browser: drive a real Chrome'),
   skill(
     'fireworks-tech-graph',
     'yizhiyanhua-ai/fireworks-tech-graph',

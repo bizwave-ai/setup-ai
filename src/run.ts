@@ -216,12 +216,16 @@ function shortener(projectDir: string): (path: string) => string {
 const targetLabel = (target: Target) =>
   target.name ? `${target.scope}: ${target.name}` : target.scope;
 
-function summary(planned: readonly PlannedItem[], projectDir: string): string {
+function summary(
+  planned: readonly PlannedItem[],
+  projectDir: string,
+  platform: NodeJS.Platform,
+): string {
   const shorten = shortener(projectDir);
   return planned
     .map(({ item, target, forced }) => {
       const scope = `${targetLabel(target)}${forced ? ', the only scope it supports' : ''}`;
-      const changes = planItem(item, target).map(
+      const changes = planItem(item, target, platform).map(
         (change) => `    ${describeChange(change, shorten)}`,
       );
       return [`${item.label} (${scope})`, ...changes].join('\n');
@@ -286,7 +290,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
     process.exitCode = 1;
     return [];
   }
-  p.note(summary(planned, options.projectDir), 'Plan');
+  p.note(summary(planned, options.projectDir, platform), 'Plan');
   for (const item of skipped) {
     p.log.info(`Skipped on ${platform}: ${item.label} (${item.platforms?.join(', ')} only)`);
   }
@@ -320,11 +324,17 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
       p.log.step(planned[index + 1]?.item === item ? `${item.label} (${target.scope})` : title);
     }
     try {
-      await installItem(item, target, {
-        log: (line) => p.log.message(stripVTControlCharacters(line)),
-        signal: abort.signal,
-        backups,
-      });
+      await installItem(
+        item,
+        target,
+        {
+          log: (line) => p.log.message(stripVTControlCharacters(line)),
+          interactive: options.interactive,
+          signal: abort.signal,
+          backups,
+        },
+        platform,
+      );
     } catch (error) {
       failed.push(title);
       p.log.error(`${title}: ${messageOf(error)}`);

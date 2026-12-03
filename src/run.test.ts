@@ -60,7 +60,7 @@ describe('run', () => {
       planned
         .filter(({ target, item }) => target.scope === 'global' && item.kind !== 'skill')
         .map(({ item }) => item.id),
-    ).toEqual(['zvec-grep', 'context7', 'firecrawl', 'statusline']);
+    ).toEqual(['zvec-grep', 'context7', 'firecrawl', 'agent-browser-runtime', 'statusline']);
   });
 
   it('refuses project items in the home directory and names the categories to send global', async () => {
@@ -104,6 +104,7 @@ describe('run', () => {
     });
 
     expect(planned.map(({ item }) => item.id)).toEqual(['statusline']);
+    expect(p.note).not.toHaveBeenCalledWith(expect.stringContaining('agent-browser'), 'Plan');
     expect(p.log.info).toHaveBeenCalledWith(
       'Skipped on linux: stop-sound: chime when Claude waits for you (darwin only)',
     );
@@ -546,6 +547,69 @@ describe('resolveItems', () => {
         ['codex', join(home, '.agents'), 'codex, omp'],
       ]);
     });
+
+    it('plans one browser runtime before the Claude and shared browser skills', async () => {
+      await mkdir(join(home, '.codex'));
+      await mkdir(join(home, '.omp/agent'), { recursive: true });
+
+      const planned = await run({
+        interactive: false,
+        dryRun: true,
+        only: ['skills'],
+        projectDir: '/proj',
+        env: { HOME: home },
+        machine: small,
+      });
+
+      expect(
+        planned
+          .filter(({ item }) => item.id.startsWith('agent-browser'))
+          .map(({ item, target }) => [item.id, target.scope, target.name]),
+      ).toEqual([
+        ['agent-browser-runtime', 'global', 'default'],
+        ['agent-browser', 'global', 'default'],
+        ['agent-browser', 'global', 'codex, omp'],
+      ]);
+      expect(p.note).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'run agent-browser install --with-deps (only if Chromium cannot start because system libraries are missing; may require sudo)',
+        ),
+        'Plan',
+      );
+    });
+
+    it.each([
+      ['codex', '.codex', 'darwin'],
+      ['omp', '.omp/agent', 'win32'],
+    ] as const)(
+      'plans the plain browser setup with only %s selected',
+      async (agent, dir, platform) => {
+        await mkdir(join(home, dir), { recursive: true });
+
+        const planned = await run({
+          interactive: false,
+          dryRun: true,
+          only: ['skills'],
+          instances: [agent],
+          projectDir: '/proj',
+          env: { HOME: home },
+          machine: { ...small, platform },
+        });
+
+        expect(
+          planned
+            .filter(({ item }) => item.id.startsWith('agent-browser'))
+            .map(({ item, target }) => [item.id, target.name]),
+        ).toEqual([
+          ['agent-browser-runtime', agent],
+          ['agent-browser', agent],
+        ]);
+        const note = vi.mocked(p.note).mock.lastCall?.[0];
+        expect(
+          note?.split('\n').filter((line) => line.startsWith('    run agent-browser ')),
+        ).toEqual(['    run agent-browser install']);
+      },
+    );
 
     it('points the files of Codex and oh-my-pi, but not of Claude, at ~/.agents for their rules', async () => {
       await mkdir(join(home, '.codex'));
