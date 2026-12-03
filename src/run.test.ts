@@ -515,6 +515,23 @@ describe('resolveItems', () => {
       ]);
     });
 
+    it('points the files of Codex and oh-my-pi, but not of Claude, at ~/.agents for their rules', async () => {
+      await mkdir(join(home, '.codex'));
+      await mkdir(join(home, '.omp/agent'), { recursive: true });
+
+      const targets = resolveItems(
+        { categories: ['engineering-rules'], global: CATEGORY_IDS },
+        '/proj',
+        { HOME: home },
+      ).map(({ target }) => [target.agent, target.agentsDir]);
+
+      expect(Object.fromEntries(targets)).toEqual({
+        claude: undefined,
+        codex: join(home, '.agents'),
+        omp: join(home, '.agents'),
+      });
+    });
+
     it('gives oh-my-pi a profile plugin but none of the catalog plugins', async () => {
       await mkdir(join(home, '.omp/agent'), { recursive: true });
       const { items } = parseProfile(

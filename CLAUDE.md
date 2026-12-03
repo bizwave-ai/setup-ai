@@ -54,6 +54,8 @@ for working on this repo.
   the copies; there is no automatic rollback.
 - Rules ship as fragments in `payload/claude-md/`, each written as its own marked section
   of `CLAUDE.md`. `payload/rules/` holds only path-scoped rules, which work only from there.
+  Each rule's frontmatter carries `paths` for Claude, the same list as `globs` for oh-my-pi,
+  and a single-quoted `description` saying when to read it, which Codex's list quotes.
 - MCP header values come from environment variables at install time and reach
   `claude mcp add-json` on stdin. Keep them out of the plan, log lines and arguments.
 - Nothing personal goes into `payload/` or the catalog. A user's own MCP servers, skills and
@@ -74,7 +76,9 @@ for working on this repo.
   earlier run left in a project.
 - Items reach Codex and oh-my-pi only when their `agents` names them; the plan lists what
   each agent skips. oh-my-pi installs Claude-format marketplace plugins, but the catalog's
-  plugins rely on tools it lacks, so only profile plugins go there. Their rules go to `AGENTS.md`. Codex reads Claude's hook format from
+  plugins rely on tools it lacks, so only profile plugins go there. Their `CLAUDE.md` sections
+  go to `AGENTS.md`, and the path-scoped rules to `~/.agents/rules`: oh-my-pi loads them by
+  their `description` and `globs`, Codex finds them listed in its `AGENTS.md`. Codex reads Claude's hook format from
   `hooks.json`; oh-my-pi loads only TypeScript hooks, so `payload/omp/claude-hooks.ts` runs
   the same scripts from `claude-hooks.json`. Their MCP config names the key's variable
   (`env_http_headers`, `${VAR}`) and never holds its value. Skills for both go to

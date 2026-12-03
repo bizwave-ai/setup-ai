@@ -1,5 +1,9 @@
 ---
+description: 'Read before you write or change source code, for readability, naming, code splitting, objects, patterns and types.'
 paths:
+  - '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,vue,astro}'
+  - '**/*.{php,py,go,rs,sh,bash,zsh}'
+globs:
   - '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,vue,astro}'
   - '**/*.{php,py,go,rs,sh,bash,zsh}'
 ---

@@ -1,5 +1,11 @@
 ---
+description: 'Read before you write or change a test, for its name, layout, helpers, test data and assertions.'
 paths:
+  - '**/*.{test,spec}.*'
+  - '**/__tests__/**'
+  - '**/*_test.{go,py}'
+  - '**/test_*.py'
+globs:
   - '**/*.{test,spec}.*'
   - '**/__tests__/**'
   - '**/*_test.{go,py}'
