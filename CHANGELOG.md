@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.0](https://github.com/bizwave-ai/setup-ai/compare/v0.1.0...v0.2.0) (2026-12-03)
+
+
+### Features
+
+* add opt-in categories and clean up setup backups after a successful install ([618f177](https://github.com/bizwave-ai/setup-ai/commit/618f1777038d2a569b494fddb69867c25c822715))
+* install readability rules and give them to Codex and oh-my-pi ([#12](https://github.com/bizwave-ai/setup-ai/issues/12)) ([69b370d](https://github.com/bizwave-ai/setup-ai/commit/69b370d173b137825a0cf2780d4b05b1c3d779c5))
+* provision Agent Browser with its skill ([#13](https://github.com/bizwave-ai/setup-ai/issues/13)) ([6bbebb6](https://github.com/bizwave-ai/setup-ai/commit/6bbebb6a787873a8bdd9234be0d1c5484b313e32))
+
+
+### Bug Fixes
+
+* keep installation output concise ([#11](https://github.com/bizwave-ai/setup-ai/issues/11)) ([cc3e916](https://github.com/bizwave-ai/setup-ai/commit/cc3e916147420b2fc7610b390eb7b8ba5b3ba2c2))
+* leave the generated CHANGELOG out of Biome ([#5](https://github.com/bizwave-ai/setup-ai/issues/5)) ([3d5cef0](https://github.com/bizwave-ai/setup-ai/commit/3d5cef0bcdcd30aaa8c2412380c152f26af6c83d))
+* run the interview outside a Claude Code session and say why claude failed ([#9](https://github.com/bizwave-ai/setup-ai/issues/9)) ([615a9e6](https://github.com/bizwave-ai/setup-ai/commit/615a9e62a185b0a6eedf9e19fb94a3e81823ff87))
+
 ## 0.1.0 (2026-11-30)
 
 
