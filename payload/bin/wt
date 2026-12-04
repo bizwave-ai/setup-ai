@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Managed by setup-ai: wt
 #
-# wt — create a git worktree next to the repo root, seed it with local
-#      (gitignored) files and the zvec-grep index, then run `pnpm install`.
-#      With no index to copy but a zvec_grep MCP server set up for the repo
-#      (code-index plugin), it builds one in the background instead.
+# wt creates a sibling worktree, copies available local files and index
+# data, runs pnpm install when package.json exists, and rebuilds the index
+# when none can be copied and a configured, executable guard is available.
 #
 # Usage:
 #   wt <name> [branch-name]
@@ -16,8 +15,8 @@
 #                  feat/; a <name> containing a slash is used as the full
 #                  branch name. An existing local branch is used as-is; a
 #                  branch that exists only on the remote is checked out
-#                  tracking it; otherwise a new branch is cut from
-#                  origin/main.
+#                  tracking it; new branches use WT_BASE (default:
+#                  origin/main).
 #
 # Example (run from anywhere inside a repo at ~/code/app):
 #   wt feature-login            -> ~/code/app-feature-login  on branch feat/feature-login
@@ -29,7 +28,6 @@ set -euo pipefail
 # Branch the worktree is cut from. Override per-call: WT_BASE=origin/develop wt ...
 BASE_REF="${WT_BASE:-origin/main}"
 
-# Local, gitignored files copied into every new worktree. Add more freely.
 LOCAL_FILES=(
   "CLAUDE.local.md"
   ".claude/settings.local.json"
@@ -44,10 +42,7 @@ die() { printf 'wt: %s\n' "$1" >&2; exit 1; }
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
   || die "not inside a git repository"
 
-# The worktree name is the first argument; slashes flatten into dashes.
 name="$1"
-# The branch is the second argument when given, otherwise the first argument
-# is the full branch name if it contains a slash, else a feat/ branch.
 if [[ -n "${2:-}" ]]; then
   branch_name="$2"
 elif [[ "$name" == */* ]]; then
@@ -133,7 +128,8 @@ zvec_server_env() {
 
 find_index_guard() {
   [[ -n "${WT_INDEX_GUARD:-}" ]] && { echo "$WT_INDEX_GUARD"; return; }
-  # shellcheck disable=SC2012 # plugin cache paths have no spaces or newlines
+  # No installed guard is a normal case; keep it non-fatal under pipefail.
+  # shellcheck disable=SC2012 # paths with tabs or newlines are unsupported
   ls -d "$HOME"/.ccs/instances/*/plugins/cache/cc-toolkit/code-index/*/scripts/index-guard.sh \
         "$HOME"/.claude/plugins/cache/cc-toolkit/code-index/*/scripts/index-guard.sh 2>/dev/null \
     | awk -F/ '{ print $(NF-2) "\t" $0 }' | sort -t$'\t' -k1,1V | tail -1 | cut -f2 || true
