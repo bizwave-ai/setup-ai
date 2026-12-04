@@ -53,10 +53,13 @@ function selectedCatalog({ categories, rules }: CatalogSelection): Item[] {
 }
 
 /** Categories where the project/global choice changes anything. */
-export function scopeChoices(selection: CatalogSelection): CategoryId[] {
+export function scopeChoices(
+  selection: CatalogSelection,
+  platform: NodeJS.Platform = process.platform,
+): CategoryId[] {
   const items = selectedCatalog(selection);
   return selection.categories.filter((id) =>
-    items.some((item) => item.category === id && item.scopes.length > 1),
+    items.some((item) => item.category === id && item.scopes.length > 1 && supports(item, platform)),
   );
 }
 

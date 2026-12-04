@@ -146,7 +146,8 @@ find_index_guard() {
 
 echo "==> zvec-grep index"
 if [[ -d "$current_worktree_root/.zvec-grep" ]] \
-   && ! zg --status "$current_worktree_root" --color never 2>/dev/null | grep -q 'index not configured'; then
+   && index_status="$(zg --status "$current_worktree_root" --color never 2>/dev/null)" \
+   && [[ "$index_status" != *"index not configured"* ]]; then
   # -c clones on APFS: the index costs no time or space until it diverges.
   cp -cR "$current_worktree_root/.zvec-grep" "$worktree_path/.zvec-grep" 2>/dev/null \
     || cp -R "$current_worktree_root/.zvec-grep" "$worktree_path/.zvec-grep"

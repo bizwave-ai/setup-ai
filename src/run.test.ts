@@ -204,6 +204,26 @@ describe('run', () => {
     expect(p.log.info).toHaveBeenCalledWith(expect.stringContaining('Git worktrees (wt)'));
   });
 
+  it('does not ask for a scope when the only selected rule is unsupported', async () => {
+    const prompts = vi.mocked(p.multiselect);
+    prompts.mockClear();
+    prompts.mockResolvedValueOnce(['engineering-rules']).mockResolvedValueOnce(['git-worktrees']);
+
+    const planned = await run({
+      interactive: true,
+      dryRun: true,
+      only: ['engineering-rules'],
+      rules: ['git-worktrees'],
+      projectDir: '/proj',
+      env,
+      machine: { ...small, platform: 'win32' },
+    });
+
+    expect(prompts).toHaveBeenCalledTimes(2);
+    expect(planned).toEqual([]);
+    expect(p.log.info).toHaveBeenCalledWith(expect.stringContaining('Skipped on win32'));
+  });
+
   it('lets a grouped child selection enable a sibling category', async () => {
     vi.mocked(p.multiselect)
       .mockResolvedValueOnce(['engineering-rules'])

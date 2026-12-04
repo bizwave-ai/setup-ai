@@ -221,7 +221,7 @@ async function ask(
   }
 
   const narrowed = { ...selection, categories: [...categories], rules };
-  const choices = scopeChoices(narrowed);
+  const choices = scopeChoices(narrowed, platform);
   const globally =
     choices.length === 0
       ? []
