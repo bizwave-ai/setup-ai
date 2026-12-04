@@ -318,7 +318,7 @@ async function finalSelection(
   return selection;
 }
 
-async function installCommand(
+async function installBundledWt(
   { from, path }: NonNullable<PlannedItem['commandCopy']>,
   backups: Set<string>,
 ): Promise<void> {
@@ -397,7 +397,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
     }
     if (commandCopy) {
       try {
-        await installCommand(commandCopy, backups);
+        await installBundledWt(commandCopy, backups);
       } catch (error) {
         blockedByCommand = item;
         failed.push(title);

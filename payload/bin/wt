@@ -51,7 +51,7 @@ else
   branch_name="feat/$name"
 fi
 
-repo_root="$(git rev-parse --show-toplevel)"
+current_worktree_root="$(git rev-parse --show-toplevel)"
 
 # The repository name comes from the main worktree, not from the origin URL
 # nor from the current (possibly linked) worktree.
@@ -61,7 +61,7 @@ IFS= read -r -d '' main_record < <(git worktree list --porcelain -z) || true
 repo_name="$(basename "${main_record#worktree }")"
 
 worktree_name="$repo_name-${name//\//-}"
-worktree_path="$(dirname "$repo_root")/$worktree_name"
+worktree_path="$(dirname "$current_worktree_root")/$worktree_name"
 
 [[ -e "$worktree_path" ]] && die "path already exists: $worktree_path"
 
@@ -101,7 +101,7 @@ fi
 
 echo "==> Copying local files"
 for file in "${LOCAL_FILES[@]}"; do
-  src="$repo_root/$file"
+  src="$current_worktree_root/$file"
   dest="$worktree_path/$file"
   if [[ -e "$src" ]]; then
     mkdir -p "$(dirname "$dest")"
@@ -114,9 +114,9 @@ done
 
 # The zvec_grep MCP server is registered at local scope, which Claude Code
 # keys on the main checkout in each config dir (one per ccs instance).
-zvec_server_env() {
+configured_index_options() {
   local main_root config
-  main_root="$(dirname "$(git -C "$repo_root" rev-parse --path-format=absolute --git-common-dir)")"
+  main_root="$(dirname "$(git -C "$current_worktree_root" rev-parse --path-format=absolute --git-common-dir)")"
   for config in ${CLAUDE_CONFIG_DIR:+"$CLAUDE_CONFIG_DIR/.claude.json"} "$HOME"/.ccs/instances/*/.claude.json "$HOME/.claude.json"; do
     [[ -f "$config" ]] || continue
     jq -er --arg p "$main_root" \
@@ -136,14 +136,14 @@ find_index_guard() {
 }
 
 echo "==> zvec-grep index"
-if [[ -d "$repo_root/.zvec-grep" ]] \
-   && ! zg --status "$repo_root" --color never 2>/dev/null | grep -q 'index not configured'; then
+if [[ -d "$current_worktree_root/.zvec-grep" ]] \
+   && ! zg --status "$current_worktree_root" --color never 2>/dev/null | grep -q 'index not configured'; then
   # -c clones on APFS: the index costs no time or space until it diverges.
-  cp -cR "$repo_root/.zvec-grep" "$worktree_path/.zvec-grep" 2>/dev/null \
-    || cp -R "$repo_root/.zvec-grep" "$worktree_path/.zvec-grep"
+  cp -cR "$current_worktree_root/.zvec-grep" "$worktree_path/.zvec-grep" 2>/dev/null \
+    || cp -R "$current_worktree_root/.zvec-grep" "$worktree_path/.zvec-grep"
   echo "    + .zvec-grep (copied)"
-elif server_env="$(zvec_server_env)"; then
-  IFS=$'\t' read -r index_model index_args <<<"$server_env"
+elif index_options="$(configured_index_options)"; then
+  IFS=$'\t' read -r index_model index_args <<<"$index_options"
   guard="$(find_index_guard)"
   if [[ -z "$guard" || ! -x "$guard" ]]; then
     echo "    ! configured, but the code-index plugin's index-guard.sh was not found; run /code-index:setup rebuild in the worktree"

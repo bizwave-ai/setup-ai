@@ -144,14 +144,14 @@ interface RuleChoice {
   hint?: string;
   itemId: string;
   fragment?: string;
-  file?: string;
+  scopedRulePath?: string;
 }
 
 function fragmentRule(
   batch: 'engineering-rules' | 'context-rules',
   id: string,
   label: string,
-  file?: string,
+  scopedRulePath?: string,
 ): RuleChoice {
   const context = batch === 'context-rules';
   return {
@@ -161,7 +161,7 @@ function fragmentRule(
     hint: context ? 'global only, Claude only' : undefined,
     itemId: batch,
     fragment: `claude-md/${id}.md`,
-    file,
+    scopedRulePath,
   };
 }
 
@@ -202,7 +202,7 @@ export const RULE_IDS = RULE_CHOICES.map(({ id }) => id);
 
 function ruleFiles(choices: readonly RuleChoice[]): Pick<FilesItem, 'files' | 'claudeMd'> {
   return {
-    files: choices.flatMap(({ file }) => (file ? [file] : [])),
+    files: choices.flatMap(({ scopedRulePath }) => (scopedRulePath ? [scopedRulePath] : [])),
     claudeMd: choices.flatMap(({ fragment }) => (fragment ? [fragment] : [])),
   };
 }
