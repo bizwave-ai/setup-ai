@@ -65,6 +65,7 @@ export async function writeFileAtomic(
   const tmp = `${path}.${process.pid}.tmp`;
   try {
     await writeFile(tmp, next, mode === undefined ? undefined : { mode });
+    if (mode !== undefined) await chmod(tmp, mode);
     await rename(tmp, path);
   } catch (error) {
     await unlink(tmp).catch(() => {});

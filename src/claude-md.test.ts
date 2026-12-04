@@ -25,9 +25,10 @@ describe('upsertSections', () => {
   });
 
   it('appends after the user text and leaves it as it was', () => {
-    const doc = upsertSections('# My rules\n\nBe kind.\n\n\n', [pnpm]);
+    const userText = '# My rules\n\nBe kind.  \n\n\n';
+    const doc = upsertSections(userText, [pnpm]);
 
-    expect(doc.startsWith('# My rules\n\nBe kind.\n\n<!-- setup-ai:pnpm -->')).toBe(true);
+    expect(doc.startsWith(`${userText}<!-- setup-ai:pnpm -->`)).toBe(true);
   });
 
   it('replaces a section in place and keeps the others and the user text around it', () => {

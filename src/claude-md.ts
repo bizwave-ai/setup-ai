@@ -31,8 +31,9 @@ export function upsertSections(doc: string, sections: readonly Section[]): strin
     if (start !== -1 && stop !== -1) {
       next = next.slice(0, start) + block + next.slice(stop + end(id).length);
     } else {
-      const head = next.trimEnd();
-      next = `${head}${head ? '\n\n' : ''}${block}\n`;
+      const needsSeparator = next !== '' && !/\r?\n\r?\n$/.test(next);
+      if (needsSeparator) next += next.endsWith('\n') ? '\n' : '\n\n';
+      next += `${block}\n`;
     }
   }
   return next;
