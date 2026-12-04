@@ -137,6 +137,23 @@ const toolCallHygiene: FilesItem = {
   claudeMd: ['claude-md/tool-hygiene.md'],
 };
 
+const engineeringRules = {
+  kind: 'files',
+  id: 'engineering-rules',
+  category: 'engineering-rules',
+  label: 'Engineering rules',
+  scopes: BOTH,
+  agents: ALL_AGENTS,
+} satisfies Omit<FilesItem, 'files'>;
+
+const contextRules = {
+  kind: 'files',
+  id: 'context-rules',
+  category: 'context-saving',
+  label: 'Context-saving rules',
+  scopes: ['global'],
+} satisfies Omit<FilesItem, 'files'>;
+
 interface RuleChoice {
   id: string;
   category: CategoryId;
@@ -148,52 +165,56 @@ interface RuleChoice {
 }
 
 function fragmentRule(
-  batch: 'engineering-rules' | 'context-rules',
+  batch: Pick<FilesItem, 'id' | 'category' | 'scopes' | 'agents'>,
   id: string,
   label: string,
   scopedRulePath?: string,
 ): RuleChoice {
-  const context = batch === 'context-rules';
   return {
     id,
-    category: context ? 'context-saving' : 'engineering-rules',
+    category: batch.category,
     label,
-    hint: context ? 'global only, Claude only' : undefined,
-    itemId: batch,
+    hint: ruleHint(batch),
+    itemId: batch.id,
     fragment: `claude-md/${id}.md`,
     scopedRulePath,
   };
 }
 
-function standaloneRule({ id, category, label, scopes, agents }: Item, hint?: string): RuleChoice {
+function ruleHint({ scopes, agents }: Pick<Item, 'scopes' | 'agents'>, hint?: string) {
   const restrictions = [
     !scopes.includes('project') && 'global only',
     !agents && 'Claude only',
     hint,
   ].filter(Boolean);
-  return { id, category, label, itemId: id, hint: restrictions.join(', ') || undefined };
+  return restrictions.join(', ') || undefined;
+}
+
+function standaloneRule(item: Item, hint?: string): RuleChoice {
+  const { id, category, label } = item;
+  return { id, category, label, itemId: id, hint: ruleHint(item, hint) };
 }
 
 export const RULE_CHOICES: readonly RuleChoice[] = [
-  fragmentRule('engineering-rules', 'how-i-work', 'How I work'),
-  fragmentRule('engineering-rules', 'pnpm', 'Use pnpm'),
-  fragmentRule('engineering-rules', 'check-docs', 'Check official documentation'),
-  fragmentRule('engineering-rules', 'comments', 'Comments', 'rules/comments.md'),
+  fragmentRule(engineeringRules, 'how-i-work', 'How I work'),
+  fragmentRule(engineeringRules, 'pnpm', 'Use pnpm'),
+  fragmentRule(engineeringRules, 'check-docs', 'Check official documentation'),
+  fragmentRule(engineeringRules, 'comments', 'Comments', 'rules/comments.md'),
   fragmentRule(
-    'engineering-rules',
+    engineeringRules,
     'readability',
     'Source code: readability and design',
     'rules/engineering-rules.md',
   ),
-  fragmentRule('engineering-rules', 'language', 'Language'),
-  fragmentRule('engineering-rules', 'scope-discipline', 'Scope discipline'),
-  fragmentRule('engineering-rules', 'commits', 'Commits'),
-  fragmentRule('engineering-rules', 'tests', 'Tests', 'rules/tests.md'),
+  fragmentRule(engineeringRules, 'language', 'Language'),
+  fragmentRule(engineeringRules, 'scope-discipline', 'Scope discipline'),
+  fragmentRule(engineeringRules, 'commits', 'Commits'),
+  fragmentRule(engineeringRules, 'tests', 'Tests', 'rules/tests.md'),
   standaloneRule(gitWorktrees, 'put ~/.local/bin on PATH (macOS and Linux)'),
   standaloneRule(planFirst),
   standaloneRule(plannotator),
-  fragmentRule('context-rules', 'save-context', 'Save context'),
-  fragmentRule('context-rules', 'after-compaction', 'After compaction'),
+  fragmentRule(contextRules, 'save-context', 'Save context'),
+  fragmentRule(contextRules, 'after-compaction', 'After compaction'),
   standaloneRule(fastJevCompaction),
   standaloneRule(toolCallHygiene),
 ];
@@ -250,13 +271,8 @@ function ccToolkit(plugin: string, category: PluginItem['category'], label: stri
 
 export const ITEMS: readonly Item[] = [
   {
-    kind: 'files',
-    id: 'engineering-rules',
-    category: 'engineering-rules',
-    label: 'Engineering rules',
-    scopes: BOTH,
-    agents: ALL_AGENTS,
-    ...ruleFiles(rulesFor('engineering-rules')),
+    ...engineeringRules,
+    ...ruleFiles(rulesFor(engineeringRules.id)),
   },
   gitWorktrees,
 
@@ -272,12 +288,8 @@ export const ITEMS: readonly Item[] = [
   planFirst,
 
   {
-    kind: 'files',
-    id: 'context-rules',
-    category: 'context-saving',
-    label: 'Context-saving rules',
-    scopes: ['global'],
-    ...ruleFiles(rulesFor('context-rules')),
+    ...contextRules,
+    ...ruleFiles(rulesFor(contextRules.id)),
   },
   fastJevCompaction,
   toolCallHygiene,

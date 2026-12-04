@@ -101,8 +101,7 @@ async function rulesIndex(item: FilesItem, agentsDir: string, id: string): Promi
   const intro = 'These rules live outside this file. Read each one before the work it names:';
   return {
     id,
-    body: '',
-    merge: (previous) => {
+    body: (previous) => {
       const entries = new Map<string, string>();
       for (const line of previous?.split('\n') ?? []) {
         const path = /^- `([^`]+)`/.exec(line)?.[1];
@@ -166,7 +165,7 @@ export class FileInstaller implements Installer<FilesItem> {
     const indexId = rulesIndexId(item, target);
     if (item.claudeMd?.length || indexId) {
       const sections = await Promise.all(
-        (item.claudeMd ?? []).map(async (fragment) => ({
+        (item.claudeMd ?? []).map(async (fragment): Promise<Section> => ({
           id: sectionId(fragment),
           // Absolute paths are the user's own fragments from a --config profile.
           body: await readFile(

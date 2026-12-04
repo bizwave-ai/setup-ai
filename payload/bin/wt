@@ -36,8 +36,7 @@ LOCAL_FILES=(
 
 die() { printf 'wt: %s\n' "$1" >&2; exit 1; }
 
-[[ $# -ge 1 ]] || die "usage: wt <name> [branch-name]"
-[[ -n "$1" ]] || die "usage: wt <name> [branch-name]"
+[[ -n "${1:-}" ]] || die "usage: wt <name> [branch-name]"
 
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
   || die "not inside a git repository"
@@ -145,7 +144,7 @@ if [[ -d "$current_worktree_root/.zvec-grep" ]] \
 elif index_options="$(configured_index_options)"; then
   IFS=$'\t' read -r index_model index_args <<<"$index_options"
   guard="$(find_index_guard)"
-  if [[ -z "$guard" || ! -x "$guard" ]]; then
+  if [[ ! -x "$guard" ]]; then
     echo "    ! configured, but the code-index plugin's index-guard.sh was not found; run /code-index:setup rebuild in the worktree"
   else
     tmp_dir="${TMPDIR:-/tmp}"

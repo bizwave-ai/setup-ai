@@ -55,8 +55,7 @@ describe('upsertSections', () => {
     const next = upsertSections(doc, [
       {
         id: 'pnpm',
-        body: '',
-        merge: (previous) => `${previous?.trim()}\n- updated`,
+        body: (previous) => `${previous?.trim()}\n- updated`,
       },
     ]);
 
