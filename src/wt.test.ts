@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -74,6 +74,7 @@ describe.skipIf(!supported)('installed wt', () => {
       dryRun: false,
       only: ['engineering-rules'],
       rules: ['git-worktrees'],
+      global: ['engineering-rules'],
       projectDir: repo,
       env,
       machine: { platform: process.platform, arch: 'x64', cpus: 2, memoryGb: 4 },
@@ -183,6 +184,42 @@ describe.skipIf(!supported)('installed wt', () => {
     expect(result.stdout).toContain('index-guard.sh was not found');
     expect(existsSync(join(root, 'repo-no-guard'))).toBe(true);
   });
+
+  it.each(['symlinked parent', 'tracked destination'] as const)(
+    'refuses a %s before copying local seeds',
+    async (conflict) => {
+      git('checkout', '-b', 'seed-conflict');
+      const outside = join(root, 'outside');
+      const seedPath = '.claude/settings.local.json';
+      if (conflict === 'symlinked parent') {
+        await mkdir(outside);
+        await symlink(outside, join(repo, '.claude'));
+        git('add', '.claude');
+      } else {
+        await mkdir(join(repo, '.claude'));
+        await writeFile(join(repo, seedPath), 'tracked settings\n');
+        git('add', seedPath);
+      }
+      git('commit', '-m', 'add seed conflict');
+      git('checkout', 'main');
+      await mkdir(join(repo, '.claude'), { recursive: true });
+      await writeFile(join(repo, 'CLAUDE.local.md'), 'local rules\n');
+      await writeFile(join(repo, seedPath), 'local settings\n');
+
+      const result = execute(['conflict', 'seed-conflict']);
+      const sibling = join(root, 'repo-conflict');
+
+      expect(result.status).toBe(1);
+      expect(existsSync(join(sibling, 'CLAUDE.local.md'))).toBe(false);
+      if (conflict === 'symlinked parent') {
+        expect(result.stderr).toContain('refusing to seed through a symlink');
+        expect(existsSync(join(outside, 'settings.local.json'))).toBe(false);
+      } else {
+        expect(result.stderr).toContain('refusing to overwrite a seed destination');
+        expect(await readFile(join(sibling, seedPath), 'utf8')).toBe('tracked settings\n');
+      }
+    },
+  );
 
   it('fails safely for missing arguments, existing destinations, and remote failures', async () => {
     const missing = execute([]);

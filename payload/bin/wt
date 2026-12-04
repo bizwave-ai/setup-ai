@@ -100,6 +100,14 @@ fi
 
 echo "==> Copying local files"
 for file in "${LOCAL_FILES[@]}"; do
+  [[ -e "$current_worktree_root/$file" ]] || continue
+  dest="$worktree_path/$file"
+  parent="$(dirname "$dest")"
+  [[ ! -L "$parent" ]] || die "refusing to seed through a symlink: $parent"
+  [[ ! -e "$dest" && ! -L "$dest" ]] || die "refusing to overwrite a seed destination: $dest"
+done
+
+for file in "${LOCAL_FILES[@]}"; do
   src="$current_worktree_root/$file"
   dest="$worktree_path/$file"
   if [[ -e "$src" ]]; then
