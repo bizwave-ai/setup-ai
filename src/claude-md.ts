@@ -4,6 +4,7 @@ import { readIfExists, type WriteResult, writeFileAtomic } from './fs.ts';
 export interface Section {
   id: string;
   body: string;
+  merge?: (previous: string | undefined) => string;
 }
 
 /** `claude-md/how-i-work.md` → `how-i-work` */
@@ -20,10 +21,12 @@ const end = (id: string) => `<!-- /setup-ai:${id} -->`;
  */
 export function upsertSections(doc: string, sections: readonly Section[]): string {
   let next = doc;
-  for (const { id, body } of sections) {
-    const block = `${begin(id)}\n${body.trim()}\n${end(id)}`;
+  for (const { id, body, merge } of sections) {
     const start = next.indexOf(begin(id));
     const stop = next.indexOf(end(id), start);
+    const previous =
+      start !== -1 && stop !== -1 ? next.slice(start + begin(id).length, stop) : undefined;
+    const block = `${begin(id)}\n${(merge ? merge(previous) : body).trim()}\n${end(id)}`;
     if (start !== -1 && stop !== -1) {
       next = next.slice(0, start) + block + next.slice(stop + end(id).length);
     } else {

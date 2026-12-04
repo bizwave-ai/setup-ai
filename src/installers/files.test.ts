@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ITEMS } from '../catalog/catalog.ts';
 import type { Agent, FilesItem } from '../catalog/types.ts';
 import { BACKUP_SUFFIX } from '../fs.ts';
 import { globalTarget, resolveTarget } from '../target.ts';
@@ -115,6 +116,55 @@ describe('FileInstaller', () => {
       `node "${join(root, 'codex/hooks/protect-secrets.js')}"`,
     );
     expect(lines).toContain('Codex runs new or changed hooks only after you trust them in /hooks');
+  });
+
+  it('retains the full Codex index and user text when installing a subset', async () => {
+    const target = {
+      ...agentTarget('codex', join(root, 'codex')),
+      agentsDir: join(root, 'agents'),
+    };
+    const full = ITEMS.find(
+      (entry): entry is FilesItem => entry.id === 'engineering-rules' && entry.kind === 'files',
+    );
+    if (!full) throw new Error('Missing engineering rules');
+    await installer.install(full, target, { log });
+    const path = join(target.dir, 'AGENTS.md');
+    const original = await readFile(path, 'utf8');
+    await writeFile(path, `User introduction\n\n${original}\nUser conclusion\n`);
+
+    await installer.install({ ...full, files: ['rules/tests.md'], claudeMd: [] }, target, { log });
+
+    const result = await readFile(path, 'utf8');
+    expect(result.startsWith('User introduction\n')).toBe(true);
+    expect(result.endsWith('User conclusion\n')).toBe(true);
+    expect(result.match(/<!-- setup-ai:engineering-rules-index -->/g)).toHaveLength(1);
+    for (const rule of ['comments.md', 'engineering-rules.md', 'tests.md']) {
+      expect(result).toContain(`\`${join(root, 'agents/rules', rule)}\``);
+    }
+  });
+
+  it('accumulates selected Codex pointers in catalog order without indexing other files', async () => {
+    const target = {
+      ...agentTarget('codex', join(root, 'codex')),
+      agentsDir: join(root, 'agents'),
+    };
+    const full = ITEMS.find(
+      (entry): entry is FilesItem => entry.id === 'engineering-rules' && entry.kind === 'files',
+    );
+    if (!full) throw new Error('Missing engineering rules');
+    const comments = { ...full, files: ['rules/comments.md'], claudeMd: [] };
+    const tests = { ...full, files: ['rules/tests.md'], claudeMd: [] };
+    await installer.install(comments, target, { log });
+    await installer.install(tests, target, { log });
+    const path = join(target.dir, 'AGENTS.md');
+    const once = await readFile(path, 'utf8');
+    await installer.install(tests, target, { log });
+
+    expect(await readFile(path, 'utf8')).toBe(once);
+    expect(once.match(/rules\/comments\.md`/g)).toHaveLength(1);
+    expect(once.match(/rules\/tests\.md`/g)).toHaveLength(1);
+    expect(once).not.toContain('rules/engineering-rules.md');
+    expect(once.indexOf('rules/comments.md')).toBeLessThan(once.indexOf('rules/tests.md'));
   });
 
   it('gives oh-my-pi the hook adapter, its list of Claude hooks and the rules it loads itself', () => {

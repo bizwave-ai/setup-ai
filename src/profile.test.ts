@@ -119,6 +119,28 @@ describe('parseProfile', () => {
     expect(() => parseProfile('{"only":["nope"]}', path)).toThrow(`${path}: unknown only nope`);
   });
 
+  it('keeps an omitted rule filter distinct from an explicitly empty one', () => {
+    expect(parseProfile('{}', path).rules).toBeUndefined();
+    expect(parseProfile('{"rules":[]}', path).rules).toEqual([]);
+    expect(parseProfile('{"rules":["comments","plan-first","plannotator"]}', path).rules).toEqual([
+      'comments',
+      'plan-first',
+      'plannotator',
+    ]);
+  });
+
+  it('rejects invalid rule filters with the profile path and valid choices', () => {
+    expect(() => parseProfile('{"rules":"comments"}', path)).toThrow(
+      `${path}: rules must be a list of strings`,
+    );
+    expect(() => parseProfile('{"rules":["comments",1]}', path)).toThrow(
+      `${path}: rules must be a list of strings`,
+    );
+    expect(() => parseProfile('{"rules":["not-a-rule"]}', path)).toThrow(
+      `${path}: unknown rules not-a-rule; choose from `,
+    );
+  });
+
   it('rejects a header without an env variable', () => {
     const raw = JSON.stringify({
       mcpServers: [{ name: 'x', url: 'https://x/mcp', headers: { Authorization: 'Bearer k' } }],

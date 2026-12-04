@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
+import { ITEMS } from '../catalog/catalog.ts';
 import type { Agent, FilesItem, HookSpec } from '../catalog/types.ts';
 import { type Section, sectionId, updateClaudeMd } from '../claude-md.ts';
 import { writeFileAtomic } from '../fs.ts';
@@ -84,15 +85,43 @@ function rulesIndexId(item: FilesItem, target: Target): string | undefined {
 }
 
 async function rulesIndex(item: FilesItem, agentsDir: string, id: string): Promise<Section> {
-  const lines = await Promise.all(
+  const selected = await Promise.all(
     item.files.filter(isRule).map(async (rule) => {
       const text = await readFile(new URL(rule, PAYLOAD_DIR), 'utf8');
       const description = /^description: '(.+)'$/m.exec(text)?.[1];
-      return `- \`${join(agentsDir, rule)}\`${description ? ` — ${description}` : ''}`;
+      const path = join(agentsDir, rule);
+      return [path, `- \`${path}\`${description ? ` — ${description}` : ''}`] as const;
     }),
   );
+  const fullItem = ITEMS.find(
+    (candidate) => candidate.id === item.id && candidate.kind === 'files',
+  );
+  const order =
+    fullItem?.kind === 'files' ? fullItem.files.filter(isRule) : item.files.filter(isRule);
   const intro = 'These rules live outside this file. Read each one before the work it names:';
-  return { id, body: `## Rules for the files you edit\n\n${intro}\n\n${lines.join('\n')}` };
+  return {
+    id,
+    body: '',
+    merge: (previous) => {
+      const entries = new Map<string, string>();
+      for (const line of previous?.split('\n') ?? []) {
+        const path = /^- `([^`]+)`/.exec(line)?.[1];
+        if (path) entries.set(path, line);
+      }
+      for (const [path, line] of selected) entries.set(path, line);
+      const lines: string[] = [];
+      for (const rule of order) {
+        const path = join(agentsDir, rule);
+        const line = entries.get(path);
+        if (line) {
+          lines.push(line);
+          entries.delete(path);
+        }
+      }
+      lines.push(...entries.values());
+      return `## Rules for the files you edit\n\n${intro}\n\n${lines.join('\n')}`;
+    },
+  };
 }
 
 function sectionIds(item: FilesItem, target: Target): string[] {

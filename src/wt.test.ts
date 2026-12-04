@@ -1,0 +1,203 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { run } from './run.ts';
+
+vi.mock('@clack/prompts', () => ({
+  intro: vi.fn(),
+  outro: vi.fn(),
+  note: vi.fn(),
+  cancel: vi.fn(),
+  isCancel: vi.fn(() => false),
+  log: { info: vi.fn(), step: vi.fn(), message: vi.fn(), error: vi.fn() },
+}));
+
+const supported = process.platform === 'linux' || process.platform === 'darwin';
+
+describe.skipIf(!supported)('installed wt', () => {
+  let root: string;
+  let home: string;
+  let repo: string;
+  let remote: string;
+  let wt: string;
+  let env: NodeJS.ProcessEnv;
+
+  function command(file: string, args: string[], cwd = repo, extra: NodeJS.ProcessEnv = {}) {
+    return spawnSync(file, args, { cwd, env: { ...env, ...extra }, encoding: 'utf8' });
+  }
+
+  function git(...args: string[]) {
+    const result = command('git', args);
+    if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
+    return result.stdout.trim();
+  }
+
+  function execute(args: string[], cwd = repo, extra: NodeJS.ProcessEnv = {}) {
+    return command(wt, args, cwd, extra);
+  }
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'setup-ai-wt-'));
+    home = join(root, 'home');
+    repo = join(root, 'repo');
+    remote = join(root, 'remote.git');
+    const bin = join(root, 'bin');
+    await mkdir(home, { recursive: true });
+    await mkdir(bin);
+    env = {
+      HOME: home,
+      PATH: `${bin}:${process.env.PATH}`,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: join(root, 'gitconfig'),
+      GIT_TERMINAL_PROMPT: '0',
+      PNPM_LOG: join(root, 'pnpm.log'),
+    };
+    await writeFile(join(bin, 'pnpm'), '#!/bin/sh\nprintf "%s|%s\\n" "$PWD" "$*" >> "$PNPM_LOG"\n');
+    await writeFile(join(bin, 'zg'), '#!/bin/sh\necho "index configured"\n');
+    await chmod(join(bin, 'pnpm'), 0o755);
+    await chmod(join(bin, 'zg'), 0o755);
+    let result = command('git', ['init', '--bare', '--initial-branch=main', remote], root);
+    if (result.status !== 0) throw new Error(result.stderr);
+    result = command('git', ['clone', remote, repo], root);
+    if (result.status !== 0) throw new Error(result.stderr);
+    git('config', 'user.name', 'Test User');
+    git('config', 'user.email', 'test@example.invalid');
+    await writeFile(join(repo, 'tracked.txt'), 'main\n');
+    git('add', 'tracked.txt');
+    git('commit', '-m', 'initial');
+    git('push', '-u', 'origin', 'main');
+    await run({
+      interactive: false,
+      dryRun: false,
+      only: ['engineering-rules'],
+      rules: ['git-worktrees'],
+      projectDir: repo,
+      env,
+      machine: { platform: process.platform, arch: 'x64', cpus: 2, memoryGb: 4 },
+    });
+    wt = join(home, '.local/bin/wt');
+    expect(existsSync(wt)).toBe(true);
+  });
+
+  afterEach(async () => {
+    process.exitCode = undefined;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it('creates a sibling from a subdirectory, copies local seeds and index, and installs dependencies', async () => {
+    await mkdir(join(repo, '.claude'), { recursive: true });
+    await mkdir(join(repo, '.zvec-grep'));
+    await mkdir(join(repo, 'nested'));
+    await writeFile(join(repo, 'CLAUDE.local.md'), 'local rules\n');
+    await writeFile(join(repo, '.claude/settings.local.json'), '{"local":true}\n');
+    await writeFile(join(repo, '.zgignore'), 'ignored\n');
+    await writeFile(join(repo, '.zvec-grep/index'), 'index data\n');
+    await writeFile(join(repo, 'package.json'), '{}\n');
+    git('add', 'package.json');
+    git('commit', '-m', 'add package');
+    git('push');
+
+    const result = execute(['feature-login'], join(repo, 'nested'));
+    expect(result.status, result.stderr).toBe(0);
+    const sibling = join(root, 'repo-feature-login');
+    expect(command('git', ['branch', '--show-current'], sibling).stdout.trim()).toBe(
+      'feat/feature-login',
+    );
+    expect(command('git', ['rev-parse', 'HEAD'], sibling).stdout.trim()).toBe(
+      git('rev-parse', 'origin/main'),
+    );
+    for (const file of [
+      'CLAUDE.local.md',
+      '.claude/settings.local.json',
+      '.zgignore',
+      '.zvec-grep/index',
+    ]) {
+      expect(await readFile(join(sibling, file), 'utf8')).toBe(
+        await readFile(join(repo, file), 'utf8'),
+      );
+    }
+    expect(await readFile(join(root, 'pnpm.log'), 'utf8')).toBe(`${sibling}|install\n`);
+  });
+
+  it('flattens directory names but keeps slash-containing branches intact', () => {
+    const result = execute(['fix/api/login']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(
+      command('git', ['branch', '--show-current'], join(root, 'repo-fix-api-login')).stdout.trim(),
+    ).toBe('fix/api/login');
+  });
+
+  it('tracks a remote branch and uses an existing local branch', () => {
+    git('push', 'origin', 'main:refs/heads/pr-42');
+    const remoteResult = execute(['review', 'pr-42']);
+    expect(remoteResult.status, remoteResult.stderr).toBe(0);
+    const sibling = join(root, 'repo-review');
+    expect(
+      command('git', ['rev-parse', '--abbrev-ref', '@{upstream}'], sibling).stdout.trim(),
+    ).toBe('origin/pr-42');
+    git('branch', 'local-branch');
+    const localResult = execute(['local', 'local-branch']);
+    expect(localResult.status, localResult.stderr).toBe(0);
+    expect(
+      command('git', ['branch', '--show-current'], join(root, 'repo-local')).stdout.trim(),
+    ).toBe('local-branch');
+  });
+
+  it('uses the overridden base ref for a new branch', async () => {
+    git('checkout', '-b', 'develop');
+    await writeFile(join(repo, 'develop.txt'), 'develop\n');
+    git('add', 'develop.txt');
+    git('commit', '-m', 'develop');
+    git('push', 'origin', 'develop');
+    git('checkout', 'main');
+    const result = execute(['base-check'], repo, { WT_BASE: 'origin/develop' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(command('git', ['rev-parse', 'HEAD'], join(root, 'repo-base-check')).stdout.trim()).toBe(
+      git('rev-parse', 'origin/develop'),
+    );
+  });
+
+  it('skips missing seeds, index, and dependencies', () => {
+    const result = execute(['empty']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('not configured for this repository, skipped');
+    expect(result.stdout).toContain('No package.json, skipping pnpm install');
+    expect(existsSync(join(root, 'repo-empty/.zvec-grep'))).toBe(false);
+    expect(existsSync(join(root, 'pnpm.log'))).toBe(false);
+  });
+
+  it('warns and completes when an index is configured but its guard is missing', async () => {
+    await writeFile(
+      join(home, '.claude.json'),
+      JSON.stringify({
+        projects: {
+          [repo]: { mcpServers: { zvec_grep: { env: { ZVEC_GREP_EMBEDDING: 'test-model' } } } },
+        },
+      }),
+    );
+    const result = execute(['no-guard']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('index-guard.sh was not found');
+    expect(existsSync(join(root, 'repo-no-guard'))).toBe(true);
+  });
+
+  it('fails safely for missing arguments, existing destinations, and remote failures', async () => {
+    const missing = execute([]);
+    expect(missing.status).not.toBe(0);
+    expect(missing.stderr).toContain('usage:');
+    const destination = join(root, 'repo-taken');
+    await mkdir(destination);
+    await writeFile(join(destination, 'keep'), 'untouched');
+    const taken = execute(['taken']);
+    expect(taken.status).not.toBe(0);
+    expect(await readFile(join(destination, 'keep'), 'utf8')).toBe('untouched');
+    git('remote', 'set-url', 'origin', join(root, 'missing.git'));
+    const failed = execute(['unreachable']);
+    expect(failed.status).not.toBe(0);
+    expect(failed.stderr).toContain('failed to query remote');
+    expect(existsSync(join(root, 'repo-unreachable'))).toBe(false);
+  });
+});

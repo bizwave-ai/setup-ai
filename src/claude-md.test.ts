@@ -50,6 +50,22 @@ describe('upsertSections', () => {
     expect(doc.endsWith('- use pnpm\n<!-- /setup-ai:pnpm -->\n')).toBe(true);
   });
 
+  it('merges with only the previous managed section body', () => {
+    const doc = `${upsertSections('before\n', [pnpm, commits])}after\n`;
+    const next = upsertSections(doc, [
+      {
+        id: 'pnpm',
+        body: '',
+        merge: (previous) => `${previous?.trim()}\n- updated`,
+      },
+    ]);
+
+    expect(next).toContain('- use pnpm\n- updated\n<!-- /setup-ai:pnpm -->');
+    expect(next).toContain('<!-- setup-ai:commits -->\n## Commits');
+    expect(next.startsWith('before\n')).toBe(true);
+    expect(next.endsWith('after\n')).toBe(true);
+  });
+
   it('changes nothing the second time', () => {
     const once = upsertSections('intro\n', [pnpm, commits]);
 

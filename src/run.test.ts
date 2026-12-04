@@ -151,7 +151,75 @@ describe('run', () => {
       ['context-rules', 'global'],
       ['fast-jev-compaction', 'global'],
     ]);
-    expect(scopeChoices(['context-saving'])).toEqual([]);
+    expect(scopeChoices({ categories: ['context-saving'] })).toEqual([]);
+  });
+
+  it('narrows grouped rules without changing unrelated categories', async () => {
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['engineering-rules', 'process-flow', 'security-hooks'],
+      rules: ['comments', 'plan-first'],
+      projectDir: '/proj',
+      env,
+      machine: small,
+    });
+    expect(planned.map(({ item }) => item.id)).toEqual([
+      'engineering-rules',
+      'plan-first',
+      'security-hooks',
+      '1password-rule',
+    ]);
+    expect(planned[0]?.item).toMatchObject({
+      files: ['rules/comments.md'],
+      claudeMd: ['claude-md/comments.md'],
+    });
+  });
+
+  it('defaults to worktrees and honors an explicit empty rule selection', async () => {
+    const options = {
+      interactive: false,
+      dryRun: true,
+      only: ['engineering-rules'] as const,
+      projectDir: '/proj',
+      env,
+      machine: small,
+    };
+    expect((await run(options)).some(({ item }) => item.id === 'git-worktrees')).toBe(true);
+    expect(await run({ ...options, rules: [] })).toEqual([]);
+  });
+
+  it('reports an unsupported worktree even when nothing else is planned', async () => {
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['engineering-rules'],
+      rules: ['git-worktrees'],
+      projectDir: '/proj',
+      env,
+      machine: { ...small, platform: 'win32' },
+    });
+    expect(planned).toEqual([]);
+    expect(p.log.info).toHaveBeenCalledWith(expect.stringContaining('Git worktrees (wt)'));
+  });
+
+  it('lets a grouped child selection enable a sibling category', async () => {
+    vi.mocked(p.multiselect)
+      .mockResolvedValueOnce(['engineering-rules'])
+      .mockResolvedValueOnce(['comments', 'plan-first'])
+      .mockResolvedValueOnce([]);
+    const planned = await run({
+      interactive: true,
+      dryRun: true,
+      only: ['engineering-rules'],
+      rules: ['comments'],
+      projectDir: '/proj',
+      env,
+      machine: small,
+    });
+    expect(planned.map(({ item }) => item.id)).toEqual(['engineering-rules', 'plan-first']);
+    const options = vi.mocked(p.multiselect).mock.calls.at(-3)?.[0];
+    expect(options?.options).toHaveLength(10);
   });
 });
 
@@ -222,7 +290,7 @@ describe('run with backups', () => {
       only: ['engineering-rules', 'security-hooks'],
       global: [],
       projectDir: join(root, 'project'),
-      env,
+      env: { HOME: join(root, 'home') },
       machine: small,
       ...options,
     });
@@ -252,6 +320,7 @@ describe('run with backups', () => {
       if (interactive) {
         vi.mocked(p.multiselect)
           .mockResolvedValueOnce(['engineering-rules'])
+          .mockResolvedValueOnce(['how-i-work'])
           .mockResolvedValueOnce(['engineering-rules'])
           .mockResolvedValueOnce(['default', 'codex', 'omp']);
         vi.mocked(p.confirm).mockResolvedValueOnce(true);
@@ -260,6 +329,7 @@ describe('run with backups', () => {
       await install({
         interactive,
         only: ['engineering-rules'],
+        rules: ['how-i-work'],
         global: ['engineering-rules'],
         env: { HOME: home },
       });
@@ -393,7 +463,140 @@ describe('run with backups', () => {
   });
 });
 
+describe('worktree rule installation', () => {
+  let root: string;
+  let home: string;
+  let project: string;
+  let command: string;
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'setup-ai-wt-run-'));
+    home = join(root, 'home');
+    project = join(root, 'project');
+    command = join(home, '.local/bin/wt');
+    await mkdir(join(home, '.claude'), { recursive: true });
+    await mkdir(join(home, '.ccs/instances/shared'), { recursive: true });
+    await mkdir(join(home, '.codex'), { recursive: true });
+    await mkdir(join(home, '.omp/agent'), { recursive: true });
+    await mkdir(project);
+    await writeFile(join(home, '.claude/settings.json'), '{}');
+    await symlink(
+      join(home, '.claude/settings.json'),
+      join(home, '.ccs/instances/shared/settings.json'),
+    );
+  });
+
+  afterEach(async () => {
+    process.exitCode = undefined;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const install = (options: Partial<RunOptions> = {}) =>
+    run({
+      interactive: false,
+      dryRun: false,
+      only: ['engineering-rules'],
+      rules: ['git-worktrees'],
+      global: ['engineering-rules'],
+      projectDir: project,
+      env: { HOME: home },
+      machine: small,
+      ...options,
+    });
+
+  it('installs one executable for all targets and is idempotent', async () => {
+    const planned = await install();
+    const worktrees = planned.filter(({ item }) => item.id === 'git-worktrees');
+    expect(worktrees.map(({ target }) => target.agent)).toEqual(['claude', 'codex', 'omp']);
+    expect(worktrees.filter(({ commandCopy }) => commandCopy)).toHaveLength(1);
+    expect(worktrees.find(({ commandCopy }) => commandCopy)?.commandCopy).toMatchObject({
+      path: command,
+    });
+    expect((await lstat(command)).mode & 0o777).toBe(0o755);
+    const executable = await readFile(command);
+    const docs = ['.claude/CLAUDE.md', '.codex/AGENTS.md', '.omp/agent/AGENTS.md'].map((path) =>
+      join(home, path),
+    );
+    const before = await Promise.all(docs.map((path) => readFile(path, 'utf8')));
+    for (const doc of before) expect(doc).toContain('<!-- setup-ai:git-worktrees -->');
+    await install();
+    expect(await readFile(command)).toEqual(executable);
+    expect(await Promise.all(docs.map((path) => readFile(path, 'utf8')))).toEqual(before);
+  });
+
+  it.each([
+    ['codex', '.codex/AGENTS.md', '.omp/agent/AGENTS.md'],
+    ['omp', '.omp/agent/AGENTS.md', '.codex/AGENTS.md'],
+  ])('installs for only %s when selected', async (instance, selected, excluded) => {
+    await install({ instances: [instance] });
+    expect(await readFile(join(home, selected), 'utf8')).toContain('setup-ai:git-worktrees');
+    expect(existsSync(join(home, excluded))).toBe(false);
+    expect(existsSync(join(home, '.claude/CLAUDE.md'))).toBe(false);
+    expect(existsSync(command)).toBe(true);
+  });
+
+  it('installs a project instruction but still places the command in the home', async () => {
+    await install({ global: [] });
+    expect(await readFile(join(project, '.claude/CLAUDE.md'), 'utf8')).toContain(
+      'setup-ai:git-worktrees',
+    );
+    expect(existsSync(command)).toBe(true);
+    expect(existsSync(join(home, '.codex/AGENTS.md'))).toBe(false);
+  });
+
+  it('does not write either half during a dry run', async () => {
+    const planned = await install({ dryRun: true });
+    expect(planned.some(({ commandCopy }) => commandCopy?.path === command)).toBe(true);
+    expect(existsSync(command)).toBe(false);
+    expect(existsSync(join(home, '.claude/CLAUDE.md'))).toBe(false);
+  });
+
+  it('preserves a conflicting command and skips all worktree instructions', async () => {
+    await mkdir(dirname(command), { recursive: true });
+    await writeFile(command, '#!/bin/sh\necho mine\n', { mode: 0o755 });
+    await install({ rules: ['git-worktrees', 'comments'] });
+    expect(await readFile(command, 'utf8')).toBe('#!/bin/sh\necho mine\n');
+    for (const file of ['.claude/CLAUDE.md', '.codex/AGENTS.md', '.omp/agent/AGENTS.md']) {
+      const doc = await readFile(join(home, file), 'utf8');
+      expect(doc).not.toContain('setup-ai:git-worktrees');
+      expect(doc).toContain('setup-ai:comments');
+    }
+    expect(process.exitCode).toBe(1);
+    expect(p.log.error).toHaveBeenCalledWith(expect.stringContaining(command));
+  });
+});
+
 describe('resolveItems', () => {
+  it('intersects rules with categories without enabling disabled siblings', () => {
+    const planned = resolveItems(
+      {
+        categories: ['engineering-rules', 'context-saving'],
+        global: [],
+        rules: ['tests', 'tests', 'plan-first', 'save-context'],
+      },
+      '/proj',
+      env,
+    );
+    expect(planned.map(({ item }) => item.id)).toEqual(['engineering-rules', 'context-rules']);
+    expect(planned[0]?.item).toMatchObject({
+      files: ['rules/tests.md'],
+      claudeMd: ['claude-md/tests.md'],
+    });
+    expect(planned[1]?.item).toMatchObject({ claudeMd: ['claude-md/save-context.md'] });
+  });
+
+  it('distinguishes no rule filter from an empty rule filter', () => {
+    const base = { categories: ['process-flow'] as const, global: [] };
+    expect(resolveItems(base, '/proj', env).map(({ item }) => item.id)).toEqual([
+      'plannotator',
+      'plan-first',
+    ]);
+    expect(resolveItems({ ...base, rules: [] }, '/proj', env)).toEqual([]);
+    expect(
+      resolveItems({ ...base, rules: ['plan-first'] }, '/proj', env).map(({ item }) => item.id),
+    ).toEqual(['plan-first']);
+  });
+
   it('sends the chosen categories global and keeps the rest in the project', () => {
     const planned = resolveItems(
       { categories: ['security-hooks', 'process-flow'], global: ['security-hooks'] },
@@ -661,6 +864,19 @@ describe('resolveItems', () => {
 
 describe('scopeChoices', () => {
   it('offers only categories with an item that supports both scopes', () => {
-    expect(scopeChoices(['code-search', 'conveniences'])).toEqual(['code-search', 'conveniences']);
+    expect(scopeChoices({ categories: ['code-search', 'conveniences'] })).toEqual([
+      'code-search',
+      'conveniences',
+    ]);
+  });
+
+  it('uses the selected leaves to decide whether scope matters', () => {
+    const categories: CategoryId[] = ['context-saving', 'tool-call-hygiene', 'process-flow'];
+    expect(scopeChoices({ categories, rules: ['save-context'] })).toEqual([]);
+    expect(scopeChoices({ categories, rules: ['tool-call-hygiene'] })).toEqual([
+      'tool-call-hygiene',
+    ]);
+    expect(scopeChoices({ categories, rules: ['plan-first'] })).toEqual(['process-flow']);
+    expect(scopeChoices({ categories, rules: [] })).toEqual([]);
   });
 });

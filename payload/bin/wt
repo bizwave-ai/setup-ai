@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# Managed by setup-ai: wt
+#
+# wt — create a git worktree next to the repo root, seed it with local
+#      (gitignored) files and the zvec-grep index, then run `pnpm install`.
+#      With no index to copy but a zvec_grep MCP server set up for the repo
+#      (code-index plugin), it builds one in the background instead.
+#
+# Usage:
+#   wt <name> [branch-name]
+#
+#   <name>         Short name of the new worktree. The directory is created
+#                  as a sibling of the repository root, named
+#                  <repo>-<name> (slashes in <name> become dashes).
+#   [branch-name]  Branch to check out. Defaults to <name> prefixed with
+#                  feat/; a <name> containing a slash is used as the full
+#                  branch name. An existing local branch is used as-is; a
+#                  branch that exists only on the remote is checked out
+#                  tracking it; otherwise a new branch is cut from
+#                  origin/main.
+#
+# Example (run from anywhere inside a repo at ~/code/app):
+#   wt feature-login            -> ~/code/app-feature-login  on branch feat/feature-login
+#   wt fix/api/login            -> ~/code/app-fix-api-login  on branch fix/api/login
+#   wt review pr-42             -> ~/code/app-review         on branch pr-42
+
+set -euo pipefail
+
+# Branch the worktree is cut from. Override per-call: WT_BASE=origin/develop wt ...
+BASE_REF="${WT_BASE:-origin/main}"
+
+# Local, gitignored files copied into every new worktree. Add more freely.
+LOCAL_FILES=(
+  "CLAUDE.local.md"
+  ".claude/settings.local.json"
+  ".zgignore"
+)
+
+die() { printf 'wt: %s\n' "$1" >&2; exit 1; }
+
+[[ $# -ge 1 ]] || die "usage: wt <name> [branch-name]"
+[[ -n "$1" ]] || die "usage: wt <name> [branch-name]"
+
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+  || die "not inside a git repository"
+
+# The worktree name is the first argument; slashes flatten into dashes.
+name="$1"
+# The branch is the second argument when given, otherwise the first argument
+# is the full branch name if it contains a slash, else a feat/ branch.
+if [[ -n "${2:-}" ]]; then
+  branch_name="$2"
+elif [[ "$name" == */* ]]; then
+  branch_name="$name"
+else
+  branch_name="feat/$name"
+fi
+
+repo_root="$(git rev-parse --show-toplevel)"
+
+# The repository name comes from the main worktree, not from the origin URL
+# nor from the current (possibly linked) worktree.
+main_record=""
+IFS= read -r -d '' main_record < <(git worktree list --porcelain -z) || true
+[[ "$main_record" == "worktree "* ]] || die "cannot determine main worktree"
+repo_name="$(basename "${main_record#worktree }")"
+
+worktree_name="$repo_name-${name//\//-}"
+worktree_path="$(dirname "$repo_root")/$worktree_name"
+
+[[ -e "$worktree_path" ]] && die "path already exists: $worktree_path"
+
+# BASE_REF is "<remote>/<branch>"; existing branches are looked up on that remote.
+remote="${BASE_REF%%/*}"
+
+if git show-ref --verify --quiet "refs/heads/$branch_name"; then
+  echo "==> Creating worktree $worktree_path (existing local branch: $branch_name)"
+  git worktree add "$worktree_path" "$branch_name"
+else
+  remote_rc=0
+  git ls-remote --exit-code --heads "$remote" "refs/heads/$branch_name" >/dev/null \
+    || remote_rc=$?
+  # 2 means "no matching ref"; anything else is a real failure (e.g. network),
+  # which must not silently fall through to creating a duplicate branch.
+  [[ $remote_rc -eq 0 || $remote_rc -eq 2 ]] \
+    || die "failed to query remote $remote"
+
+  if [[ $remote_rc -eq 0 ]]; then
+    echo "==> Fetching $remote/$branch_name"
+    git fetch "$remote" "+refs/heads/$branch_name:refs/remotes/$remote/$branch_name" --quiet \
+      || die "failed to fetch $remote/$branch_name"
+
+    echo "==> Creating worktree $worktree_path (tracking $remote/$branch_name)"
+    git worktree add --track -b "$branch_name" "$worktree_path" "$remote/$branch_name"
+  else
+    echo "==> Fetching $BASE_REF"
+    git fetch "$remote" "${BASE_REF#*/}" --quiet \
+      || die "failed to fetch $BASE_REF"
+    git rev-parse --verify --quiet "$BASE_REF" >/dev/null \
+      || die "base ref not found: $BASE_REF"
+
+    echo "==> Creating worktree $worktree_path (new branch: $branch_name from $BASE_REF)"
+    git worktree add -b "$branch_name" "$worktree_path" "$BASE_REF"
+  fi
+fi
+
+echo "==> Copying local files"
+for file in "${LOCAL_FILES[@]}"; do
+  src="$repo_root/$file"
+  dest="$worktree_path/$file"
+  if [[ -e "$src" ]]; then
+    mkdir -p "$(dirname "$dest")"
+    cp -R "$src" "$dest"
+    echo "    + $file"
+  else
+    echo "    - $file (not found, skipped)"
+  fi
+done
+
+# The zvec_grep MCP server is registered at local scope, which Claude Code
+# keys on the main checkout in each config dir (one per ccs instance).
+zvec_server_env() {
+  local main_root config
+  main_root="$(dirname "$(git -C "$repo_root" rev-parse --path-format=absolute --git-common-dir)")"
+  for config in ${CLAUDE_CONFIG_DIR:+"$CLAUDE_CONFIG_DIR/.claude.json"} "$HOME"/.ccs/instances/*/.claude.json "$HOME/.claude.json"; do
+    [[ -f "$config" ]] || continue
+    jq -er --arg p "$main_root" \
+      '.projects[$p].mcpServers.zvec_grep // empty | .env // {} | [.ZVEC_GREP_EMBEDDING // "", .ZG_INDEX_ARGS // ""] | @tsv' \
+      "$config" 2>/dev/null && return 0
+  done
+  return 1
+}
+
+find_index_guard() {
+  [[ -n "${WT_INDEX_GUARD:-}" ]] && { echo "$WT_INDEX_GUARD"; return; }
+  # shellcheck disable=SC2012 # plugin cache paths have no spaces or newlines
+  ls -d "$HOME"/.ccs/instances/*/plugins/cache/cc-toolkit/code-index/*/scripts/index-guard.sh \
+        "$HOME"/.claude/plugins/cache/cc-toolkit/code-index/*/scripts/index-guard.sh 2>/dev/null \
+    | awk -F/ '{ print $(NF-2) "\t" $0 }' | sort -t$'\t' -k1,1V | tail -1 | cut -f2 || true
+}
+
+echo "==> zvec-grep index"
+if [[ -d "$repo_root/.zvec-grep" ]] \
+   && ! zg --status "$repo_root" --color never 2>/dev/null | grep -q 'index not configured'; then
+  # -c clones on APFS: the index costs no time or space until it diverges.
+  cp -cR "$repo_root/.zvec-grep" "$worktree_path/.zvec-grep" 2>/dev/null \
+    || cp -R "$repo_root/.zvec-grep" "$worktree_path/.zvec-grep"
+  echo "    + .zvec-grep (copied)"
+elif server_env="$(zvec_server_env)"; then
+  IFS=$'\t' read -r index_model index_args <<<"$server_env"
+  guard="$(find_index_guard)"
+  if [[ -z "$guard" || ! -x "$guard" ]]; then
+    echo "    ! configured, but the code-index plugin's index-guard.sh was not found; run /code-index:setup rebuild in the worktree"
+  else
+    tmp_dir="${TMPDIR:-/tmp}"
+    log="${tmp_dir%/}/zg-index-$worktree_name-$(date +%Y%m%d-%H%M%S).log"
+    build_args=()
+    [[ -n "$index_model" ]] && build_args+=(--embedding "$index_model")
+    # shellcheck disable=SC2206 # ZG_INDEX_ARGS is a space-separated option list
+    [[ -n "$index_args" ]] && build_args+=($index_args)
+    ZG_INDEX_LOG="$log" nohup "$guard" "$worktree_path" "${build_args[@]}" >/dev/null 2>&1 &
+    disown
+    echo "    + building in the background (${index_model:-default model}), log: $log"
+  fi
+else
+  echo "    - not configured for this repository, skipped"
+fi
+
+if [[ -f "$worktree_path/package.json" ]]; then
+  echo "==> Running pnpm install"
+  ( cd "$worktree_path" && pnpm install )
+else
+  echo "==> No package.json, skipping pnpm install"
+fi
+
+echo "==> Done: $worktree_path"

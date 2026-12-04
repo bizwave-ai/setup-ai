@@ -1,10 +1,10 @@
-import { existsSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { existsSync, lstatSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, sep } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import * as p from '@clack/prompts';
-import { ALL_AGENTS, CATEGORIES } from './catalog/catalog.ts';
+import { ALL_AGENTS, CATEGORIES, RULE_CHOICES, RULE_GROUPS } from './catalog/catalog.ts';
 import type { CategoryId, FilesItem, Item } from './catalog/types.ts';
 import {
   detectMachine,
@@ -15,7 +15,7 @@ import {
   recommendModel,
   setModelCommand,
 } from './embedding.ts';
-import { removeInstallBackups } from './fs.ts';
+import { removeInstallBackups, writeFileAtomic } from './fs.ts';
 import { installItem, planItem } from './installers/index.ts';
 import { describeChange } from './installers/types.ts';
 import { claudeInterviewer, type Interviewer, type InterviewUi, interview } from './interview.ts';
@@ -28,12 +28,13 @@ import {
   scopeChoices,
   unsupportedItems,
 } from './selection.ts';
-import { findConfigDirs, isHomeDir, type Target } from './target.ts';
+import { findConfigDirs, isHomeDir, PAYLOAD_DIR, type Target } from './target.ts';
 
 export interface RunOptions {
   interactive: boolean;
   dryRun: boolean;
   only?: readonly CategoryId[];
+  rules?: readonly string[];
   global?: readonly CategoryId[];
   instances?: readonly string[];
   personal?: readonly Item[];
@@ -157,20 +158,70 @@ const RECOMMENDED_GLOBAL: readonly CategoryId[] = CATEGORIES.filter(
   (c) => c.recommendedScope === 'global',
 ).map((c) => c.id);
 
+const GROUP_BY_CATEGORY = new Map<CategoryId, (typeof RULE_GROUPS)[number]>();
+for (const group of RULE_GROUPS) {
+  for (const id of group.categories) GROUP_BY_CATEGORY.set(id, group);
+}
+
 const labelOf = (id: CategoryId) => CATEGORIES.find((c) => c.id === id)?.label ?? id;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-async function ask(selection: Selection, env: NodeJS.ProcessEnv): Promise<Selection> {
+async function ask(
+  selection: Selection,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): Promise<Selection> {
+  const top = CATEGORIES.flatMap<{ value: CategoryId; label: string; hint?: string }>(
+    ({ id, label, hint }) => {
+      const group = GROUP_BY_CATEGORY.get(id);
+      if (!group) return [{ value: id, label, hint }];
+      return group.categories[0] === id ? [{ value: id, label: group.label }] : [];
+    },
+  );
+  const initial = new Set(
+    selection.categories.map((id) => GROUP_BY_CATEGORY.get(id)?.categories[0] ?? id),
+  );
   const chosen = answered(
     await p.multiselect<CategoryId>({
       message: 'What should be set up? Unchecked categories are not installed.',
-      options: CATEGORIES.map((c) => ({ value: c.id, label: c.label, hint: c.hint })),
-      initialValues: [...selection.categories],
+      options: top,
+      initialValues: [...initial],
       required: true,
     }),
   );
 
-  const choices = scopeChoices(chosen);
+  const categories = new Set<CategoryId>();
+  const rules: string[] = [];
+  for (const id of chosen) {
+    const group = GROUP_BY_CATEGORY.get(id);
+    if (!group) {
+      categories.add(id);
+      continue;
+    }
+    const leaves = RULE_CHOICES.filter((rule) => GROUP_BY_CATEGORY.get(rule.category) === group);
+    const checked = answered(
+      await p.multiselect<string>({
+        message: `Which rules and plugins for ${group.label}?`,
+        options: leaves.map(({ id, label, hint }) => ({ value: id, label, hint })),
+        initialValues: leaves
+          .filter(
+            (rule) =>
+              (!initial.has(id) || selection.categories.includes(rule.category)) &&
+              (selection.rules?.includes(rule.id) ?? true),
+          )
+          .map((rule) => rule.id),
+        required: false,
+      }),
+    );
+    for (const rule of leaves) {
+      if (!checked.includes(rule.id)) continue;
+      categories.add(rule.category);
+      rules.push(rule.id);
+    }
+  }
+
+  const narrowed = { ...selection, categories: [...categories], rules };
+  const choices = scopeChoices(narrowed);
   const globally =
     choices.length === 0
       ? []
@@ -189,9 +240,11 @@ async function ask(selection: Selection, env: NodeJS.ProcessEnv): Promise<Select
           }),
         );
 
-  const answers = { ...selection, categories: chosen, global: globally };
+  const answers = { ...narrowed, global: globally };
   const configs = findConfigDirs(env);
-  const anyGlobal = resolveItems(answers, '', env).some(({ target }) => target.scope === 'global');
+  const anyGlobal = resolveItems(answers, '', env, platform).some(
+    ({ target }) => target.scope === 'global',
+  );
   if (!anyGlobal || configs.length < 2) return answers;
   const instances = answered(
     await p.multiselect<string>({
@@ -223,12 +276,12 @@ function summary(
 ): string {
   const shorten = shortener(projectDir);
   return planned
-    .map(({ item, target, forced }) => {
+    .map(({ item, target, forced, commandCopy }) => {
       const scope = `${targetLabel(target)}${forced ? ', the only scope it supports' : ''}`;
-      const changes = planItem(item, target, platform).map(
-        (change) => `    ${describeChange(change, shorten)}`,
-      );
-      return [`${item.label} (${scope})`, ...changes].join('\n');
+      const changes = planItem(item, target, platform);
+      if (commandCopy) changes.unshift({ type: 'write-file', path: commandCopy.path });
+      const lines = changes.map((change) => `    ${describeChange(change, shorten)}`);
+      return [`${item.label} (${scope})`, ...lines].join('\n');
     })
     .join('\n');
 }
@@ -240,11 +293,12 @@ async function finalSelection(
 ): Promise<Selection> {
   let selection: Selection = {
     categories: options.only ?? DEFAULT_CATEGORIES,
+    rules: options.rules,
     global: options.global ?? RECOMMENDED_GLOBAL,
     instances: options.instances,
     personal: options.personal,
   };
-  if (options.interactive) selection = await ask(selection, env);
+  if (options.interactive) selection = await ask(selection, env, machine.platform);
   if (options.personalPath) {
     if (options.interactive && !options.dryRun) {
       await offerInterview(options, options.personalPath);
@@ -264,6 +318,23 @@ async function finalSelection(
   return selection;
 }
 
+async function installCommand(
+  { from, path }: NonNullable<PlannedItem['commandCopy']>,
+  backups: Set<string>,
+): Promise<void> {
+  const existing = lstatSync(path, { throwIfNoEntry: false });
+  if (
+    existing &&
+    (!existing.isFile() ||
+      !/^#![^\n]*\n# Managed by setup-ai: wt\n/.test(await readFile(path, 'utf8')))
+  ) {
+    throw new Error(`Not overwriting an unmanaged command at ${path}`);
+  }
+  const content = await readFile(new URL(from, PAYLOAD_DIR));
+  const result = await writeFileAtomic(path, content, 0o755, backups);
+  p.log.message(`${result}: ${path}`);
+}
+
 export async function run(options: RunOptions): Promise<PlannedItem[]> {
   p.intro('setup-ai');
 
@@ -272,7 +343,9 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   const platform = machine.platform;
   const selection = await finalSelection(options, env, machine);
   const planned = resolveItems(selection, options.projectDir, env, platform);
-  const skipped = unsupportedItems(selection.categories, platform);
+  for (const item of unsupportedItems(selection, platform)) {
+    p.log.info(`Skipped on ${platform}: ${item.label} (${item.platforms?.join(', ')} only)`);
+  }
   if (planned.length === 0) {
     p.outro('Nothing to set up.');
     return planned;
@@ -291,13 +364,10 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
     return [];
   }
   p.note(summary(planned, options.projectDir, platform), 'Plan');
-  for (const item of skipped) {
-    p.log.info(`Skipped on ${platform}: ${item.label} (${item.platforms?.join(', ')} only)`);
-  }
   const agents = new Set(planned.map(({ target }) => target.agent));
   for (const agent of agents) {
     if (agent === 'claude') continue;
-    const claudeOnly = itemsNotFor(agent, selection.categories).map((item) => item.id);
+    const claudeOnly = itemsNotFor(agent, selection).map((item) => item.id);
     if (claudeOnly.length > 0) p.log.info(`Not set up for ${agent}: ${claudeOnly.join(', ')}`);
   }
 
@@ -316,12 +386,24 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
 
   const backups = new Set<string>();
   const failed: string[] = [];
-  for (const [index, { item, target }] of planned.entries()) {
+  let blockedByCommand: Item | undefined;
+  for (const [index, { item, target, commandCopy }] of planned.entries()) {
     if (abort.signal.aborted) break;
+    if (item === blockedByCommand) continue;
     const title = `${item.label} (${targetLabel(target)})`;
     // The plan keeps each item's targets adjacent and gives them the same item object.
     if (planned[index - 1]?.item !== item) {
       p.log.step(planned[index + 1]?.item === item ? `${item.label} (${target.scope})` : title);
+    }
+    if (commandCopy) {
+      try {
+        await installCommand(commandCopy, backups);
+      } catch (error) {
+        blockedByCommand = item;
+        failed.push(title);
+        p.log.error(`${title}: ${messageOf(error)}`);
+        continue;
+      }
     }
     try {
       await installItem(
