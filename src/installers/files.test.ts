@@ -130,7 +130,19 @@ describe('FileInstaller', () => {
     await installer.install(full, target, { log });
     const path = join(target.dir, 'AGENTS.md');
     const original = await readFile(path, 'utf8');
-    await writeFile(path, `User introduction\n\n${original}\nUser conclusion\n`);
+    const testsPointer = `- \`${join(target.agentsDir, 'rules', 'tests.md')}\``;
+    const commentsPointer = `- \`${join(target.agentsDir, 'rules', 'comments.md')}\``;
+    const currentTests = original.split('\n').find((line) => line.startsWith(testsPointer));
+    if (!currentTests) throw new Error('Missing tests pointer');
+    const savedComments = `${commentsPointer} — previously installed comments`;
+    const stale = original
+      .split('\n')
+      .map((line) => {
+        if (line === currentTests) return `${testsPointer} — old tests description`;
+        return line.startsWith(commentsPointer) ? savedComments : line;
+      })
+      .join('\n');
+    await writeFile(path, `User introduction\n\n${stale}\nUser conclusion\n`);
 
     await installer.install({ ...full, files: ['rules/tests.md'], claudeMd: [] }, target, { log });
 
@@ -138,6 +150,9 @@ describe('FileInstaller', () => {
     expect(result.startsWith('User introduction\n')).toBe(true);
     expect(result.endsWith('User conclusion\n')).toBe(true);
     expect(result.match(/<!-- setup-ai:engineering-rules-index -->/g)).toHaveLength(1);
+    expect(result).toContain(currentTests);
+    expect(result).not.toContain('old tests description');
+    expect(result).toContain(savedComments);
     for (const rule of ['comments.md', 'engineering-rules.md', 'tests.md']) {
       expect(result).toContain(`\`${join(root, 'agents/rules', rule)}\``);
     }
@@ -154,8 +169,13 @@ describe('FileInstaller', () => {
     if (!full) throw new Error('Missing engineering rules');
     const comments = { ...full, files: ['rules/comments.md'], claudeMd: [] };
     const tests = { ...full, files: ['rules/tests.md'], claudeMd: [] };
-    await installer.install(comments, target, { log });
+    await installer.install(
+      { ...full, files: ['rules/engineering-rules.md'], claudeMd: [] },
+      { ...agentTarget('omp', join(root, 'omp')), agentsDir: target.agentsDir },
+      { log },
+    );
     await installer.install(tests, target, { log });
+    await installer.install(comments, target, { log });
     const path = join(target.dir, 'AGENTS.md');
     const once = await readFile(path, 'utf8');
     await installer.install(tests, target, { log });

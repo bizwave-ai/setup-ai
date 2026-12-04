@@ -52,14 +52,16 @@ fi
 
 current_worktree_root="$(git rev-parse --show-toplevel)"
 
-# The repository name comes from the main worktree, not from the origin URL
-# nor from the current (possibly linked) worktree.
-main_record=""
-if ! IFS= read -r -d '' main_record < <(git worktree list --porcelain -z 2>/dev/null); then
-  IFS= read -r main_record < <(git worktree list --porcelain) || die "cannot determine main worktree"
+# Git's worktree list can report the metadata directory for a separate Git dir.
+main_worktree_root="$current_worktree_root"
+if [[ -f "$(git rev-parse --git-path commondir)" ]]; then
+  main_record=""
+  if ! IFS= read -r -d '' main_record < <(git worktree list --porcelain -z 2>/dev/null); then
+    IFS= read -r main_record < <(git worktree list --porcelain) || die "cannot determine main worktree"
+  fi
+  [[ "$main_record" == "worktree "* ]] || die "cannot determine main worktree"
+  main_worktree_root="${main_record#worktree }"
 fi
-[[ "$main_record" == "worktree "* ]] || die "cannot determine main worktree"
-main_worktree_root="${main_record#worktree }"
 repo_name="$(basename "$main_worktree_root")"
 
 worktree_name="$repo_name-${name//\//-}"

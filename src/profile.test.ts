@@ -136,9 +136,9 @@ describe('parseProfile', () => {
     expect(() => parseProfile('{"rules":["comments",1]}', path)).toThrow(
       `${path}: rules must be a list of strings`,
     );
-    expect(() => parseProfile('{"rules":["not-a-rule"]}', path)).toThrow(
-      `${path}: unknown rules not-a-rule; choose from `,
-    );
+    const unknownRule = () => parseProfile('{"rules":["not-a-rule"]}', path);
+    expect(unknownRule).toThrow(`${path}: unknown rules not-a-rule; choose from `);
+    expect(unknownRule).toThrow(/choose from (?=.*\bcomments\b)(?=.*\bplannotator\b)/);
   });
 
   it('rejects a header without an env variable', () => {

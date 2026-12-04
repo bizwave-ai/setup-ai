@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import {
   lstat,
@@ -11,6 +12,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as p from '@clack/prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CategoryId } from './catalog/types.ts';
@@ -19,7 +21,7 @@ import { BACKUP_SUFFIX, removeInstallBackups } from './fs.ts';
 import { parseProfile } from './profile.ts';
 import { type RunOptions, run } from './run.ts';
 import { CATEGORY_IDS, type PlannedItem, resolveItems, scopeChoices } from './selection.ts';
-import { findConfigDirs } from './target.ts';
+import { findConfigDirs, PAYLOAD_DIR } from './target.ts';
 
 vi.mock('@clack/prompts', () => ({
   intro: vi.fn(),
@@ -239,9 +241,51 @@ describe('run', () => {
       machine: small,
     });
     expect(planned.map(({ item }) => item.id)).toEqual(['engineering-rules', 'plan-first']);
-    const options = vi.mocked(p.multiselect).mock.calls.at(-3)?.[0];
-    expect(options?.options).toHaveLength(10);
+    const calls = vi.mocked(p.multiselect).mock.calls;
+    expect(calls.at(-3)?.[0].options).toHaveLength(10);
+    const child = calls.at(-2)?.[0];
+    expect(child?.initialValues).toEqual(['comments']);
+    expect(child?.options).toContainEqual(expect.objectContaining({ value: 'plan-first' }));
   });
+});
+
+it('lets an explicit empty rules flag override a profile in the CLI', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'setup-ai-cli-rules-'));
+  try {
+    const project = join(root, 'project');
+    const profile = join(root, 'profile.json');
+    await mkdir(project);
+    await writeFile(profile, JSON.stringify({ only: ['engineering-rules'], rules: ['comments'] }));
+    const args = [
+      fileURLToPath(new URL('./cli.ts', import.meta.url)),
+      '--yes',
+      '--dry-run',
+      '--config',
+      profile,
+    ];
+    const options = {
+      cwd: project,
+      encoding: 'utf8' as const,
+      env: {
+        ...process.env,
+        HOME: root,
+        CLAUDE_CONFIG_DIR: join(root, 'claude'),
+        CODEX_HOME: join(root, 'codex'),
+        PI_CODING_AGENT_DIR: join(root, 'omp'),
+      },
+    };
+
+    const configured = spawnSync(process.execPath, args, options);
+    const overridden = spawnSync(process.execPath, [...args, '--rules', ''], options);
+
+    expect(configured.status, configured.stderr).toBe(0);
+    expect(configured.stdout).toContain(join('rules', 'comments.md'));
+    expect(overridden.status, overridden.stderr).toBe(0);
+    expect(overridden.stdout).toContain('Nothing to set up.');
+    expect(overridden.stdout).not.toContain(join('rules', 'comments.md'));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 describe('run with a personal section', () => {
@@ -489,6 +533,7 @@ describe.skipIf(!supportsWorktrees)('worktree rule installation', () => {
   let home: string;
   let project: string;
   let command: string;
+  const oldCommand = '#!/usr/bin/env bash\n# Managed by setup-ai: wt\nexit 1\n';
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'setup-ai-wt-run-'));
@@ -570,6 +615,8 @@ describe.skipIf(!supportsWorktrees)('worktree rule installation', () => {
     expect(planned.some(({ commandCopy }) => commandCopy?.path === command)).toBe(true);
     expect(existsSync(command)).toBe(false);
     expect(existsSync(join(home, '.claude/CLAUDE.md'))).toBe(false);
+    expect(existsSync(join(home, '.codex/AGENTS.md'))).toBe(false);
+    expect(existsSync(join(home, '.omp/agent/AGENTS.md'))).toBe(false);
   });
 
   it('preserves a conflicting command and skips all worktree instructions', async () => {
@@ -584,6 +631,35 @@ describe.skipIf(!supportsWorktrees)('worktree rule installation', () => {
     }
     expect(process.exitCode).toBe(1);
     expect(p.log.error).toHaveBeenCalledWith(expect.stringContaining(command));
+  });
+
+  it('refuses a symlink even when it points to an older managed command', async () => {
+    const referent = join(root, 'old-wt');
+    await mkdir(dirname(command), { recursive: true });
+    await writeFile(referent, oldCommand);
+    await symlink(referent, command);
+
+    await install();
+
+    expect(process.exitCode).toBe(1);
+    expect((await lstat(command)).isSymbolicLink()).toBe(true);
+    expect(await readFile(referent, 'utf8')).toBe(oldCommand);
+    for (const file of ['.claude/CLAUDE.md', '.codex/AGENTS.md', '.omp/agent/AGENTS.md']) {
+      expect(existsSync(join(home, file))).toBe(false);
+    }
+  });
+
+  it('replaces an older managed command and leaves it executable', async () => {
+    await mkdir(dirname(command), { recursive: true });
+    await writeFile(command, oldCommand);
+
+    await install();
+
+    expect(await readFile(command)).toEqual(await readFile(new URL('bin/wt', PAYLOAD_DIR)));
+    expect((await lstat(command)).mode & 0o777).toBe(0o755);
+    expect(await readFile(join(home, '.claude/CLAUDE.md'), 'utf8')).toContain(
+      'setup-ai:git-worktrees',
+    );
   });
 });
 
@@ -884,11 +960,10 @@ describe('resolveItems', () => {
 });
 
 describe('scopeChoices', () => {
-  it('offers only categories with an item that supports both scopes', () => {
-    expect(scopeChoices({ categories: ['code-search', 'conveniences'] })).toEqual([
-      'code-search',
-      'conveniences',
-    ]);
+  it('offers categories with an item that supports both scopes on the selected platform', () => {
+    const selection = { categories: ['code-search', 'conveniences'] as const };
+    expect(scopeChoices(selection, 'linux')).toEqual(['code-search']);
+    expect(scopeChoices(selection, 'darwin')).toEqual(['code-search', 'conveniences']);
   });
 
   it('uses the selected leaves to decide whether scope matters', () => {

@@ -1,6 +1,15 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -181,6 +190,9 @@ describe.skipIf(!supported)('installed wt', () => {
     const legacyRepo = join(root, 'repo "legacy"');
     const clone = command('git', ['clone', remote, legacyRepo], root);
     expect(clone.status, clone.stderr).toBe(0);
+    const linked = join(root, 'linked');
+    const added = command('git', ['worktree', 'add', '-b', 'linked', linked], legacyRepo);
+    expect(added.status, added.stderr).toBe(0);
     const realGit = command('sh', ['-c', 'command -v git']).stdout.trim();
     const shim = join(root, 'bin', 'git');
     await writeFile(
@@ -195,7 +207,7 @@ exec "$REAL_GIT" "$@"
       { mode: 0o755 },
     );
 
-    const result = execute(['legacy'], legacyRepo, { REAL_GIT: realGit, LEGACY_REPO: legacyRepo });
+    const result = execute(['legacy'], linked, { REAL_GIT: realGit, LEGACY_REPO: legacyRepo });
 
     expect(result.status, result.stderr).toBe(0);
     expect(existsSync(join(root, 'repo "legacy"-legacy', 'tracked.txt'))).toBe(true);
@@ -208,6 +220,21 @@ exec "$REAL_GIT" "$@"
     expect(result.stdout).toContain('No package.json, skipping pnpm install');
     expect(existsSync(join(root, 'repo-empty/.zvec-grep'))).toBe(false);
     expect(existsSync(join(root, 'pnpm.log'))).toBe(false);
+  });
+
+  it.each([
+    { status: 'unconfigured', body: 'echo "index not configured"' },
+    { status: 'failed', body: 'exit 1' },
+  ])('does not copy an existing index when status is $status', async ({ body }) => {
+    await mkdir(join(repo, '.zvec-grep'));
+    await writeFile(join(repo, '.zvec-grep', 'index'), 'not usable\n');
+    await writeFile(join(root, 'bin', 'zg'), `#!/bin/sh\n${body}\n`);
+
+    const result = execute(['bad-index']);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(join(root, 'repo-bad-index', '.zvec-grep'))).toBe(false);
+    expect(result.stdout).toContain('not configured for this repository, skipped');
   });
 
   it('warns and completes when an index is configured but its guard is missing', async () => {
@@ -228,7 +255,7 @@ exec "$REAL_GIT" "$@"
   it.each([
     { args: '', expected: [] },
     { args: '--scope local', expected: ['--scope', 'local'] },
-  ])('rebuilds with index args \"$args\" and no embedding model', async ({ args, expected }) => {
+  ])('rebuilds with index args "$args" and no embedding model', async ({ args, expected }) => {
     const checkout = join(root, 'separate');
     const gitDir = join(root, 'metadata', 'separate.git');
     await mkdir(join(root, 'metadata'));
@@ -326,18 +353,31 @@ exec "$REAL_GIT" "$@"
     },
   );
 
-  it('fails safely for missing arguments, existing destinations, and remote failures', async () => {
-    const missing = execute([]);
+  it.each([
+    { name: 'missing', args: [] },
+    { name: 'empty', args: [''] },
+  ])('rejects a $name worktree name', ({ args }) => {
+    const missing = execute(args);
     expect(missing.status).not.toBe(0);
     expect(missing.stderr).toContain('usage:');
+  });
+
+  it('leaves an existing destination untouched', async () => {
     const destination = join(root, 'repo-taken');
     await mkdir(destination);
     await writeFile(join(destination, 'keep'), 'untouched');
+
     const taken = execute(['taken']);
+
     expect(taken.status).not.toBe(0);
     expect(await readFile(join(destination, 'keep'), 'utf8')).toBe('untouched');
+  });
+
+  it('leaves no worktree when the remote query fails', () => {
     git('remote', 'set-url', 'origin', join(root, 'missing.git'));
+
     const failed = execute(['unreachable']);
+
     expect(failed.status).not.toBe(0);
     expect(failed.stderr).toContain('failed to query remote');
     expect(existsSync(join(root, 'repo-unreachable'))).toBe(false);

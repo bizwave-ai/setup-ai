@@ -26,7 +26,9 @@ export function upsertSections(doc: string, sections: readonly Section[]): strin
     const text =
       typeof body === 'string'
         ? body
-        : body(start !== -1 && stop !== -1 ? next.slice(start + begin(id).length, stop) : undefined);
+        : body(
+            start !== -1 && stop !== -1 ? next.slice(start + begin(id).length, stop) : undefined,
+          );
     const block = `${begin(id)}\n${text.trim()}\n${end(id)}`;
     if (start !== -1 && stop !== -1) {
       next = next.slice(0, start) + block + next.slice(stop + end(id).length);

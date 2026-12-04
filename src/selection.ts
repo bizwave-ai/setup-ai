@@ -59,7 +59,9 @@ export function scopeChoices(
 ): CategoryId[] {
   const items = selectedCatalog(selection);
   return selection.categories.filter((id) =>
-    items.some((item) => item.category === id && item.scopes.length > 1 && supports(item, platform)),
+    items.some(
+      (item) => item.category === id && item.scopes.length > 1 && supports(item, platform),
+    ),
   );
 }
 
