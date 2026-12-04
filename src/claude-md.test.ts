@@ -25,9 +25,10 @@ describe('upsertSections', () => {
   });
 
   it('appends after the user text and leaves it as it was', () => {
-    const doc = upsertSections('# My rules\n\nBe kind.\n\n\n', [pnpm]);
+    const userText = '# My rules\n\nBe kind.  \n\n\n';
+    const doc = upsertSections(userText, [pnpm]);
 
-    expect(doc.startsWith('# My rules\n\nBe kind.\n\n<!-- setup-ai:pnpm -->')).toBe(true);
+    expect(doc.startsWith(`${userText}<!-- setup-ai:pnpm -->`)).toBe(true);
   });
 
   it('replaces a section in place and keeps the others and the user text around it', () => {
@@ -48,6 +49,21 @@ describe('upsertSections', () => {
 
     expect(doc.startsWith('<!-- setup-ai:pnpm -->\nold\n\n')).toBe(true);
     expect(doc.endsWith('- use pnpm\n<!-- /setup-ai:pnpm -->\n')).toBe(true);
+  });
+
+  it('merges with only the previous managed section body', () => {
+    const doc = `${upsertSections('before\n', [pnpm, commits])}after\n`;
+    const next = upsertSections(doc, [
+      {
+        id: 'pnpm',
+        body: (previous) => `${previous?.trim()}\n- updated`,
+      },
+    ]);
+
+    expect(next).toContain('- use pnpm\n- updated\n<!-- /setup-ai:pnpm -->');
+    expect(next).toContain('<!-- setup-ai:commits -->\n## Commits');
+    expect(next.startsWith('before\n')).toBe(true);
+    expect(next.endsWith('after\n')).toBe(true);
   });
 
   it('changes nothing the second time', () => {

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { ALL_AGENTS } from './catalog/catalog.ts';
+import { ALL_AGENTS, RULE_IDS } from './catalog/catalog.ts';
 import type {
   Agent,
   CategoryId,
@@ -15,6 +15,7 @@ import { CATEGORY_IDS, isCategoryId } from './selection.ts';
 /** A user's own selections and items, kept outside this repo. */
 export interface Profile {
   only?: CategoryId[];
+  rules?: string[];
   global?: CategoryId[];
   instances?: string[];
   embedding?: string;
@@ -23,6 +24,7 @@ export interface Profile {
 
 interface ProfileFile {
   only?: unknown;
+  rules?: unknown;
   global?: unknown;
   instances?: unknown;
   embedding?: unknown;
@@ -162,8 +164,15 @@ export function parseProfile(raw: string, path: string): Profile {
     };
   });
 
+  const rules = strings(path, 'rules', data.rules);
+  const unknown = rules?.filter((id) => !RULE_IDS.includes(id)) ?? [];
+  if (unknown.length > 0) {
+    fail(path, `unknown rules ${unknown.join(', ')}; choose from ${RULE_IDS.join(', ')}`);
+  }
+
   return {
     only: categories(path, 'only', data.only),
+    rules,
     global: categories(path, 'global', data.global),
     instances: strings(path, 'instances', data.instances),
     embedding: text(path, 'embedding', data.embedding),
