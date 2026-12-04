@@ -88,7 +88,7 @@ describe.skipIf(!supported)('installed wt', () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  it('creates a sibling from a subdirectory, copies local seeds and index, and installs dependencies', async () => {
+  it('creates a sibling from a subdirectory, copies local seeds and index, and installs on opt-in', async () => {
     await mkdir(join(repo, '.claude'), { recursive: true });
     await mkdir(join(repo, '.zvec-grep'));
     await mkdir(join(repo, 'nested'));
@@ -101,7 +101,7 @@ describe.skipIf(!supported)('installed wt', () => {
     git('commit', '-m', 'add package');
     git('push');
 
-    const result = execute(['feature-login'], join(repo, 'nested'));
+    const result = execute(['feature-login'], join(repo, 'nested'), { WT_INSTALL: '1' });
     expect(result.status, result.stderr).toBe(0);
     const sibling = join(root, 'repo-feature-login');
     expect(command('git', ['branch', '--show-current'], sibling).stdout.trim()).toBe(
@@ -121,6 +121,19 @@ describe.skipIf(!supported)('installed wt', () => {
       );
     }
     expect(await readFile(join(root, 'pnpm.log'), 'utf8')).toBe(`${sibling}|install\n`);
+  });
+
+  it('skips dependency installation without opt-in even when a manifest exists', async () => {
+    await writeFile(join(repo, 'package.json'), '{}\n');
+    git('add', 'package.json');
+    git('commit', '-m', 'add package');
+    git('push');
+
+    const result = execute(['review']);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('Skipping pnpm install');
+    expect(existsSync(join(root, 'pnpm.log'))).toBe(false);
   });
 
   it('flattens directory names but keeps slash-containing branches intact', () => {

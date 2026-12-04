@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Managed by setup-ai: wt
 #
-# wt creates a sibling worktree, copies available local files and index
-# data, runs pnpm install when package.json exists, and rebuilds the index
-# when none can be copied and a configured, executable guard is available.
+# wt creates a sibling worktree, copies available local files and index data,
+# and can rebuild the index with a configured, executable guard.
 #
 # Usage:
 #   wt <name> [branch-name]
+#   WT_INSTALL=1 wt <name> [branch-name]  # install dependencies on a trusted branch
 #
 #   <name>         Short name of the new worktree. The directory is created
 #                  as a sibling of the repository root, named
@@ -169,11 +169,13 @@ else
   echo "    - not configured for this repository, skipped"
 fi
 
-if [[ -f "$worktree_path/package.json" ]]; then
+if [[ ! -f "$worktree_path/package.json" ]]; then
+  echo "==> No package.json, skipping pnpm install"
+elif [[ "${WT_INSTALL:-}" != 1 ]]; then
+  echo "==> Skipping pnpm install; set WT_INSTALL=1 when creating a trusted worktree"
+else
   echo "==> Running pnpm install"
   ( cd "$worktree_path" && pnpm install )
-else
-  echo "==> No package.json, skipping pnpm install"
 fi
 
 echo "==> Done: $worktree_path"

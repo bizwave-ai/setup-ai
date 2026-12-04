@@ -44,6 +44,8 @@ and Context & tool use. Context & tool use, Output style and Event logger start 
 **Git worktrees (wt)** is selected by default on Linux and macOS. The command goes in
 `~/.local/bin` even when its rule is project-scoped. To invoke it as `wt`, put
 `~/.local/bin` on `PATH`; setup does not change your shell settings.
+Use `WT_INSTALL=1 wt <name> [branch-name]` to install dependencies on a trusted branch
+with a `package.json`. By default, creating a worktree does not run `pnpm install`.
 
 ### 2. What goes global
 
