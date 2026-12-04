@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -40,7 +40,7 @@ describe.skipIf(!supported)('installed wt', () => {
   }
 
   beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), 'setup-ai-wt-'));
+    root = await realpath(await mkdtemp(join(tmpdir(), 'setup-ai-wt-')));
     home = join(root, 'home');
     repo = join(root, 'repo');
     remote = join(root, 'remote.git');
@@ -160,18 +160,45 @@ describe.skipIf(!supported)('installed wt', () => {
     ).toBe('local-branch');
   });
 
-  it('uses the overridden base ref for a new branch', async () => {
+  it('uses the overridden base ref with a single-branch fetch refspec', async () => {
     git('checkout', '-b', 'develop');
     await writeFile(join(repo, 'develop.txt'), 'develop\n');
     git('add', 'develop.txt');
     git('commit', '-m', 'develop');
+    const baseCommit = git('rev-parse', 'HEAD');
     git('push', 'origin', 'develop');
     git('checkout', 'main');
+    git('config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main');
+    git('update-ref', '-d', 'refs/remotes/origin/develop');
     const result = execute(['base-check'], repo, { WT_BASE: 'origin/develop' });
     expect(result.status, result.stderr).toBe(0);
     expect(command('git', ['rev-parse', 'HEAD'], join(root, 'repo-base-check')).stdout.trim()).toBe(
-      git('rev-parse', 'origin/develop'),
+      baseCommit,
     );
+  });
+
+  it('uses legacy porcelain output when Git lacks NUL-delimited records', async () => {
+    const legacyRepo = join(root, 'repo "legacy"');
+    const clone = command('git', ['clone', remote, legacyRepo], root);
+    expect(clone.status, clone.stderr).toBe(0);
+    const realGit = command('sh', ['-c', 'command -v git']).stdout.trim();
+    const shim = join(root, 'bin', 'git');
+    await writeFile(
+      shim,
+      `#!/bin/sh
+case "$*" in
+  'worktree list --porcelain -z') exit 129 ;;
+  'worktree list --porcelain') printf 'worktree %s\\n\\n' "$LEGACY_REPO"; exit ;;
+esac
+exec "$REAL_GIT" "$@"
+`,
+      { mode: 0o755 },
+    );
+
+    const result = execute(['legacy'], legacyRepo, { REAL_GIT: realGit, LEGACY_REPO: legacyRepo });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(join(root, 'repo "legacy"-legacy', 'tracked.txt'))).toBe(true);
   });
 
   it('skips missing seeds, index, and dependencies', () => {
@@ -196,6 +223,39 @@ describe.skipIf(!supported)('installed wt', () => {
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain('index-guard.sh was not found');
     expect(existsSync(join(root, 'repo-no-guard'))).toBe(true);
+  });
+
+  it.each([
+    { args: '', expected: [] },
+    { args: '--scope local', expected: ['--scope', 'local'] },
+  ])('rebuilds with index args \"$args\" and no embedding model', async ({ args, expected }) => {
+    const checkout = join(root, 'separate');
+    const gitDir = join(root, 'metadata', 'separate.git');
+    await mkdir(join(root, 'metadata'));
+    const clone = command('git', ['clone', '--separate-git-dir', gitDir, remote, checkout], root);
+    expect(clone.status, clone.stderr).toBe(0);
+    await writeFile(
+      join(home, '.claude.json'),
+      JSON.stringify({
+        projects: {
+          [checkout]: { mcpServers: { zvec_grep: { env: { ZG_INDEX_ARGS: args } } } },
+        },
+      }),
+    );
+    const guard = join(root, 'index-guard');
+    const record = join(root, 'guard-args');
+    await writeFile(guard, '#!/bin/sh\nprintf "%s\\n" "$@" > "$GUARD_RECORD"\n', { mode: 0o755 });
+
+    const result = execute(['index'], checkout, { WT_INDEX_GUARD: guard, GUARD_RECORD: record });
+
+    expect(result.status, result.stderr).toBe(0);
+    await vi.waitFor(async () => {
+      expect((await readFile(record, 'utf8')).split('\n')).toEqual([
+        join(root, 'separate-index'),
+        ...expected,
+        '',
+      ]);
+    });
   });
 
   it.each(['symlinked parent', 'tracked destination'] as const)(

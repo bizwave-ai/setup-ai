@@ -55,9 +55,12 @@ current_worktree_root="$(git rev-parse --show-toplevel)"
 # The repository name comes from the main worktree, not from the origin URL
 # nor from the current (possibly linked) worktree.
 main_record=""
-IFS= read -r -d '' main_record < <(git worktree list --porcelain -z) || true
+if ! IFS= read -r -d '' main_record < <(git worktree list --porcelain -z 2>/dev/null); then
+  IFS= read -r main_record < <(git worktree list --porcelain) || die "cannot determine main worktree"
+fi
 [[ "$main_record" == "worktree "* ]] || die "cannot determine main worktree"
-repo_name="$(basename "${main_record#worktree }")"
+main_worktree_root="${main_record#worktree }"
+repo_name="$(basename "$main_worktree_root")"
 
 worktree_name="$repo_name-${name//\//-}"
 worktree_path="$(dirname "$current_worktree_root")/$worktree_name"
@@ -88,7 +91,7 @@ else
     git worktree add --track -b "$branch_name" "$worktree_path" "$remote/$branch_name"
   else
     echo "==> Fetching $BASE_REF"
-    git fetch "$remote" "${BASE_REF#*/}" --quiet \
+    git fetch --quiet -- "$remote" "refs/heads/${BASE_REF#*/}:refs/remotes/$BASE_REF" \
       || die "failed to fetch $BASE_REF"
     git rev-parse --verify --quiet "$BASE_REF" >/dev/null \
       || die "base ref not found: $BASE_REF"
@@ -122,11 +125,10 @@ done
 # The zvec_grep MCP server is registered at local scope, which Claude Code
 # keys on the main checkout in each config dir (one per ccs instance).
 configured_index_options() {
-  local main_root config
-  main_root="$(dirname "$(git -C "$current_worktree_root" rev-parse --path-format=absolute --git-common-dir)")"
+  local config
   for config in ${CLAUDE_CONFIG_DIR:+"$CLAUDE_CONFIG_DIR/.claude.json"} "$HOME"/.ccs/instances/*/.claude.json "$HOME/.claude.json"; do
     [[ -f "$config" ]] || continue
-    jq -er --arg p "$main_root" \
+    jq -er --arg p "$main_worktree_root" \
       '.projects[$p].mcpServers.zvec_grep // empty | .env // {} | [.ZVEC_GREP_EMBEDDING // "", .ZG_INDEX_ARGS // ""] | @tsv' \
       "$config" 2>/dev/null && return 0
   done
@@ -150,18 +152,19 @@ if [[ -d "$current_worktree_root/.zvec-grep" ]] \
     || cp -R "$current_worktree_root/.zvec-grep" "$worktree_path/.zvec-grep"
   echo "    + .zvec-grep (copied)"
 elif index_options="$(configured_index_options)"; then
-  IFS=$'\t' read -r index_model index_args <<<"$index_options"
+  index_model="${index_options%%$'\t'*}"
+  index_args="${index_options#*$'\t'}"
   guard="$(find_index_guard)"
   if [[ ! -x "$guard" ]]; then
     echo "    ! configured, but the code-index plugin's index-guard.sh was not found; run /code-index:setup rebuild in the worktree"
   else
     tmp_dir="${TMPDIR:-/tmp}"
     log="${tmp_dir%/}/zg-index-$worktree_name-$(date +%Y%m%d-%H%M%S).log"
-    build_args=()
+    build_args=("$worktree_path")
     [[ -n "$index_model" ]] && build_args+=(--embedding "$index_model")
     # shellcheck disable=SC2206 # ZG_INDEX_ARGS is a space-separated option list
     [[ -n "$index_args" ]] && build_args+=($index_args)
-    ZG_INDEX_LOG="$log" nohup "$guard" "$worktree_path" "${build_args[@]}" >/dev/null 2>&1 &
+    ZG_INDEX_LOG="$log" nohup "$guard" "${build_args[@]}" >/dev/null 2>&1 &
     disown
     echo "    + building in the background (${index_model:-default model}), log: $log"
   fi

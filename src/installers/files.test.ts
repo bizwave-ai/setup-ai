@@ -161,10 +161,12 @@ describe('FileInstaller', () => {
     await installer.install(tests, target, { log });
 
     expect(await readFile(path, 'utf8')).toBe(once);
-    expect(once.match(/rules\/comments\.md`/g)).toHaveLength(1);
-    expect(once.match(/rules\/tests\.md`/g)).toHaveLength(1);
-    expect(once).not.toContain('rules/engineering-rules.md');
-    expect(once.indexOf('rules/comments.md')).toBeLessThan(once.indexOf('rules/tests.md'));
+    const commentsPath = `\`${join(target.agentsDir, 'rules', 'comments.md')}\``;
+    const testsPath = `\`${join(target.agentsDir, 'rules', 'tests.md')}\``;
+    expect(once.split(commentsPath)).toHaveLength(2);
+    expect(once.split(testsPath)).toHaveLength(2);
+    expect(once).not.toContain(`\`${join(target.agentsDir, 'rules', 'engineering-rules.md')}\``);
+    expect(once.indexOf(commentsPath)).toBeLessThan(once.indexOf(testsPath));
   });
 
   it('gives oh-my-pi the hook adapter, its list of Claude hooks and the rules it loads itself', () => {
