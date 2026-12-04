@@ -198,7 +198,7 @@ export const RULE_CHOICES: readonly RuleChoice[] = [
   standaloneRule(toolCallHygiene),
 ];
 
-export const RULE_IDS = RULE_CHOICES.map(({ id }) => id);
+export const RULE_IDS: readonly string[] = RULE_CHOICES.map(({ id }) => id);
 
 function ruleFiles(choices: readonly RuleChoice[]): Pick<FilesItem, 'files' | 'claudeMd'> {
   return {
