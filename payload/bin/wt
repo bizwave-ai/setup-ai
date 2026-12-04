@@ -128,20 +128,38 @@ configured_index_options() {
   local config
   for config in ${CLAUDE_CONFIG_DIR:+"$CLAUDE_CONFIG_DIR/.claude.json"} "$HOME"/.ccs/instances/*/.claude.json "$HOME/.claude.json"; do
     [[ -f "$config" ]] || continue
-    jq -er --arg p "$main_worktree_root" \
+    if index_options="$(jq -er --arg p "$main_worktree_root" \
       '.projects[$p].mcpServers.zvec_grep // empty | .env // {} | [.ZVEC_GREP_EMBEDDING // "", .ZG_INDEX_ARGS // ""] | @tsv' \
-      "$config" 2>/dev/null && return 0
+      "$config" 2>/dev/null)"; then
+      if [[ "$config" == "$HOME/.claude.json" && "$HOME" != "${CLAUDE_CONFIG_DIR:-}" ]]; then
+        index_config_dir="$HOME/.claude"
+      else
+        index_config_dir="$(dirname "$config")"
+      fi
+      return 0
+    fi
   done
   return 1
 }
 
-find_index_guard() {
-  [[ -n "${WT_INDEX_GUARD:-}" ]] && { echo "$WT_INDEX_GUARD"; return; }
+latest_index_guard() {
   # No installed guard is a normal case; keep it non-fatal under pipefail.
   # shellcheck disable=SC2012 # paths with tabs or newlines are unsupported
-  ls -d "$HOME"/.ccs/instances/*/plugins/cache/cc-toolkit/code-index/*/scripts/index-guard.sh \
-        "$HOME"/.claude/plugins/cache/cc-toolkit/code-index/*/scripts/index-guard.sh 2>/dev/null \
+  ls -d "$@" 2>/dev/null \
     | awk -F/ '{ print $(NF-2) "\t" $0 }' | sort -t$'\t' -k1,1V | tail -1 | cut -f2 || true
+}
+
+find_index_guard() {
+  [[ -n "${WT_INDEX_GUARD:-}" ]] && { echo "$WT_INDEX_GUARD"; return; }
+  local preferred
+  preferred="$(latest_index_guard "$1"/plugins/cache/cc-toolkit/code-index/*/scripts/index-guard.sh)"
+  if [[ -x "$preferred" ]]; then
+    printf '%s\n' "$preferred"
+  else
+    latest_index_guard \
+      "$HOME"/.ccs/instances/*/plugins/cache/cc-toolkit/code-index/*/scripts/index-guard.sh \
+      "$HOME"/.claude/plugins/cache/cc-toolkit/code-index/*/scripts/index-guard.sh
+  fi
 }
 
 echo "==> zvec-grep index"
@@ -152,10 +170,10 @@ if [[ -d "$current_worktree_root/.zvec-grep" ]] \
   cp -cR "$current_worktree_root/.zvec-grep" "$worktree_path/.zvec-grep" 2>/dev/null \
     || cp -R "$current_worktree_root/.zvec-grep" "$worktree_path/.zvec-grep"
   echo "    + .zvec-grep (copied)"
-elif index_options="$(configured_index_options)"; then
+elif configured_index_options; then
   index_model="${index_options%%$'\t'*}"
   index_args="${index_options#*$'\t'}"
-  guard="$(find_index_guard)"
+  guard="$(find_index_guard "$index_config_dir")"
   if [[ ! -x "$guard" ]]; then
     echo "    ! configured, but the code-index plugin's index-guard.sh was not found; run /code-index:setup rebuild in the worktree"
   else

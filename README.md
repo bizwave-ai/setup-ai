@@ -103,8 +103,9 @@ indexing time for every repo.
 The CLI shows the plan. For each item it lists the target (`global: default`,
 `global: work`, `project`) and each change, such as
 `add to ~/.claude/CLAUDE.md: plan-first` or
-`register MCP server firecrawl with $FIRECRAWL_API_KEY`. Under the plan it lists the
-items this OS skips and the items Codex or oh-my-pi do not get.
+`register MCP server firecrawl with $FIRECRAWL_API_KEY`. Platform skips are shown
+before the plan, even when there is nothing to install. Under the plan the CLI lists
+items Codex or oh-my-pi do not get.
 
 Confirm to install. Items install one at a time. If one fails, the rest still install,
 and the CLI lists the failures at the end. If you press Ctrl+C, files already written

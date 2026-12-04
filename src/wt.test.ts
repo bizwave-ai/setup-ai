@@ -258,6 +258,38 @@ exec "$REAL_GIT" "$@"
     });
   });
 
+  it('finds the index guard in the config directory that supplies the MCP entry', async () => {
+    const config = join(root, 'custom Claude');
+    const cache = join(config, 'plugins/cache/cc-toolkit/code-index/1.2.3/scripts');
+    await mkdir(cache, { recursive: true });
+    await writeFile(
+      join(config, '.claude.json'),
+      JSON.stringify({
+        projects: {
+          [repo]: { mcpServers: { zvec_grep: { env: { ZVEC_GREP_EMBEDDING: 'test-model' } } } },
+        },
+      }),
+    );
+    const record = join(root, 'custom-guard-args');
+    await writeFile(
+      join(cache, 'index-guard.sh'),
+      '#!/bin/sh\nprintf "%s\\n" "$@" > "$GUARD_RECORD"\n',
+      { mode: 0o755 },
+    );
+
+    const result = execute(['custom-guard'], repo, {
+      CLAUDE_CONFIG_DIR: config,
+      GUARD_RECORD: record,
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    await vi.waitFor(async () => {
+      expect(await readFile(record, 'utf8')).toBe(
+        `${join(root, 'repo-custom-guard')}\n--embedding\ntest-model\n`,
+      );
+    });
+  });
+
   it.each(['symlinked parent', 'tracked destination'] as const)(
     'refuses a %s before copying local seeds',
     async (conflict) => {
