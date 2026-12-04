@@ -15,8 +15,8 @@
 #                  feat/; a <name> containing a slash is used as the full
 #                  branch name. An existing local branch is used as-is; a
 #                  branch that exists only on the remote is checked out
-#                  tracking it; new branches use WT_BASE (default:
-#                  origin/main).
+#                  tracking it. New branches start from origin's default
+#                  branch, unless WT_BASE names another remote/branch.
 #
 # Example (run from anywhere inside a repo at ~/code/app):
 #   wt feature-login            -> ~/code/app-feature-login  on branch feat/feature-login
@@ -24,9 +24,6 @@
 #   wt review pr-42             -> ~/code/app-review         on branch pr-42
 
 set -euo pipefail
-
-# Branch the worktree is cut from. Override per-call: WT_BASE=origin/develop wt ...
-BASE_REF="${WT_BASE:-origin/main}"
 
 LOCAL_FILES=(
   "CLAUDE.local.md"
@@ -72,7 +69,10 @@ worktree_path="$(dirname "$current_worktree_root")/$worktree_name"
 create_worktree() {
   local worktree_path="$1" branch_name="$2"
   # Existing branches are looked up on the same remote as the base.
-  local remote="${BASE_REF%%/*}" remote_rc=0
+  local base_ref="${WT_BASE:-}" remote=origin remote_rc=0
+  if [[ -n "$base_ref" ]]; then
+    remote="${base_ref%%/*}"
+  fi
 
   if git show-ref --verify --quiet "refs/heads/$branch_name"; then
     echo "==> Creating worktree $worktree_path (existing local branch: $branch_name)"
@@ -92,16 +92,31 @@ create_worktree() {
       echo "==> Creating worktree $worktree_path (tracking $remote/$branch_name)"
       git worktree add --track -b "$branch_name" "$worktree_path" "$remote/$branch_name"
     else
-      echo "==> Fetching $BASE_REF"
-      git fetch --quiet -- "$remote" "refs/heads/${BASE_REF#*/}:refs/remotes/$BASE_REF" \
-        || die "failed to fetch $BASE_REF"
-      git rev-parse --verify --quiet "$BASE_REF" >/dev/null \
-        || die "base ref not found: $BASE_REF"
+      if [[ -z "$base_ref" ]]; then
+        base_ref="$(default_base_ref "$remote")"
+      fi
+      echo "==> Fetching $base_ref"
+      git fetch --quiet -- "$remote" "refs/heads/${base_ref#*/}:refs/remotes/$base_ref" \
+        || die "failed to fetch $base_ref"
+      git rev-parse --verify --quiet "$base_ref" >/dev/null \
+        || die "base ref not found: $base_ref"
 
-      echo "==> Creating worktree $worktree_path (new branch: $branch_name from $BASE_REF)"
-      git worktree add -b "$branch_name" "$worktree_path" "$BASE_REF"
+      echo "==> Creating worktree $worktree_path (new branch: $branch_name from $base_ref)"
+      git worktree add -b "$branch_name" "$worktree_path" "$base_ref"
     fi
   fi
+}
+
+default_base_ref() {
+  local remote="$1" head target ref
+  head="$(git ls-remote --symref "$remote" HEAD)" || die "failed to query remote $remote"
+  while IFS=$'\t' read -r target ref; do
+    if [[ "$ref" == HEAD && "$target" == 'ref: refs/heads/'* ]]; then
+      printf '%s/%s\n' "$remote" "${target#ref: refs/heads/}"
+      return
+    fi
+  done <<<"$head"
+  die "cannot determine default branch for $remote; set WT_BASE=<remote>/<branch>"
 }
 
 copy_local_files() {

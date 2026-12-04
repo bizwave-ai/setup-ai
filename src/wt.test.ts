@@ -169,6 +169,25 @@ describe.skipIf(!supported)('installed wt', () => {
     ).toBe('local-branch');
   });
 
+  it('uses the remote default branch even when origin/HEAD still points to main', async () => {
+    git('checkout', '-b', 'stable');
+    await writeFile(join(repo, 'stable.txt'), 'stable\n');
+    git('add', 'stable.txt');
+    git('commit', '-m', 'stable');
+    const baseCommit = git('rev-parse', 'HEAD');
+    git('push', 'origin', 'stable');
+    git('checkout', 'main');
+    git('--git-dir', remote, 'symbolic-ref', 'HEAD', 'refs/heads/stable');
+    git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+
+    const result = execute(['default-base']);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(
+      command('git', ['rev-parse', 'HEAD'], join(root, 'repo-default-base')).stdout.trim(),
+    ).toBe(baseCommit);
+  });
+
   it('uses the overridden base ref with a single-branch fetch refspec', async () => {
     git('checkout', '-b', 'develop');
     await writeFile(join(repo, 'develop.txt'), 'develop\n');
