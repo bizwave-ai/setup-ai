@@ -166,11 +166,10 @@ for (const group of RULE_GROUPS) {
 const labelOf = (id: CategoryId) => CATEGORIES.find((c) => c.id === id)?.label ?? id;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-async function ask(
-  selection: Selection,
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-): Promise<Selection> {
+async function askRuleSelection({
+  categories: initialCategories,
+  rules: initialRules,
+}: Selection): Promise<Pick<Selection, 'categories' | 'rules'>> {
   const top = CATEGORIES.flatMap<{ value: CategoryId; label: string; hint?: string }>(
     ({ id, label, hint }) => {
       const group = GROUP_BY_CATEGORY.get(id);
@@ -178,21 +177,21 @@ async function ask(
       return group.categories[0] === id ? [{ value: id, label: group.label }] : [];
     },
   );
-  const initial = new Set(
-    selection.categories.map((id) => GROUP_BY_CATEGORY.get(id)?.categories[0] ?? id),
+  const initialGroupKeys = new Set(
+    initialCategories.map((id) => GROUP_BY_CATEGORY.get(id)?.categories[0] ?? id),
   );
-  const chosen = answered(
+  const selectedGroupKeys = answered(
     await p.multiselect<CategoryId>({
       message: 'What should be set up? Unchecked categories are not installed.',
       options: top,
-      initialValues: [...initial],
+      initialValues: [...initialGroupKeys],
       required: true,
     }),
   );
 
   const categories = new Set<CategoryId>();
   const rules: string[] = [];
-  for (const id of chosen) {
+  for (const id of selectedGroupKeys) {
     const group = GROUP_BY_CATEGORY.get(id);
     if (!group) {
       categories.add(id);
@@ -206,8 +205,8 @@ async function ask(
         initialValues: leaves
           .filter(
             (rule) =>
-              (!initial.has(id) || selection.categories.includes(rule.category)) &&
-              (selection.rules?.includes(rule.id) ?? true),
+              (!initialGroupKeys.has(id) || initialCategories.includes(rule.category)) &&
+              (initialRules?.includes(rule.id) ?? true),
           )
           .map((rule) => rule.id),
         required: false,
@@ -220,7 +219,15 @@ async function ask(
     }
   }
 
-  const narrowed = { ...selection, categories: [...categories], rules };
+  return { categories: [...categories], rules };
+}
+
+async function ask(
+  selection: Selection,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): Promise<Selection> {
+  const narrowed = { ...selection, ...(await askRuleSelection(selection)) };
   const choices = scopeChoices(narrowed, platform);
   const globally =
     choices.length === 0

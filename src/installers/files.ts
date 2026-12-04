@@ -98,29 +98,36 @@ async function rulesIndex(item: FilesItem, agentsDir: string, id: string): Promi
   );
   const order =
     fullItem?.kind === 'files' ? fullItem.files.filter(isRule) : item.files.filter(isRule);
-  const intro = 'These rules live outside this file. Read each one before the work it names:';
   return {
     id,
-    body: (previous) => {
-      const entries = new Map<string, string>();
-      for (const line of previous?.split('\n') ?? []) {
-        const path = /^- `([^`]+)`/.exec(line)?.[1];
-        if (path) entries.set(path, line);
-      }
-      for (const [path, line] of selected) entries.set(path, line);
-      const lines: string[] = [];
-      for (const rule of order) {
-        const path = join(agentsDir, rule);
-        const line = entries.get(path);
-        if (line) {
-          lines.push(line);
-          entries.delete(path);
-        }
-      }
-      lines.push(...entries.values());
-      return `## Rules for the files you edit\n\n${intro}\n\n${lines.join('\n')}`;
-    },
+    body: (previous) => mergeRuleIndex(previous, selected, order, agentsDir),
   };
+}
+
+function mergeRuleIndex(
+  previous: string | undefined,
+  selected: readonly (readonly [path: string, line: string])[],
+  order: readonly string[],
+  agentsDir: string,
+): string {
+  const entries = new Map<string, string>();
+  for (const line of previous?.split('\n') ?? []) {
+    const path = /^- `([^`]+)`/.exec(line)?.[1];
+    if (path) entries.set(path, line);
+  }
+  for (const [path, line] of selected) entries.set(path, line);
+  const lines: string[] = [];
+  for (const rule of order) {
+    const path = join(agentsDir, rule);
+    const line = entries.get(path);
+    if (line) {
+      lines.push(line);
+      entries.delete(path);
+    }
+  }
+  lines.push(...entries.values());
+  const intro = 'These rules live outside this file. Read each one before the work it names:';
+  return `## Rules for the files you edit\n\n${intro}\n\n${lines.join('\n')}`;
 }
 
 function sectionIds(item: FilesItem, target: Target): string[] {

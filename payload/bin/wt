@@ -67,65 +67,70 @@ worktree_path="$(dirname "$current_worktree_root")/$worktree_name"
 
 [[ -e "$worktree_path" ]] && die "path already exists: $worktree_path"
 
-# BASE_REF is "<remote>/<branch>"; existing branches are looked up on that remote.
-remote="${BASE_REF%%/*}"
+create_worktree() {
+  local worktree_path="$1" branch_name="$2"
+  # Existing branches are looked up on the same remote as the base.
+  local remote="${BASE_REF%%/*}" remote_rc=0
 
-if git show-ref --verify --quiet "refs/heads/$branch_name"; then
-  echo "==> Creating worktree $worktree_path (existing local branch: $branch_name)"
-  git worktree add "$worktree_path" "$branch_name"
-else
-  remote_rc=0
-  git ls-remote --exit-code --heads "$remote" "refs/heads/$branch_name" >/dev/null \
-    || remote_rc=$?
-  # 2 means "no matching ref"; anything else is a real failure (e.g. network),
-  # which must not silently fall through to creating a duplicate branch.
-  [[ $remote_rc -eq 0 || $remote_rc -eq 2 ]] \
-    || die "failed to query remote $remote"
-
-  if [[ $remote_rc -eq 0 ]]; then
-    echo "==> Fetching $remote/$branch_name"
-    git fetch "$remote" "+refs/heads/$branch_name:refs/remotes/$remote/$branch_name" --quiet \
-      || die "failed to fetch $remote/$branch_name"
-
-    echo "==> Creating worktree $worktree_path (tracking $remote/$branch_name)"
-    git worktree add --track -b "$branch_name" "$worktree_path" "$remote/$branch_name"
+  if git show-ref --verify --quiet "refs/heads/$branch_name"; then
+    echo "==> Creating worktree $worktree_path (existing local branch: $branch_name)"
+    git worktree add "$worktree_path" "$branch_name"
   else
-    echo "==> Fetching $BASE_REF"
-    git fetch --quiet -- "$remote" "refs/heads/${BASE_REF#*/}:refs/remotes/$BASE_REF" \
-      || die "failed to fetch $BASE_REF"
-    git rev-parse --verify --quiet "$BASE_REF" >/dev/null \
-      || die "base ref not found: $BASE_REF"
+    git ls-remote --exit-code --heads "$remote" "refs/heads/$branch_name" >/dev/null \
+      || remote_rc=$?
+    # 2 means "no matching ref"; other errors must not create a duplicate branch.
+    [[ $remote_rc -eq 0 || $remote_rc -eq 2 ]] \
+      || die "failed to query remote $remote"
 
-    echo "==> Creating worktree $worktree_path (new branch: $branch_name from $BASE_REF)"
-    git worktree add -b "$branch_name" "$worktree_path" "$BASE_REF"
+    if [[ $remote_rc -eq 0 ]]; then
+      echo "==> Fetching $remote/$branch_name"
+      git fetch "$remote" "+refs/heads/$branch_name:refs/remotes/$remote/$branch_name" --quiet \
+        || die "failed to fetch $remote/$branch_name"
+
+      echo "==> Creating worktree $worktree_path (tracking $remote/$branch_name)"
+      git worktree add --track -b "$branch_name" "$worktree_path" "$remote/$branch_name"
+    else
+      echo "==> Fetching $BASE_REF"
+      git fetch --quiet -- "$remote" "refs/heads/${BASE_REF#*/}:refs/remotes/$BASE_REF" \
+        || die "failed to fetch $BASE_REF"
+      git rev-parse --verify --quiet "$BASE_REF" >/dev/null \
+        || die "base ref not found: $BASE_REF"
+
+      echo "==> Creating worktree $worktree_path (new branch: $branch_name from $BASE_REF)"
+      git worktree add -b "$branch_name" "$worktree_path" "$BASE_REF"
+    fi
   fi
-fi
+}
 
-echo "==> Copying local files"
-for file in "${LOCAL_FILES[@]}"; do
-  [[ -e "$current_worktree_root/$file" ]] || continue
-  dest="$worktree_path/$file"
-  parent="$(dirname "$dest")"
-  [[ ! -L "$parent" ]] || die "refusing to seed through a symlink: $parent"
-  [[ ! -e "$dest" && ! -L "$dest" ]] || die "refusing to overwrite a seed destination: $dest"
-done
+copy_local_files() {
+  local current_worktree_root="$1" worktree_path="$2" file src dest parent
 
-for file in "${LOCAL_FILES[@]}"; do
-  src="$current_worktree_root/$file"
-  dest="$worktree_path/$file"
-  if [[ -e "$src" ]]; then
-    mkdir -p "$(dirname "$dest")"
-    cp -R "$src" "$dest"
-    echo "    + $file"
-  else
-    echo "    - $file (not found, skipped)"
-  fi
-done
+  echo "==> Copying local files"
+  for file in "${LOCAL_FILES[@]}"; do
+    [[ -e "$current_worktree_root/$file" ]] || continue
+    dest="$worktree_path/$file"
+    parent="$(dirname "$dest")"
+    [[ ! -L "$parent" ]] || die "refusing to seed through a symlink: $parent"
+    [[ ! -e "$dest" && ! -L "$dest" ]] || die "refusing to overwrite a seed destination: $dest"
+  done
+
+  for file in "${LOCAL_FILES[@]}"; do
+    src="$current_worktree_root/$file"
+    dest="$worktree_path/$file"
+    if [[ -e "$src" ]]; then
+      mkdir -p "$(dirname "$dest")"
+      cp -R "$src" "$dest"
+      echo "    + $file"
+    else
+      echo "    - $file (not found, skipped)"
+    fi
+  done
+}
 
 # The zvec_grep MCP server is registered at local scope, which Claude Code
 # keys on the main checkout in each config dir (one per ccs instance).
 configured_index_options() {
-  local config
+  local main_worktree_root="$1" config
   for config in ${CLAUDE_CONFIG_DIR:+"$CLAUDE_CONFIG_DIR/.claude.json"} "$HOME"/.ccs/instances/*/.claude.json "$HOME/.claude.json"; do
     [[ -f "$config" ]] || continue
     if index_options="$(jq -er --arg p "$main_worktree_root" \
@@ -162,42 +167,55 @@ find_index_guard() {
   fi
 }
 
-echo "==> zvec-grep index"
-if [[ -d "$current_worktree_root/.zvec-grep" ]] \
-   && index_status="$(zg --status "$current_worktree_root" --color never 2>/dev/null)" \
-   && [[ "$index_status" != *"index not configured"* ]]; then
-  # -c clones on APFS: the index costs no time or space until it diverges.
-  cp -cR "$current_worktree_root/.zvec-grep" "$worktree_path/.zvec-grep" 2>/dev/null \
-    || cp -R "$current_worktree_root/.zvec-grep" "$worktree_path/.zvec-grep"
-  echo "    + .zvec-grep (copied)"
-elif configured_index_options; then
-  index_model="${index_options%%$'\t'*}"
-  index_args="${index_options#*$'\t'}"
-  guard="$(find_index_guard "$index_config_dir")"
-  if [[ ! -x "$guard" ]]; then
-    echo "    ! configured, but the code-index plugin's index-guard.sh was not found; run /code-index:setup rebuild in the worktree"
+prepare_search_index() {
+  local current_worktree_root="$1" worktree_path="$2" main_worktree_root="$3"
+  local index_status index_options index_config_dir index_model index_args guard tmp_dir log
+  local build_args
+
+  echo "==> zvec-grep index"
+  if [[ -d "$current_worktree_root/.zvec-grep" ]] \
+     && index_status="$(zg --status "$current_worktree_root" --color never 2>/dev/null)" \
+     && [[ "$index_status" != *"index not configured"* ]]; then
+    # -c clones on APFS: the index costs no time or space until it diverges.
+    cp -cR "$current_worktree_root/.zvec-grep" "$worktree_path/.zvec-grep" 2>/dev/null \
+      || cp -R "$current_worktree_root/.zvec-grep" "$worktree_path/.zvec-grep"
+    echo "    + .zvec-grep (copied)"
+  elif configured_index_options "$main_worktree_root"; then
+    index_model="${index_options%%$'\t'*}"
+    index_args="${index_options#*$'\t'}"
+    guard="$(find_index_guard "$index_config_dir")"
+    if [[ ! -x "$guard" ]]; then
+      echo "    ! configured, but the code-index plugin's index-guard.sh was not found; run /code-index:setup rebuild in the worktree"
+    else
+      tmp_dir="${TMPDIR:-/tmp}"
+      log="${tmp_dir%/}/zg-index-$worktree_name-$(date +%Y%m%d-%H%M%S).log"
+      build_args=("$worktree_path")
+      [[ -n "$index_model" ]] && build_args+=(--embedding "$index_model")
+      # shellcheck disable=SC2206 # ZG_INDEX_ARGS is a space-separated option list
+      [[ -n "$index_args" ]] && build_args+=($index_args)
+      ZG_INDEX_LOG="$log" nohup "$guard" "${build_args[@]}" >/dev/null 2>&1 &
+      disown
+      echo "    + building in the background (${index_model:-default model}), log: $log"
+    fi
   else
-    tmp_dir="${TMPDIR:-/tmp}"
-    log="${tmp_dir%/}/zg-index-$worktree_name-$(date +%Y%m%d-%H%M%S).log"
-    build_args=("$worktree_path")
-    [[ -n "$index_model" ]] && build_args+=(--embedding "$index_model")
-    # shellcheck disable=SC2206 # ZG_INDEX_ARGS is a space-separated option list
-    [[ -n "$index_args" ]] && build_args+=($index_args)
-    ZG_INDEX_LOG="$log" nohup "$guard" "${build_args[@]}" >/dev/null 2>&1 &
-    disown
-    echo "    + building in the background (${index_model:-default model}), log: $log"
+    echo "    - not configured for this repository, skipped"
   fi
-else
-  echo "    - not configured for this repository, skipped"
-fi
+}
 
-if [[ ! -f "$worktree_path/package.json" ]]; then
-  echo "==> No package.json, skipping pnpm install"
-elif [[ "${WT_INSTALL:-}" != 1 ]]; then
-  echo "==> Skipping pnpm install; set WT_INSTALL=1 when creating a trusted worktree"
-else
-  echo "==> Running pnpm install"
-  ( cd "$worktree_path" && pnpm install )
-fi
+install_dependencies() {
+  local worktree_path="$1"
+  if [[ ! -f "$worktree_path/package.json" ]]; then
+    echo "==> No package.json, skipping pnpm install"
+  elif [[ "${WT_INSTALL:-}" != 1 ]]; then
+    echo "==> Skipping pnpm install; set WT_INSTALL=1 when creating a trusted worktree"
+  else
+    echo "==> Running pnpm install"
+    ( cd "$worktree_path" && pnpm install )
+  fi
+}
 
+create_worktree "$worktree_path" "$branch_name"
+copy_local_files "$current_worktree_root" "$worktree_path"
+prepare_search_index "$current_worktree_root" "$worktree_path" "$main_worktree_root"
+install_dependencies "$worktree_path"
 echo "==> Done: $worktree_path"
