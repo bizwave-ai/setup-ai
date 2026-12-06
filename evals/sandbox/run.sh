@@ -68,7 +68,7 @@ case $HARNESS in
 esac
 
 START=$(date +%s)
-(cd "$WS" && timeout "$TIMEOUT" "${cmd[@]}" < /dev/null > "$RUN/trace.jsonl" 2> "$RUN/stderr.log") ||
+(cd "$WS" && timeout --foreground "$TIMEOUT" "${cmd[@]}" < /dev/null > "$RUN/trace.jsonl" 2> "$RUN/stderr.log") ||
   echo "$HARNESS exited with $?" >> "$RUN/stderr.log"
 echo $(($(date +%s) - START)) > "$RUN/seconds"
 
