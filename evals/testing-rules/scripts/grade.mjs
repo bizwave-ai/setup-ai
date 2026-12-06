@@ -157,18 +157,19 @@ for (const name of readdirSync(runsDir).sort()) {
 
 writeFileSync(join(runsDir, 'grades.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
 
+const ARMS = ['control', 'rules', 'ruleonly'].filter((a) => rows.some((r) => r.arm === a));
 const byKey = {};
 for (const r of rows)
   for (const [k, v] of Object.entries(r.checks)) {
     const key = `${r.task} | ${k}`;
-    byKey[key] ??= { control: [], rules: [] };
+    byKey[key] ??= Object.fromEntries(ARMS.map((a) => [a, []]));
     byKey[key][r.arm].push(v ? 1 : 0);
   }
 const fmt = (a) => (a.length ? `${a.reduce((x, y) => x + y, 0)}/${a.length}` : '-');
-console.log('check | control | rules');
+console.log(`check | ${ARMS.join(' | ')}`);
 for (const [k, v] of Object.entries(byKey))
-  console.log(`${k} | ${fmt(v.control)} | ${fmt(v.rules)}`);
-for (const arm of ['control', 'rules']) {
+  console.log(`${k} | ${ARMS.map((a) => fmt(v[a])).join(' | ')}`);
+for (const arm of ARMS) {
   const rs = rows.filter((r) => r.arm === arm);
   const sum = (f) => rs.reduce((s, r) => s + (f(r) ?? 0), 0);
   console.log(

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs one headless Claude Code session on a copy of the fixture repo.
-# Usage: EVAL_TOKEN=<Claude OAuth token> run-one.sh <task> <arm: control|rules> <trial>
+# Usage: EVAL_TOKEN=<Claude OAuth token> run-one.sh <task> <arm: control|rules|ruleonly> <trial>
 set -euo pipefail
 
 TASK=$1 ARM=$2 TRIAL=$3
@@ -33,16 +33,22 @@ git -C "$RUN/ws" add -A
 git -C "$RUN/ws" -c user.name=eval -c user.email=eval@example.invalid -c commit.gpgsign=false commit -qm fixture
 
 # The rules arm gets the shipped Engineering rules for tests: the CLAUDE.md section and the
-# path-scoped rule, as a user-level config dir.
-if [ "$ARM" = rules ]; then
-  cp "$REPO/payload/claude-md/tests.md" "$RUN/config/CLAUDE.md"
+# path-scoped rule, as a user-level config dir. The ruleonly arm gets the path-scoped rule
+# alone, to show whether the always-loaded section earns its place.
+case $ARM in
+  control) ;;
+  rules) cp "$REPO/payload/claude-md/tests.md" "$RUN/config/CLAUDE.md" ;;
+  ruleonly) ;;
+  *) echo "unknown arm: $ARM" >&2; exit 2 ;;
+esac
+if [ "$ARM" != control ]; then
   mkdir -p "$RUN/config/rules"
   cp "$REPO/payload/rules/tests.md" "$RUN/config/rules/tests.md"
 fi
 printf '%s\n' "$PROMPT" > "$RUN/prompt.txt"
 
 # No container engine in a run: parallel runs would otherwise share the host's Docker and
-# trip over each other's Postgres, and both arms should meet the same missing database.
+# trip over each other's Postgres, and every arm should meet the same missing database.
 # The shims log each attempt; DOCKER_HOST also stops Testcontainers and any docker binary,
 # and an empty DOCKER_CONFIG leaves no saved context (OrbStack, Docker Desktop) to switch to.
 mkdir -p "$RUN/bin" "$RUN/docker-config"
