@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { resolve } from 'node:path';
 import { Command, InvalidArgumentError } from 'commander';
+import { RULE_IDS } from './catalog/catalog.ts';
 import type { CategoryId } from './catalog/types.ts';
 import { personalSectionPath } from './interview.ts';
 import { loadProfile } from './profile.ts';
@@ -18,10 +19,22 @@ function categoryList(value: string): CategoryId[] {
   return ids as CategoryId[];
 }
 
+function ruleList(value: string): string[] {
+  const ids = value.trim() === '' ? [] : value.split(',').map((id) => id.trim());
+  const unknown = ids.filter((id) => !RULE_IDS.includes(id));
+  if (unknown.length > 0) {
+    throw new InvalidArgumentError(
+      `unknown ${unknown.join(', ')}; choose from ${RULE_IDS.join(', ')}`,
+    );
+  }
+  return ids;
+}
+
 interface CliOptions {
   yes: boolean;
   dryRun: boolean;
   only?: CategoryId[];
+  rules?: string[];
   global?: CategoryId[];
   instances?: string[];
   embedding?: string;
@@ -38,6 +51,11 @@ const program = new Command()
     '--only <categories>',
     'comma-separated categories to set up (default: recommended categories)',
     categoryList,
+  )
+  .option(
+    '--rules <ids>',
+    "narrow Engineering & planning and Context & tool use only (comma-separated IDs; '' selects none); Git worktrees (wt) needs ~/.local/bin on PATH",
+    ruleList,
   )
   .option(
     '--global <categories>',
@@ -64,6 +82,7 @@ const program = new Command()
     await run({
       ...options,
       only: options.only ?? profile?.only,
+      rules: options.rules ?? profile?.rules,
       global: options.global ?? profile?.global,
       instances: options.instances ?? profile?.instances,
       embedding: options.embedding ?? profile?.embedding,

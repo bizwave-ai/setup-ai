@@ -1,10 +1,12 @@
-import { CATEGORIES, ITEMS } from './catalog/catalog.ts';
+import { basename, join } from 'node:path';
+import { CATEGORIES, ITEMS, narrowRuleItem } from './catalog/catalog.ts';
 import type { Agent, CategoryId, Command, Item, Scope } from './catalog/types.ts';
 import {
   type ConfigDir,
   filesDir,
   findConfigDirs,
   globalTarget,
+  homeOf,
   resolveTarget,
   sharedAgentsDir,
   type Target,
@@ -12,6 +14,7 @@ import {
 
 export interface Selection {
   categories: readonly CategoryId[];
+  rules?: readonly string[];
   /** Categories to install globally; the rest go to the project. */
   global: readonly CategoryId[];
   /** Names of the config dirs global items go to; all of them when omitted. */
@@ -27,6 +30,7 @@ export interface PlannedItem {
   target: Target;
   /** True when the item cannot go where its category was sent. */
   forced: boolean;
+  commandCopy?: { from: string; path: string };
 }
 
 export const CATEGORY_IDS: readonly CategoryId[] = CATEGORIES.map((c) => c.id);
@@ -35,10 +39,29 @@ export function isCategoryId(value: string): value is CategoryId {
   return (CATEGORY_IDS as readonly string[]).includes(value);
 }
 
+type CatalogSelection = Pick<Selection, 'categories' | 'rules'>;
+
+function selectedCatalog({ categories, rules }: CatalogSelection): Item[] {
+  const allowed = rules && new Set(rules);
+  const items: Item[] = [];
+  for (const item of ITEMS) {
+    if (!categories.includes(item.category)) continue;
+    const selected = allowed ? narrowRuleItem(item, allowed) : item;
+    if (selected) items.push(selected);
+  }
+  return items;
+}
+
 /** Categories where the project/global choice changes anything. */
-export function scopeChoices(categories: readonly CategoryId[]): CategoryId[] {
-  return categories.filter((id) =>
-    ITEMS.some((item) => item.category === id && item.scopes.length > 1),
+export function scopeChoices(
+  selection: CatalogSelection,
+  platform: NodeJS.Platform = process.platform,
+): CategoryId[] {
+  const items = selectedCatalog(selection);
+  return selection.categories.filter((id) =>
+    items.some(
+      (item) => item.category === id && item.scopes.length > 1 && supports(item, platform),
+    ),
   );
 }
 
@@ -108,18 +131,16 @@ const supports = (item: Item, platform: NodeJS.Platform) =>
   !item.platforms || item.platforms.includes(platform);
 
 /** Items of the chosen categories that an agent does not get. */
-export function itemsNotFor(agent: Agent, categories: readonly CategoryId[]): Item[] {
-  return ITEMS.filter(
-    (item) => categories.includes(item.category) && !agentsOf(item).includes(agent),
-  );
+export function itemsNotFor(agent: Agent, selection: CatalogSelection): Item[] {
+  return selectedCatalog(selection).filter((item) => !agentsOf(item).includes(agent));
 }
 
 /** Items of the chosen categories that this OS skips. */
 export function unsupportedItems(
-  categories: readonly CategoryId[],
+  selection: CatalogSelection,
   platform: NodeJS.Platform = process.platform,
 ): Item[] {
-  return ITEMS.filter((item) => categories.includes(item.category) && !supports(item, platform));
+  return selectedCatalog(selection).filter((item) => !supports(item, platform));
 }
 
 export function resolveItems(
@@ -129,7 +150,7 @@ export function resolveItems(
   platform: NodeJS.Platform = process.platform,
 ): PlannedItem[] {
   const configs = chosenConfigDirs(selection.instances, env);
-  const catalog = ITEMS.filter((item) => selection.categories.includes(item.category));
+  const catalog = selectedCatalog(selection);
   const skills = new Set(catalog.flatMap((item) => (item.kind === 'skill' ? [item.skill] : [])));
   // A profile may list a skill the catalog also offers; one install is enough.
   const personal = (selection.personal ?? []).filter(
@@ -154,6 +175,14 @@ export function resolveItems(
       scope === 'global'
         ? globalTargets(item, configs, projectDir, env)
         : [resolveTarget('project', projectDir, env)];
-    return targets.map((target) => ({ item, target, forced }));
+    const from = item.kind === 'files' ? item.bundledCommand : undefined;
+    return targets.map((target, index) => ({
+      item,
+      target,
+      forced,
+      ...(index === 0 && from
+        ? { commandCopy: { from, path: join(homeOf(env), '.local', 'bin', basename(from)) } }
+        : {}),
+    }));
   });
 }
