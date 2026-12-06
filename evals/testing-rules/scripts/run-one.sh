@@ -29,7 +29,7 @@ if [ "$TASK" = mockist ]; then
 fi
 git -C "$RUN/ws" init -q
 git -C "$RUN/ws" add -A
-git -C "$RUN/ws" -c user.name=eval -c user.email=eval@example.invalid commit -qm fixture
+git -C "$RUN/ws" -c user.name=eval -c user.email=eval@example.invalid -c commit.gpgsign=false commit -qm fixture
 
 # The rules arm gets the shipped Engineering rules for tests: the CLAUDE.md section and the
 # path-scoped rule, as a user-level config dir.
