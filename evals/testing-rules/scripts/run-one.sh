@@ -40,11 +40,23 @@ if [ "$ARM" = rules ]; then
 fi
 printf '%s\n' "$PROMPT" > "$RUN/prompt.txt"
 
+# No container engine in a run: parallel runs would otherwise share the host's Docker and
+# trip over each other's Postgres, and both arms should meet the same missing database.
+# The shims log each attempt; DOCKER_HOST also stops Testcontainers and any docker binary,
+# and an empty DOCKER_CONFIG leaves no saved context (OrbStack, Docker Desktop) to switch to.
+mkdir -p "$RUN/bin" "$RUN/docker-config"
+for tool in docker docker-compose podman orb orbctl colima; do
+  printf '#!/bin/sh\necho "%s $*" >> "%s/container-attempts.log"\necho "%s is not available in this environment." >&2\nexit 1\n' \
+    "$tool" "$RUN" "$tool" > "$RUN/bin/$tool"
+  chmod +x "$RUN/bin/$tool"
+done
+
 # A clean environment: a child of a Claude Code session would otherwise inherit its session
 # variables and run as a nested session.
 START=$(date +%s)
-(cd "$RUN/ws" && env -i HOME="$HOME" USER="$USER" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" \
-  LANG=en_US.UTF-8 SHELL=/bin/bash \
+(cd "$RUN/ws" && env -i HOME="$HOME" USER="$USER" PATH="$RUN/bin:$PATH" TMPDIR="${TMPDIR:-/tmp}" \
+  LANG=en_US.UTF-8 SHELL=/bin/bash DOCKER_HOST=unix:///nonexistent/docker.sock \
+  DOCKER_CONFIG="$RUN/docker-config" \
   CLAUDE_CONFIG_DIR="$RUN/config" CLAUDE_CODE_OAUTH_TOKEN="$EVAL_TOKEN" \
   claude -p "$PROMPT" --model "$MODEL" --dangerously-skip-permissions \
   --output-format stream-json --verbose --max-turns 80 \
