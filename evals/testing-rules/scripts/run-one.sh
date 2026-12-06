@@ -60,9 +60,11 @@ for tool in docker docker-compose podman orb orbctl colima; do
 done
 
 # A clean environment: a child of a Claude Code session would otherwise inherit its session
-# variables and run as a nested session.
+# variables and run as a nested session. An empty HOME keeps the operator's ~/.claude and
+# other dotfiles out of reach: models otherwise find and read them on their own.
+mkdir -p "$RUN/home"
 START=$(date +%s)
-(cd "$RUN/ws" && env -i HOME="$HOME" USER="$USER" PATH="$RUN/bin:$PATH" TMPDIR="${TMPDIR:-/tmp}" \
+(cd "$RUN/ws" && env -i HOME="$RUN/home" USER="$USER" PATH="$RUN/bin:$PATH" TMPDIR="${TMPDIR:-/tmp}" \
   LANG=en_US.UTF-8 SHELL=/bin/bash DOCKER_HOST=unix:///nonexistent/docker.sock \
   DOCKER_CONFIG="$RUN/docker-config" \
   CLAUDE_CONFIG_DIR="$RUN/config" CLAUDE_CODE_OAUTH_TOKEN="$EVAL_TOKEN" \
