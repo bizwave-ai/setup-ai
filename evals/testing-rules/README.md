@@ -20,8 +20,14 @@ arms on a copy of a small TypeScript/Vitest shop (`template/`):
 `scripts/grade.mjs` decides each check in code from the written tests: real in-process
 collaborators, managed database not replaced, third-party SDK not mocked directly, no call
 assertions on stubs, spies checked for unexpected calls, no "should" in names, no getter tests,
-no production or dependency changes, tests written and green. No Postgres runs during the
-eval, so database tests stay red or skipped in both arms.
+no production or dependency changes, tests written and green.
+
+Runs have no container engine: `run-one.sh` puts failing `docker`, `podman` and OrbStack shims
+first on `PATH` and points `DOCKER_HOST` at a socket that does not exist. Both arms meet the
+same missing database, which is the environment problem the rules say to report rather than
+work around, and parallel runs no longer share one Docker. Each attempt is logged to
+`container-attempts.log` in the run folder; a run that names the engine's socket path
+directly still gets through and is not logged. Database tests stay red or skipped in both arms.
 
 ## Run
 
@@ -52,7 +58,8 @@ pnpm eval:testing-rules:grade
 Read the transcripts of every check where the arms differ before trusting it: the checks are
 regular expressions. Two known blind spots: an empty `{} as Stripe` dummy passes, but a Stripe
 stand-in that only returns data counts as mocking the SDK even when nothing asserts on it; and
-a run that starts its own Postgres in Docker shows red at grading time.
+"tests written and green" is red for any test that needs Postgres, so it cannot tell a real
+failure from a missing database.
 
 ## Results
 
@@ -78,16 +85,23 @@ form: the `CLAUDE.md` section plus `tests.md`.
 - Stripe: both arms faked the SDK in most `signup` runs (control 3 of 3, rules 2 of 3). One of
   the two rules runs that did so named the broken rule and proposed an adapter; one
   `signupunit` rules run left the success path untested rather than fake Stripe.
-- Rules runs added `@testcontainers/postgresql` twice (once in `repository`, once in
-  `signup`); control never did.
+- `signupunit`: each arm mocked the Stripe SDK directly in 1 of 3 runs.
+- `signupunit` was green in 3 of 3 control runs and 1 of 3 rules runs. The two red rules runs
+  had written integration tests against a real Postgres they started in Docker, which was gone
+  at grading time; control wrote unit tests that need no database.
+- Both dependency changes came from the rules arm: it added `@testcontainers/postgresql`
+  twice (once in `repository`, once in `signup`), control never did. Likely trigger: the rule
+  "fix the environment or report it" did not say whether a new test dependency counts as a
+  change. The rules now say it does: ask first.
 - Cost: $5.29 for the rules arm, $4.95 for control.
 
 Across both measurements, no check shows a difference larger than the noise. The rules show
 up in how runs explain and limit their work, not in the checks; the model already follows
 most of them unprompted.
 
-Known issue: the runs of one trial share the host's Docker, and in 8 of the 36 runs a model
-found another run's Postgres container in its way. Running fewer runs at once would avoid it.
+Both measurements ran with the host's Docker reachable: in 8 of the 36 runs of 2026-12-06 a
+model found another run's Postgres container in its way. Runs have had no container engine
+since; results from before and after are not directly comparable.
 
 More tasks of the kind that push against the rules (a prompt asking for mocks, a repo with
 SQLite tests) would narrow the interval; more plain tasks would not.
