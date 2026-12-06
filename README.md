@@ -189,5 +189,8 @@ pnpm check                 # typecheck, lint and tests
 pnpm build                 # bundles dist/cli.mjs
 ```
 
+`EVAL_TOKEN=<token> pnpm eval:testing-rules` measures whether the testing rules change how
+Claude Code writes tests; see [`evals/testing-rules`](evals/testing-rules/README.md).
+
 Releases come from [release-please](https://github.com/googleapis/release-please): merging
 its release PR tags the version and publishes it to npm.
