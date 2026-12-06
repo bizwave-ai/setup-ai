@@ -1,13 +1,11 @@
 // Usage: node grade.mjs [runs dir]  → writes grades.jsonl into the runs dir and prints a summary table.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const runsDir =
-  process.argv[2] ??
-  process.env.EVAL_RUNS_DIR ??
-  join(homedir(), '.cache/setup-ai/evals/testing-rules');
+  process.argv[2] ?? process.env.EVAL_RUNS_DIR ?? join(tmpdir(), 'setup-ai-evals/testing-rules');
 const TEST_FILE = /(\.test\.|\.spec\.|(^|\/)tests?\/|__tests__)/;
 
 const git = (ws, ...args) => execFileSync('git', ['-C', ws, ...args], { encoding: 'utf8' });

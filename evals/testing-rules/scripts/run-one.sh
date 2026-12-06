@@ -6,7 +6,8 @@ set -euo pipefail
 TASK=$1 ARM=$2 TRIAL=$3
 EVAL_DIR=$(cd "$(dirname "$0")/.." && pwd)
 REPO=$(cd "$EVAL_DIR/../.." && pwd)
-RUNS=${EVAL_RUNS_DIR:-$HOME/.cache/setup-ai/evals/testing-rules}
+TMP=${TMPDIR:-/tmp}
+RUNS=${EVAL_RUNS_DIR:-${TMP%/}/setup-ai-evals/testing-rules}
 case "$RUNS" in /*) ;; *) RUNS="$PWD/$RUNS" ;; esac
 MODEL=${EVAL_MODEL:-claude-opus-5-5}
 RUN="$RUNS/$TASK-$ARM-$TRIAL"
