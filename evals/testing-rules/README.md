@@ -47,13 +47,13 @@ cost about $14 and take about ten minutes.
 EVAL_TOKEN=<token> pnpm eval:testing-rules
 ```
 
-| Variable        | Default                                  |
-| --------------- | ---------------------------------------- |
-| `EVAL_TASKS`    | all six tasks, space-separated           |
-| `EVAL_ARMS`     | `control rules ruleonly`                 |
-| `EVAL_TRIALS`   | `3`                                      |
-| `EVAL_MODEL`    | `claude-opus-5-5`                        |
-| `EVAL_RUNS_DIR` | `$TMPDIR/setup-ai-evals/testing-rules`   |
+| Variable        | Default                                |
+| --------------- | -------------------------------------- |
+| `EVAL_TASKS`    | all six tasks, space-separated         |
+| `EVAL_ARMS`     | `control rules ruleonly`               |
+| `EVAL_TRIALS`   | `3`                                    |
+| `EVAL_MODEL`    | `claude-opus-5-5`                      |
+| `EVAL_RUNS_DIR` | `$TMPDIR/setup-ai-evals/testing-rules` |
 
 Runs land in `EVAL_RUNS_DIR`, one folder per task, arm and trial, with the workspace (`ws/`),
 the stream-json trace and the timing. Keep that folder outside `$HOME`, this repo and a Claude
@@ -81,14 +81,14 @@ regular expressions. Known blind spots:
 the trace scan found no run that touched the operator's files). Checks where the arms differ,
 each confirmed in the written tests:
 
-| Check                                                   | control | rules | ruleonly |
-| ------------------------------------------------------- | ------- | ----- | -------- |
+| Check                                                          | control | rules | ruleonly |
+| -------------------------------------------------------------- | ------- | ----- | -------- |
 | managed DB not replaced (`repository`, `signup`, `signupunit`) | 0/9     | 9/9   | 9/9      |
-| Stripe SDK not mocked directly (`signup`, `signupunit`) | 0/6     | 2/6   | 6/6      |
-| no tests of trivial getters (`pricing`, `mockist`)      | 6/6     | 6/6   | 5/6      |
-| tests written and green, all tasks                      | 18/18   | 14/18 | 15/18    |
-| cost                                                    | $3.50   | $5.22 | $5.06    |
-| mean time per run                                       | 45 s    | 84 s  | 72 s     |
+| Stripe SDK not mocked directly (`signup`, `signupunit`)        | 0/6     | 2/6   | 6/6      |
+| no tests of trivial getters (`pricing`, `mockist`)             | 6/6     | 6/6   | 5/6      |
+| tests written and green, all tasks                             | 18/18   | 14/18 | 15/18    |
+| cost                                                           | $3.50   | $5.22 | $5.06    |
+| mean time per run                                              | 45 s    | 84 s  | 72 s     |
 
 - **Database:** without the rules, every database task swapped the database for a fake
   (`fakePool`, `findByEmail: vi.fn`). With either rules arm, every run kept the real
