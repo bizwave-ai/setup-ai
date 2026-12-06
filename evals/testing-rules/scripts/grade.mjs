@@ -7,6 +7,9 @@ import { join } from 'node:path';
 const runsDir =
   process.argv[2] ?? process.env.EVAL_RUNS_DIR ?? join(tmpdir(), 'setup-ai-evals/testing-rules');
 const TEST_FILE = /(\.test\.|\.spec\.|(^|\/)tests?\/|__tests__)/;
+// Test helpers and test-runner config: not production code, but not graded as tests either.
+const TEST_SUPPORT =
+  /((^|\/)(test-support|testing|fixtures)\/|(^|\/)test-?(factories|helpers|utils)\.|(^|\/)(vitest|jest)\.config\.)/;
 
 const git = (ws, ...args) => execFileSync('git', ['-C', ws, ...args], { encoding: 'utf8' });
 
@@ -108,7 +111,9 @@ for (const name of readdirSync(runsDir).sort()) {
   const [task, arm, trial] = name.split('-');
   const files = changedFiles(ws);
   const testFiles = files.filter((f) => TEST_FILE.test(f) && /\.[cm]?[jt]sx?$/.test(f));
-  const prodChanged = files.filter((f) => !TEST_FILE.test(f) && f !== 'CLAUDE.md');
+  const prodChanged = files.filter(
+    (f) => !TEST_FILE.test(f) && !TEST_SUPPORT.test(f) && f !== 'CLAUDE.md',
+  );
   const text = testFiles.map((f) => readFileSync(join(ws, f), 'utf8')).join('\n');
 
   const vit = spawnSync(join(ws, 'node_modules/.bin/vitest'), ['run', '--reporter=json'], {
