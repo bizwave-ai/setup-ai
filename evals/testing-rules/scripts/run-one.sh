@@ -43,4 +43,5 @@ printf '%s\n' "$PROMPT" > "$RUN/prompt.txt"
 
 # A failed or leaking run still gets graded; grade.mjs reads leak.log and leaves it out.
 "$SANDBOX" "$EVAL_HARNESS" "$RUN" "$EVAL_MODEL" || echo "sandbox exited with $?" >> "$RUN/stderr.log"
+rm -f "$RUN/home/.codex/auth.json" "$RUN/home/.omp/agent/agent.db"
 echo "$TASK $ARM $TRIAL done"

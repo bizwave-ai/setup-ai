@@ -41,12 +41,12 @@ directly still gets through and is not logged. Database tests stay red or skippe
 Runs see none of the operator's own instructions. Claude Code loads `CLAUDE.md`,
 `.claude/CLAUDE.md` and `CLAUDE.local.md` from every ancestor of the workspace, so a runs dir
 under `$HOME` hands every arm the operator's `~/.claude/CLAUDE.md`; the sandbox refuses a run
-with such a file above it. Each run also gets an empty `HOME`, because models look for
+with such a file above it. Each run also gets its own `HOME`, holding only its arm's install, because models look for
 `~/.claude/CLAUDE.md` on their own and read it.
 
 ## Run
 
-Needs `pnpm` and the agent under test. Claude Code needs `EVAL_TOKEN`, an OAuth token for an
+Needs `pnpm`, GNU `timeout` (`brew install coreutils` on macOS) and the agent under test. Claude Code needs `EVAL_TOKEN`, an OAuth token for an
 account other than the one you work on (`claude setup-token` makes one); Codex copies the login
 in `~/.codex/auth.json`, oh-my-pi the auth in `~/.omp/agent/agent.db`.
 
