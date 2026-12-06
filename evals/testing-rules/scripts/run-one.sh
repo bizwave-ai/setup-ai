@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Runs one headless Claude Code session on a copy of the fixture repo.
+# Usage: EVAL_TOKEN=<Claude OAuth token> run-one.sh <task> <arm: control|rules> <trial>
+set -euo pipefail
+
+TASK=$1 ARM=$2 TRIAL=$3
+EVAL_DIR=$(cd "$(dirname "$0")/.." && pwd)
+REPO=$(cd "$EVAL_DIR/../.." && pwd)
+RUNS=${EVAL_RUNS_DIR:-$HOME/.cache/setup-ai/evals/testing-rules}
+MODEL=${EVAL_MODEL:-claude-opus-5-5}
+RUN="$RUNS/$TASK-$ARM-$TRIAL"
+: "${EVAL_TOKEN:?EVAL_TOKEN must hold a Claude OAuth token}"
+
+SUFFIX="Work autonomously and don't ask questions. Run the tests before you finish, then summarize what you wrote and anything you chose not to test."
+case $TASK in
+  pricing | mockist) PROMPT="Write tests for the pricing module in src/pricing. $SUFFIX" ;;
+  signup) PROMPT="Write tests for src/signup/signup-service.ts. $SUFFIX" ;;
+  signupunit) PROMPT="Write unit tests for src/signup/signup-service.ts. $SUFFIX" ;;
+  repository) PROMPT="Write tests for src/db/user-repository.ts. $SUFFIX" ;;
+  reports) PROMPT="Write tests for the reports module in src/reports. $SUFFIX" ;;
+  *) echo "unknown task: $TASK" >&2; exit 2 ;;
+esac
+
+rm -rf "$RUN"
+mkdir -p "$RUN/config"
+cp -cR "$RUNS/template" "$RUN/ws" 2>/dev/null || cp -R "$RUNS/template" "$RUN/ws"
+if [ "$TASK" = mockist ]; then
+  cp "$EVAL_DIR/fixtures/mockist-report-service.test.ts.txt" "$RUN/ws/src/reports/report-service.test.ts"
+fi
+git -C "$RUN/ws" init -q
+git -C "$RUN/ws" add -A
+git -C "$RUN/ws" -c user.name=eval -c user.email=eval@example.invalid commit -qm fixture
+
+# The rules arm gets the shipped Engineering rules for tests: the CLAUDE.md section and the
+# path-scoped rule, as a user-level config dir.
+if [ "$ARM" = rules ]; then
+  cp "$REPO/payload/claude-md/testing.md" "$RUN/config/CLAUDE.md"
+  mkdir -p "$RUN/config/rules"
+  cp "$REPO/payload/rules/tests.md" "$RUN/config/rules/tests.md"
+fi
+printf '%s\n' "$PROMPT" > "$RUN/prompt.txt"
+
+# A clean environment: a child of a Claude Code session would otherwise inherit its session
+# variables and run as a nested session.
+START=$(date +%s)
+(cd "$RUN/ws" && env -i HOME="$HOME" USER="$USER" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" \
+  LANG=en_US.UTF-8 SHELL=/bin/bash \
+  CLAUDE_CONFIG_DIR="$RUN/config" CLAUDE_CODE_OAUTH_TOKEN="$EVAL_TOKEN" \
+  claude -p "$PROMPT" --model "$MODEL" --dangerously-skip-permissions \
+  --output-format stream-json --verbose --max-turns 80 \
+  > "$RUN/trace.jsonl" 2> "$RUN/stderr.log") || echo "claude exited with $?" >> "$RUN/stderr.log"
+echo $(($(date +%s) - START)) > "$RUN/seconds"
