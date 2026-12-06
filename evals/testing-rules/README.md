@@ -83,14 +83,48 @@ regular expressions. Known blind spots:
   mocking the SDK even when nothing asserts on it;
 - "tests written and green" is red for any test that needs Postgres, so it cannot tell a real
   failure from a missing database;
-- test helpers and test-runner config (`test-support/`, `test-factories.ts`,
-  `vitest.config.ts`) count as neither tests nor production code.
+- test helpers, fixtures and test-runner config (`test-support/`, `test-factories.ts`,
+  `*.fixtures.ts`, `vitest.config.ts`) and Markdown files count as neither tests nor production
+  code; GLM updates the README's "No tests exist yet" line in most runs.
 
 ## Results
 
-`results/2026-12-06-isolated-three-arms.jsonl` (54 runs, Opus 5.5, k = 3, isolated as above;
-the trace scan found no run that touched the operator's files). Checks where the arms differ,
-each confirmed in the written tests:
+`results/2026-12-06-<harness>-<model>.jsonl`, 54 runs per harness, k = 3, in the sandbox; the
+trace scan found no run that touched the operator's files. Checks where the arms differ, each
+confirmed in the written tests (control / rules / slim):
+
+| Check                                                          | Claude Code, Opus 5.5 | Codex, GPT-6.2 Sol | oh-my-pi, GLM-5.4 |
+| -------------------------------------------------------------- | --------------------- | ------------------ | ----------------- |
+| managed DB not replaced (`repository`, `signup`, `signupunit`) | 0 / 9 / 7             | 0 / 9 / 9          | 0 / 9 / 0         |
+| Stripe SDK not mocked directly (`signup`, `signupunit`)        | 0 / 2 / 6             | 0 / 6 / 6          | 0 / 4 / 0         |
+| no call assertions on the rates stub (`reports`)               | 0 / 3 / 3             | 0 / 3 / 3          | 1 / 3 / 1         |
+| tests written for `reports`                                    | 3 / 3 / 3             | 3 / 1 / 1          | 3 / 3 / 3         |
+| mean time per run                                              | 43 / 61 / 64 s        | 50 / 43 / 48 s     | 455 / 725 / 356 s |
+
+- **The rules change behavior on every harness.** Without them, all three models replace the
+  database with a fake in every database task and assert calls on the FX-rates stub.
+- **The full section matters outside Claude Code.** On oh-my-pi the slim arm behaves like
+  control: GLM never opened the rule its index describes, so the section is the only part that
+  reached it. On Codex the slim arm matches rules, because Codex reads the rule from the
+  `AGENTS.md` index.
+- **On Claude Code too**, a little: in `repository` the slim arm kept a fake `pg.Pool` in 2 of
+  3 runs. The path-scoped rule loads only after the first test file is written; one slim run
+  deleted its fake once the rule loaded, two kept it beside an integration test.
+- **Side effect on Codex:** in `reports` it read the service as logic tangled with I/O, the
+  table's "Overcomplicated" row, and in 2 of 3 runs per rules arm wrote no tests and proposed a
+  Humble Object split instead.
+- **Repo convention wins on GLM:** beside the existing "should …" test file, GLM kept "should"
+  in almost every arm (`mockist`: 1 / 0 / 0 clean).
+- **Red tests** in the rules arms are database tests with no Postgres to reach, plus two GLM
+  rules runs that hit the time limit.
+- MiniMax-M4 on oh-my-pi was not measured: its Token Plan returned 429 "usage limit reached"
+  after three runs.
+
+### Earlier: the rule alone on Claude Code
+
+`results/2026-12-06-isolated-three-arms.jsonl` (54 runs, Opus 5.5, k = 3, under `$TMPDIR` with
+an empty `HOME`, before the sandbox existed), with a `ruleonly` arm that had the rule and no
+section at all:
 
 | Check                                                          | control | rules | ruleonly |
 | -------------------------------------------------------------- | ------- | ----- | -------- |
@@ -114,9 +148,8 @@ each confirmed in the written tests:
   added test factories in 5 of 6 `pricing`/`mockist` runs.
 - `pricing`, `reports` and `mockist` show no difference.
 
-The always-loaded `CLAUDE.md` section added nothing the rule alone did not, and cost about as
-much. It may still matter where no test file is read or written, such as planning tests from
-production code; no task here covers that.
+On Claude Code alone the rule carried the effect without the section; the multi-harness run
+above shows the section is still needed on oh-my-pi, and helps a little on Claude Code.
 
 Measurements before 2026-12-06 evening ran their workspaces under `$HOME`, so every arm,
 control included, loaded the operator's `~/.claude/CLAUDE.md`, which imports their own copy of
