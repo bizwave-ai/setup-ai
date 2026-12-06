@@ -55,7 +55,12 @@ for arm in $ARMS; do
   if [ "$arm" = slim ]; then
     file=$h/$AGENT_DIR/$([ "$HARNESS" = claude ] && echo CLAUDE.md || echo AGENTS.md)
     awk '/^Decide what to test/ { cut = 1 } /<!-- \/setup-ai:tests -->/ { cut = 0 } !cut' \
-      "$file" > "$file.slim" && mv "$file.slim" "$file"
+      "$file" > "$file.slim"
+    if cmp -s "$file" "$file.slim"; then
+      echo "slim arm: no 'Decide what to test' line in $file; update the cut in run-all.sh" >&2
+      exit 2
+    fi
+    mv "$file.slim" "$file"
   fi
 done
 
