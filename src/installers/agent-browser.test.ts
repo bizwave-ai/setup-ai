@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -105,7 +105,8 @@ describe.skipIf(process.platform === 'win32')('Agent Browser runtime', () => {
   let trace: string;
 
   beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), 'setup-ai-browser-'));
+    // The fixture logs process.cwd(), which macOS reports past the /var -> /private/var link.
+    root = await realpath(await mkdtemp(join(tmpdir(), 'setup-ai-browser-')));
     home = join(root, 'home');
     bin = join(root, 'bin');
     project = join(root, 'project');
