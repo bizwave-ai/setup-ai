@@ -205,6 +205,25 @@ describe.skipIf(!supported)('installed wt', () => {
     );
   });
 
+  it('creates a worktree from a rewritten remote base without moving the local branch', () => {
+    const previousBase = git('rev-parse', 'origin/main');
+    const publisher = join(root, 'publisher');
+    git('clone', remote, publisher);
+    git('-C', publisher, 'config', 'user.name', 'Test User');
+    git('-C', publisher, 'config', 'user.email', 'test@example.invalid');
+    git('-C', publisher, 'commit', '--amend', '-m', 'rewrite base');
+    const rewrittenBase = git('-C', publisher, 'rev-parse', 'HEAD');
+    git('-C', publisher, 'push', '--force-with-lease', 'origin', 'main');
+    expect(git('rev-parse', 'origin/main')).toBe(previousBase);
+
+    const result = execute(['rewritten-base']);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(git('-C', join(root, 'repo-rewritten-base'), 'rev-parse', 'HEAD')).toBe(rewrittenBase);
+    expect(git('rev-parse', 'origin/main')).toBe(rewrittenBase);
+    expect(git('rev-parse', 'main')).toBe(previousBase);
+  });
+
   it('uses legacy porcelain output when Git lacks NUL-delimited records', async () => {
     const legacyRepo = join(root, 'repo "legacy"');
     const clone = command('git', ['clone', remote, legacyRepo], root);

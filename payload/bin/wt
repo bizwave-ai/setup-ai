@@ -96,7 +96,7 @@ create_worktree() {
         base_ref="$(default_base_ref "$remote")"
       fi
       echo "==> Fetching $base_ref"
-      git fetch --quiet -- "$remote" "refs/heads/${base_ref#*/}:refs/remotes/$base_ref" \
+      git fetch --quiet -- "$remote" "+refs/heads/${base_ref#*/}:refs/remotes/$base_ref" \
         || die "failed to fetch $base_ref"
       git rev-parse --verify --quiet "$base_ref" >/dev/null \
         || die "base ref not found: $base_ref"
