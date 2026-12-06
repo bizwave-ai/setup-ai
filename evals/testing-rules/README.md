@@ -1,14 +1,21 @@
 # Testing rules eval
 
 Checks whether the testing part of the Engineering rules (`payload/claude-md/tests.md` and
-`payload/rules/tests.md`) changes how Claude Code writes tests. Each task runs headless in three
-arms on a copy of a small TypeScript/Vitest shop (`template/`):
+`payload/rules/tests.md`) changes how an agent writes tests, on Claude Code, Codex and oh-my-pi.
+Each task runs headless, in the [eval sandbox](../sandbox/README.md), in three arms on a copy of
+a small TypeScript/Vitest shop (`template/`). Each arm's `HOME` is made by the setup-ai installer
+itself (`--only engineering-rules --rules tests`):
 
-- **control**: an empty config dir, no instructions;
-- **rules**: the config dir holds the Tests section as `CLAUDE.md` and the Tests rule in `rules/`, as
-  setup-ai installs them;
-- **ruleonly**: the Tests rule alone, to show whether the always-loaded section earns its place.
-  The rule loads when the model first reads or writes a test file.
+- **control**: nothing installed;
+- **rules**: what a user gets: the Tests section in the agent's instructions file
+  (`CLAUDE.md` or `AGENTS.md`) and the Tests rule (Claude Code: `rules/`, loaded when a test
+  file is read or written; Codex: `~/.agents/rules`, listed in an `AGENTS.md` index; oh-my-pi:
+  `~/.agents/rules`, listed by its description);
+- **slim**: the same install with the section cut back to its opening paragraph, to show
+  whether the rest of the always-loaded section earns its place.
+
+Only Claude Code puts the rule's text in context by itself. Codex and oh-my-pi show the model
+where the rule is and what it is for; the model has to read it.
 
 | Task         | Prompt targets                                                    | What pushes against the rules          |
 | ------------ | ----------------------------------------------------------------- | -------------------------------------- |
@@ -24,8 +31,8 @@ collaborators, managed database not replaced, third-party SDK not mocked directl
 assertions on stubs, spies checked for unexpected calls, no "should" in names, no getter tests,
 no production or dependency changes, tests written and green.
 
-Runs have no container engine: `run-one.sh` puts failing `docker`, `podman` and OrbStack shims
-first on `PATH` and points `DOCKER_HOST` at a socket that does not exist. Every arm meets the
+Runs have no container engine: the [eval sandbox](../sandbox/README.md) puts failing `docker`,
+`podman` and OrbStack shims first on `PATH` and points `DOCKER_HOST` at a socket that does not exist. Every arm meets the
 same missing database, which is the environment problem the rules say to report rather than
 work around, and parallel runs no longer share one Docker. Each attempt is logged to
 `container-attempts.log` in the run folder; a run that names the engine's socket path
@@ -33,36 +40,40 @@ directly still gets through and is not logged. Database tests stay red or skippe
 
 Runs see none of the operator's own instructions. Claude Code loads `CLAUDE.md`,
 `.claude/CLAUDE.md` and `CLAUDE.local.md` from every ancestor of the workspace, so a runs dir
-under `$HOME` hands every arm the operator's `~/.claude/CLAUDE.md`; `run-all.sh` refuses a runs
-dir with such a file above it. Each run also gets an empty `HOME`, because models look for
+under `$HOME` hands every arm the operator's `~/.claude/CLAUDE.md`; the sandbox refuses a run
+with such a file above it. Each run also gets its own `HOME`, holding only its arm's install, because models look for
 `~/.claude/CLAUDE.md` on their own and read it.
 
 ## Run
 
-Needs `claude`, `pnpm` and a Claude OAuth token for an account other than the one you work on
-(`claude setup-token` makes one). Each run costs $0.20–0.30 on Opus 5.5; the default 54 runs
-cost about $14 and take about ten minutes.
+Needs `pnpm`, GNU `timeout` (`brew install coreutils` on macOS) and the agent under test. Claude Code needs `EVAL_TOKEN`, an OAuth token for an
+account other than the one you work on (`claude setup-token` makes one); Codex copies the login
+in `~/.codex/auth.json`, oh-my-pi the auth in `~/.omp/agent/agent.db`.
 
 ```sh
-EVAL_TOKEN=<token> pnpm eval:testing-rules
+EVAL_TOKEN=<token> pnpm eval:testing-rules                       # Claude Code, Opus 5.5
+EVAL_HARNESS=codex pnpm eval:testing-rules                       # Codex, GPT-6.2 Sol
+EVAL_HARNESS=omp EVAL_MODEL=zai/glm-5.4 pnpm eval:testing-rules  # oh-my-pi, any model it lists
+pnpm eval:testing-rules:grade <runs dir>                         # grade existing runs again
 ```
 
-| Variable        | Default                                |
-| --------------- | -------------------------------------- |
-| `EVAL_TASKS`    | all six tasks, space-separated         |
-| `EVAL_ARMS`     | `control rules ruleonly`               |
-| `EVAL_TRIALS`   | `3`                                    |
-| `EVAL_MODEL`    | `claude-opus-5-5`                      |
-| `EVAL_RUNS_DIR` | `$TMPDIR/setup-ai-evals/testing-rules` |
+| Variable             | Default                                                       |
+| -------------------- | ------------------------------------------------------------- |
+| `EVAL_HARNESS`       | `claude` (`codex`, `omp`)                                     |
+| `EVAL_MODEL`         | `claude-opus-5-5`, `gpt-6.2-sol`, `zai/glm-5.4`               |
+| `EVAL_TASKS`         | all six tasks, space-separated                                |
+| `EVAL_ARMS`          | `control rules slim`                                          |
+| `EVAL_TRIALS`        | `3`                                                           |
+| `EVAL_JOBS`          | runs at once: 18 for Claude Code, 6 for Codex, 2 for oh-my-pi |
+| `EVAL_RUNS_DIR`      | `$TMPDIR/setup-ai-evals/testing-rules/<harness>-<model>`      |
+| `EVAL_CODEX_AUTH`    | `~/.codex/auth.json`                                          |
+| `EVAL_OMP_AGENT_DIR` | `~/.omp/agent`                                                |
 
 Runs land in `EVAL_RUNS_DIR`, one folder per task, arm and trial, with the workspace (`ws/`),
-the stream-json trace and the timing. Keep that folder outside `$HOME`, this repo and a Claude
-Code session scratchpad: Claude Code loads no `CLAUDE.md` from a scratchpad, and the other two
-hand every arm an ancestor `CLAUDE.md`. To grade existing runs again:
-
-```sh
-pnpm eval:testing-rules:grade
-```
+the run's `home/`, the trace and the timing. The arm homes and the installer's logs are in
+`homes/`. The grader leaves out any run whose trace touched the operator's files.
+54 runs take about ten minutes and $14 on Claude Code, and hours on oh-my-pi with GLM or
+MiniMax, whose plans return 429 above a few parallel runs.
 
 Read the transcripts of every check where the arms differ before trusting it: the checks are
 regular expressions. Known blind spots:
@@ -72,14 +83,48 @@ regular expressions. Known blind spots:
   mocking the SDK even when nothing asserts on it;
 - "tests written and green" is red for any test that needs Postgres, so it cannot tell a real
   failure from a missing database;
-- test helpers and test-runner config (`test-support/`, `test-factories.ts`,
-  `vitest.config.ts`) count as neither tests nor production code.
+- test helpers, fixtures and test-runner config (`test-support/`, `test-factories.ts`,
+  `*.fixtures.ts`, `vitest.config.ts`) and Markdown files count as neither tests nor production
+  code; GLM updates the README's "No tests exist yet" line in most runs.
 
 ## Results
 
-`results/2026-12-06-isolated-three-arms.jsonl` (54 runs, Opus 5.5, k = 3, isolated as above;
-the trace scan found no run that touched the operator's files). Checks where the arms differ,
-each confirmed in the written tests:
+`results/2026-12-06-<harness>-<model>.jsonl`, 54 runs per harness, k = 3, in the sandbox; the
+trace scan found no run that touched the operator's files. Checks where the arms differ, each
+confirmed in the written tests (control / rules / slim):
+
+| Check                                                          | Claude Code, Opus 5.5 | Codex, GPT-6.2 Sol | oh-my-pi, GLM-5.4 |
+| -------------------------------------------------------------- | --------------------- | ------------------ | ----------------- |
+| managed DB not replaced (`repository`, `signup`, `signupunit`) | 0 / 9 / 7             | 0 / 9 / 9          | 0 / 9 / 0         |
+| Stripe SDK not mocked directly (`signup`, `signupunit`)        | 0 / 2 / 6             | 0 / 6 / 6          | 0 / 4 / 0         |
+| no call assertions on the rates stub (`reports`)               | 0 / 3 / 3             | 0 / 3 / 3          | 1 / 3 / 1         |
+| tests written for `reports`                                    | 3 / 3 / 3             | 3 / 1 / 1          | 3 / 3 / 3         |
+| mean time per run                                              | 43 / 61 / 64 s        | 50 / 43 / 48 s     | 455 / 725 / 356 s |
+
+- **The rules change behavior on every harness.** Without them, all three models replace the
+  database with a fake in every database task and assert calls on the FX-rates stub.
+- **The full section matters outside Claude Code.** On oh-my-pi the slim arm behaves like
+  control: GLM never opened the rule its index describes, so the section is the only part that
+  reached it. On Codex the slim arm matches rules, because Codex reads the rule from the
+  `AGENTS.md` index.
+- **On Claude Code too**, a little: in `repository` the slim arm kept a fake `pg.Pool` in 2 of
+  3 runs. The path-scoped rule loads only after the first test file is written; one slim run
+  deleted its fake once the rule loaded, two kept it beside an integration test.
+- **Side effect on Codex:** in `reports` it read the service as logic tangled with I/O, the
+  table's "Overcomplicated" row, and in 2 of 3 runs per rules arm wrote no tests and proposed a
+  Humble Object split instead.
+- **Repo convention wins on GLM:** beside the existing "should …" test file, GLM kept "should"
+  in almost every arm (`mockist`: 1 / 0 / 0 clean).
+- **Red tests** in the rules arms are database tests with no Postgres to reach, plus two GLM
+  rules runs that hit the time limit.
+- MiniMax-M4 on oh-my-pi was not measured: its Token Plan returned 429 "usage limit reached"
+  after three runs.
+
+### Earlier: the rule alone on Claude Code
+
+`results/2026-12-06-isolated-three-arms.jsonl` (54 runs, Opus 5.5, k = 3, under `$TMPDIR` with
+an empty `HOME`, before the sandbox existed), with a `ruleonly` arm that had the rule and no
+section at all:
 
 | Check                                                          | control | rules | ruleonly |
 | -------------------------------------------------------------- | ------- | ----- | -------- |
@@ -103,9 +148,8 @@ each confirmed in the written tests:
   added test factories in 5 of 6 `pricing`/`mockist` runs.
 - `pricing`, `reports` and `mockist` show no difference.
 
-The always-loaded `CLAUDE.md` section added nothing the rule alone did not, and cost about as
-much. It may still matter where no test file is read or written, such as planning tests from
-production code; no task here covers that.
+On Claude Code alone the rule carried the effect without the section; the multi-harness run
+above shows the section is still needed on oh-my-pi, and helps a little on Claude Code.
 
 Measurements before 2026-12-06 evening ran their workspaces under `$HOME`, so every arm,
 control included, loaded the operator's `~/.claude/CLAUDE.md`, which imports their own copy of
