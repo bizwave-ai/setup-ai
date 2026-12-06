@@ -112,6 +112,7 @@ export const ITEMS: readonly Item[] = [
       'claude-md/check-docs.md',
       'claude-md/comments.md',
       'claude-md/readability.md',
+      'claude-md/testing.md',
       'claude-md/language.md',
       'claude-md/scope-discipline.md',
       'claude-md/commits.md',
