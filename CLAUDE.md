@@ -30,7 +30,7 @@ for working on this repo.
 - `pnpm build` bundles to `dist/cli.mjs` with tsdown.
 - `pnpm eval:testing-rules` (with `EVAL_TOKEN`) runs headless Claude Code with and without
   the testing rules on a fixture repo; `evals/testing-rules/README.md` explains it. Run it
-  after changing `payload/claude-md/testing.md` or `payload/rules/tests.md`.
+  after changing `payload/claude-md/tests.md` or `payload/rules/tests.md`.
 
 ## Design rules
 

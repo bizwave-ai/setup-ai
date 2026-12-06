@@ -34,7 +34,7 @@ git -C "$RUN/ws" -c user.name=eval -c user.email=eval@example.invalid -c commit.
 # The rules arm gets the shipped Engineering rules for tests: the CLAUDE.md section and the
 # path-scoped rule, as a user-level config dir.
 if [ "$ARM" = rules ]; then
-  cp "$REPO/payload/claude-md/testing.md" "$RUN/config/CLAUDE.md"
+  cp "$REPO/payload/claude-md/tests.md" "$RUN/config/CLAUDE.md"
   mkdir -p "$RUN/config/rules"
   cp "$REPO/payload/rules/tests.md" "$RUN/config/rules/tests.md"
 fi

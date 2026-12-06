@@ -1,11 +1,11 @@
 # Testing rules eval
 
-Checks whether the testing part of the Engineering rules (`payload/claude-md/testing.md` and
+Checks whether the testing part of the Engineering rules (`payload/claude-md/tests.md` and
 `payload/rules/tests.md`) changes how Claude Code writes tests. Each task runs headless in two
 arms on a copy of a small TypeScript/Vitest shop (`template/`):
 
 - **control**: an empty config dir, no instructions;
-- **rules**: the config dir holds `testing.md` as `CLAUDE.md` and `tests.md` in `rules/`, as
+- **rules**: the config dir holds the Tests section as `CLAUDE.md` and the Tests rule in `rules/`, as
   setup-ai installs them.
 
 | Task         | Prompt targets                                                    | What pushes against the rules          |
