@@ -7,12 +7,15 @@ set -euo pipefail
 SCRIPTS=$(cd "$(dirname "$0")" && pwd)
 EVAL_DIR=$(dirname "$SCRIPTS")
 RUNS=${EVAL_RUNS_DIR:-$HOME/.cache/setup-ai/evals/testing-rules}
+case "$RUNS" in /*) ;; *) RUNS="$PWD/$RUNS" ;; esac
+export EVAL_RUNS_DIR="$RUNS"
+REPO=$(cd "$EVAL_DIR/../.." && pwd)
 TASKS=${EVAL_TASKS:-pricing signup reports signupunit repository mockist}
 TRIALS=${EVAL_TRIALS:-3}
 : "${EVAL_TOKEN:?EVAL_TOKEN must hold a Claude OAuth token}"
 
 # A run inside this repo would load its CLAUDE.md as an ancestor in both arms.
-case "$RUNS" in "$(cd "$EVAL_DIR/../.." && pwd)"*)
+case "$RUNS" in "$REPO" | "$REPO"/*)
   echo "EVAL_RUNS_DIR must be outside the setup-ai repo: its CLAUDE.md would load in both arms" >&2
   exit 2
   ;;
