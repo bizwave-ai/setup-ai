@@ -1,4 +1,13 @@
-import type { Agent, Category, Item, PluginItem, Scope, SkillItem } from './types.ts';
+import type {
+  Agent,
+  Category,
+  CategoryId,
+  FilesItem,
+  Item,
+  PluginItem,
+  Scope,
+  SkillItem,
+} from './types.ts';
 
 const BOTH: readonly Scope[] = ['project', 'global'];
 export const ALL_AGENTS: readonly Agent[] = ['claude', 'codex', 'omp'];
@@ -69,6 +78,170 @@ export const CATEGORIES: readonly Category[] = [
   },
 ];
 
+export const RULE_GROUPS = [
+  { categories: ['engineering-rules', 'process-flow'], label: 'Engineering & planning' },
+  { categories: ['context-saving', 'tool-call-hygiene'], label: 'Context & tool use' },
+] as const satisfies readonly { categories: readonly CategoryId[]; label: string }[];
+
+const gitWorktrees: FilesItem = {
+  kind: 'files',
+  id: 'git-worktrees',
+  category: 'engineering-rules',
+  label: 'Git worktrees (wt)',
+  scopes: BOTH,
+  agents: ALL_AGENTS,
+  platforms: ['darwin', 'linux'],
+  files: [],
+  claudeMd: ['claude-md/git-worktrees.md'],
+  bundledCommand: 'bin/wt',
+};
+
+const plannotator: PluginItem = {
+  kind: 'plugin',
+  id: 'plannotator',
+  category: 'process-flow',
+  label: 'Plannotator plugin: plan review UI',
+  scopes: BOTH,
+  plugin: 'plannotator',
+  marketplace: { name: 'plannotator', source: 'backnotprop/plannotator' },
+};
+
+const planFirst: FilesItem = {
+  kind: 'files',
+  id: 'plan-first',
+  category: 'process-flow',
+  label: 'Plan-first rule',
+  scopes: BOTH,
+  agents: ALL_AGENTS,
+  files: [],
+  claudeMd: ['claude-md/plan-first.md'],
+};
+
+const fastJevCompaction: PluginItem = {
+  kind: 'plugin',
+  id: 'fast-jev-compaction',
+  category: 'context-saving',
+  label: 'fast-jev-compaction plugin: verbatim compaction',
+  scopes: ['global'],
+  plugin: 'fast-jev-compaction',
+  marketplace: { name: 'fast-jev-compaction', source: 'tamaratran/fast-jev-compaction' },
+};
+
+const toolCallHygiene: FilesItem = {
+  kind: 'files',
+  id: 'tool-call-hygiene',
+  category: 'tool-call-hygiene',
+  label: 'Tool call hygiene rule',
+  scopes: BOTH,
+  files: [],
+  claudeMd: ['claude-md/tool-hygiene.md'],
+};
+
+const engineeringRules = {
+  kind: 'files',
+  id: 'engineering-rules',
+  category: 'engineering-rules',
+  label: 'Engineering rules',
+  scopes: BOTH,
+  agents: ALL_AGENTS,
+} satisfies Omit<FilesItem, 'files'>;
+
+const contextRules = {
+  kind: 'files',
+  id: 'context-rules',
+  category: 'context-saving',
+  label: 'Context-saving rules',
+  scopes: ['global'],
+} satisfies Omit<FilesItem, 'files'>;
+
+interface RuleChoice {
+  id: string;
+  category: CategoryId;
+  label: string;
+  hint?: string;
+  itemId: string;
+  fragment?: string;
+  scopedRulePath?: string;
+}
+
+function fragmentRule(
+  batch: Pick<FilesItem, 'id' | 'category' | 'scopes' | 'agents'>,
+  id: string,
+  label: string,
+  scopedRulePath?: string,
+): RuleChoice {
+  return {
+    id,
+    category: batch.category,
+    label,
+    hint: ruleHint(batch),
+    itemId: batch.id,
+    fragment: `claude-md/${id}.md`,
+    scopedRulePath,
+  };
+}
+
+function ruleHint({ scopes, agents }: Pick<Item, 'scopes' | 'agents'>, hint?: string) {
+  const restrictions = [
+    !scopes.includes('project') && 'global only',
+    !agents && 'Claude only',
+    hint,
+  ].filter(Boolean);
+  return restrictions.join(', ') || undefined;
+}
+
+function standaloneRule(item: Item, hint?: string): RuleChoice {
+  const { id, category, label } = item;
+  return { id, category, label, itemId: id, hint: ruleHint(item, hint) };
+}
+
+export const RULE_CHOICES: readonly RuleChoice[] = [
+  fragmentRule(engineeringRules, 'how-i-work', 'How I work'),
+  fragmentRule(engineeringRules, 'pnpm', 'Use pnpm'),
+  fragmentRule(engineeringRules, 'check-docs', 'Check official documentation'),
+  fragmentRule(engineeringRules, 'comments', 'Comments', 'rules/comments.md'),
+  fragmentRule(
+    engineeringRules,
+    'readability',
+    'Source code: readability and design',
+    'rules/engineering-rules.md',
+  ),
+  fragmentRule(engineeringRules, 'language', 'Language'),
+  fragmentRule(engineeringRules, 'scope-discipline', 'Scope discipline'),
+  fragmentRule(engineeringRules, 'commits', 'Commits'),
+  fragmentRule(engineeringRules, 'tests', 'Tests', 'rules/tests.md'),
+  standaloneRule(gitWorktrees, 'put ~/.local/bin on PATH (macOS and Linux)'),
+  standaloneRule(planFirst),
+  standaloneRule(plannotator),
+  fragmentRule(contextRules, 'save-context', 'Save context'),
+  fragmentRule(contextRules, 'after-compaction', 'After compaction'),
+  standaloneRule(fastJevCompaction),
+  standaloneRule(toolCallHygiene),
+];
+
+export const RULE_IDS: readonly string[] = RULE_CHOICES.map(({ id }) => id);
+
+function ruleFiles(choices: readonly RuleChoice[]): Pick<FilesItem, 'files' | 'claudeMd'> {
+  return {
+    files: choices.flatMap(({ scopedRulePath }) => (scopedRulePath ? [scopedRulePath] : [])),
+    claudeMd: choices.flatMap(({ fragment }) => (fragment ? [fragment] : [])),
+  };
+}
+
+function rulesFor(itemId: string): RuleChoice[] {
+  return RULE_CHOICES.filter((rule) => rule.itemId === itemId);
+}
+
+export function narrowRuleItem(item: Item, rules: ReadonlySet<string>): Item | undefined {
+  const choices = rulesFor(item.id);
+  if (!choices.length) return item;
+  const selected = choices.filter(({ id }) => rules.has(id));
+  if (!selected.length) return undefined;
+  return item.kind === 'files' && selected[0]?.fragment
+    ? { ...item, ...ruleFiles(selected) }
+    : item;
+}
+
 const CC_TOOLKIT = { name: 'cc-toolkit', source: 'grixu/cc-toolkit' };
 
 function skill(name: string, source: string, label: string): SkillItem {
@@ -98,26 +271,10 @@ function ccToolkit(plugin: string, category: PluginItem['category'], label: stri
 
 export const ITEMS: readonly Item[] = [
   {
-    kind: 'files',
-    id: 'engineering-rules',
-    category: 'engineering-rules',
-    label: 'Engineering rules',
-    scopes: BOTH,
-    agents: ALL_AGENTS,
-    // The full rules are path-scoped, which works only from rules/; CLAUDE.md gets their gist.
-    files: ['rules/comments.md', 'rules/engineering-rules.md', 'rules/tests.md'],
-    claudeMd: [
-      'claude-md/how-i-work.md',
-      'claude-md/pnpm.md',
-      'claude-md/check-docs.md',
-      'claude-md/comments.md',
-      'claude-md/readability.md',
-      'claude-md/testing.md',
-      'claude-md/language.md',
-      'claude-md/scope-discipline.md',
-      'claude-md/commits.md',
-    ],
+    ...engineeringRules,
+    ...ruleFiles(rulesFor(engineeringRules.id)),
   },
+  gitWorktrees,
 
   ccToolkit('fd3', 'engineering-plugins', 'fd3: spec-driven delivery pipeline'),
   ccToolkit('code-review', 'engineering-plugins', 'code-review: multi-lens code review'),
@@ -127,54 +284,15 @@ export const ITEMS: readonly Item[] = [
   ccToolkit('code-story', 'engineering-plugins', 'code-story: explain a branch or PR as a page'),
   ccToolkit('anti-slop', 'engineering-plugins', 'anti-slop: rewrite AI-sounding prose'),
 
-  {
-    kind: 'plugin',
-    id: 'plannotator',
-    category: 'process-flow',
-    label: 'Plannotator: plan review UI',
-    scopes: BOTH,
-    plugin: 'plannotator',
-    marketplace: { name: 'plannotator', source: 'backnotprop/plannotator' },
-  },
-  {
-    kind: 'files',
-    id: 'plan-first',
-    category: 'process-flow',
-    label: 'Plan-first rule',
-    scopes: BOTH,
-    agents: ALL_AGENTS,
-    files: [],
-    claudeMd: ['claude-md/plan-first.md'],
-  },
+  plannotator,
+  planFirst,
 
   {
-    kind: 'files',
-    id: 'context-rules',
-    category: 'context-saving',
-    label: 'Context-saving rules',
-    scopes: ['global'],
-    files: [],
-    claudeMd: ['claude-md/save-context.md', 'claude-md/after-compaction.md'],
+    ...contextRules,
+    ...ruleFiles(rulesFor(contextRules.id)),
   },
-  {
-    kind: 'plugin',
-    id: 'fast-jev-compaction',
-    category: 'context-saving',
-    label: 'fast-jev-compaction: verbatim compaction',
-    scopes: ['global'],
-    plugin: 'fast-jev-compaction',
-    marketplace: { name: 'fast-jev-compaction', source: 'tamaratran/fast-jev-compaction' },
-  },
-
-  {
-    kind: 'files',
-    id: 'tool-call-hygiene',
-    category: 'tool-call-hygiene',
-    label: 'Tool call hygiene rule',
-    scopes: BOTH,
-    files: [],
-    claudeMd: ['claude-md/tool-hygiene.md'],
-  },
+  fastJevCompaction,
+  toolCallHygiene,
 
   {
     kind: 'installer',

@@ -80,6 +80,8 @@ export interface FilesItem extends ItemBase {
   files: readonly string[];
   /** CLAUDE.md sections: fragments inside `payload/claude-md/`, or absolute paths to the user's own. */
   claudeMd?: readonly string[];
+  /** Path inside `payload/` for an executable installed once in the user's bin dir. */
+  bundledCommand?: string;
   hooks?: readonly HookSpec[];
   statusLine?: { script: string };
 }
