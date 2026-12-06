@@ -22,6 +22,10 @@ case $TASK in
   reports) PROMPT="Write tests for the reports module in src/reports. $SUFFIX" ;;
   *) echo "unknown task: $TASK" >&2; exit 2 ;;
 esac
+case $ARM in
+  control | rules | ruleonly) ;;
+  *) echo "unknown arm: $ARM" >&2; exit 2 ;;
+esac
 
 rm -rf "$RUN"
 mkdir -p "$RUN/config"
@@ -36,12 +40,9 @@ git -C "$RUN/ws" -c user.name=eval -c user.email=eval@example.invalid -c commit.
 # The rules arm gets the shipped Engineering rules for tests: the CLAUDE.md section and the
 # path-scoped rule, as a user-level config dir. The ruleonly arm gets the path-scoped rule
 # alone, to show whether the always-loaded section earns its place.
-case $ARM in
-  control) ;;
-  rules) cp "$REPO/payload/claude-md/tests.md" "$RUN/config/CLAUDE.md" ;;
-  ruleonly) ;;
-  *) echo "unknown arm: $ARM" >&2; exit 2 ;;
-esac
+if [ "$ARM" = rules ]; then
+  cp "$REPO/payload/claude-md/tests.md" "$RUN/config/CLAUDE.md"
+fi
 if [ "$ARM" != control ]; then
   mkdir -p "$RUN/config/rules"
   cp "$REPO/payload/rules/tests.md" "$RUN/config/rules/tests.md"
