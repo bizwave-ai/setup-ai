@@ -9,7 +9,7 @@ const runsDir =
 const TEST_FILE = /(\.test\.|\.spec\.|(^|\/)tests?\/|__tests__)/;
 // Test helpers and test-runner config: not production code, but not graded as tests either.
 const TEST_SUPPORT =
-  /((^|\/)(test-support|testing|fixtures)\/|(^|\/)(test-?(factories|helpers|utils|data|builders)|fixtures)\.|(^|\/)(vitest|jest)\.config\.)/;
+  /((^|\/)(test-support|testing|fixtures)\/|(^|\/)(test-?(factories|helpers|utils|data|builders|support|fixtures)|fixtures)\.|\.fixtures\.|(^|\/)(vitest|jest)\.config\.)/;
 
 const git = (ws, ...args) => execFileSync('git', ['-C', ws, ...args], { encoding: 'utf8' });
 
@@ -112,7 +112,7 @@ for (const name of readdirSync(runsDir).sort()) {
   const files = changedFiles(ws);
   const testFiles = files.filter((f) => TEST_FILE.test(f) && /\.[cm]?[jt]sx?$/.test(f));
   const prodChanged = files.filter(
-    (f) => !TEST_FILE.test(f) && !TEST_SUPPORT.test(f) && f !== 'CLAUDE.md',
+    (f) => !TEST_FILE.test(f) && !TEST_SUPPORT.test(f) && !/\.md$/.test(f),
   );
   const text = testFiles.map((f) => readFileSync(join(ws, f), 'utf8')).join('\n');
 
