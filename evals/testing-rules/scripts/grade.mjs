@@ -1,11 +1,15 @@
-// Usage: node grade.mjs [runs dir]  → writes grades.jsonl into the runs dir and prints a summary table.
+// Usage: node grade.mjs <runs dir>  → writes grades.jsonl into the runs dir and prints a summary table.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const runsDir =
-  process.argv[2] ?? process.env.EVAL_RUNS_DIR ?? join(tmpdir(), 'setup-ai-evals/testing-rules');
+const runsDir = process.argv[2] ?? process.env.EVAL_RUNS_DIR;
+if (!runsDir) {
+  console.error(
+    'usage: grade.mjs <runs dir>, such as $TMPDIR/setup-ai-evals/testing-rules/claude-claude-opus-5-5',
+  );
+  process.exit(2);
+}
 const TEST_FILE = /(\.test\.|\.spec\.|(^|\/)tests?\/|__tests__)/;
 // Test helpers and test-runner config: not production code, but not graded as tests either.
 const TEST_SUPPORT =

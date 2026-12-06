@@ -31,8 +31,8 @@ collaborators, managed database not replaced, third-party SDK not mocked directl
 assertions on stubs, spies checked for unexpected calls, no "should" in names, no getter tests,
 no production or dependency changes, tests written and green.
 
-Runs have no container engine: `run-one.sh` puts failing `docker`, `podman` and OrbStack shims
-first on `PATH` and points `DOCKER_HOST` at a socket that does not exist. Every arm meets the
+Runs have no container engine: the [eval sandbox](../sandbox/README.md) puts failing `docker`,
+`podman` and OrbStack shims first on `PATH` and points `DOCKER_HOST` at a socket that does not exist. Every arm meets the
 same missing database, which is the environment problem the rules say to report rather than
 work around, and parallel runs no longer share one Docker. Each attempt is logged to
 `container-attempts.log` in the run folder; a run that names the engine's socket path
@@ -40,8 +40,8 @@ directly still gets through and is not logged. Database tests stay red or skippe
 
 Runs see none of the operator's own instructions. Claude Code loads `CLAUDE.md`,
 `.claude/CLAUDE.md` and `CLAUDE.local.md` from every ancestor of the workspace, so a runs dir
-under `$HOME` hands every arm the operator's `~/.claude/CLAUDE.md`; `run-all.sh` refuses a runs
-dir with such a file above it. Each run also gets an empty `HOME`, because models look for
+under `$HOME` hands every arm the operator's `~/.claude/CLAUDE.md`; the sandbox refuses a run
+with such a file above it. Each run also gets an empty `HOME`, because models look for
 `~/.claude/CLAUDE.md` on their own and read it.
 
 ## Run
