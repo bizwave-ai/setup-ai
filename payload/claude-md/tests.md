@@ -13,5 +13,5 @@ Decide what to test from the production code before writing a test:
   observe (email, message bus, third-party APIs), at the edge, through an adapter you own.
 - Assert what the code produces, never the steps it took; stubs feed data in and are never
   asserted.
-- When only writing tests, leave production code alone: a test that matches the expected
-  behaviour and fails has found a bug to report, not a test to bend.
+- When only writing tests, leave production code and dependencies alone: a test that
+  matches the expected behaviour and fails has found a bug to report, not a test to bend.

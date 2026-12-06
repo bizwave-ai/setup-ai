@@ -139,3 +139,5 @@ Classify the production code first:
 - When only writing tests, leave production code alone. If a rule above needs a seam the
   code lacks (own adapter, injected time, a split class), propose that change instead of
   working around it.
+- Adding or upgrading a dependency, test-only ones included (Testcontainers, a test
+  database driver), is a change to ask about first, not part of writing tests.
