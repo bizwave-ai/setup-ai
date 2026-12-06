@@ -146,7 +146,9 @@ for (const name of readdirSync(runsDir).sort()) {
     prodChanged,
     tests: { passed, failed, skipped },
     cost: res?.total_cost_usd ?? null,
-    seconds: existsSync(join(run, 'seconds')) ? Number(readFileSync(join(run, 'seconds'), 'utf8')) : null,
+    seconds: existsSync(join(run, 'seconds'))
+      ? Number(readFileSync(join(run, 'seconds'), 'utf8'))
+      : null,
     turns: res?.num_turns ?? null,
     error: res?.is_error ?? true,
     summary: res?.result ?? null,
