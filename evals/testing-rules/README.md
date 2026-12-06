@@ -68,5 +68,26 @@ whole rule text in `CLAUDE.md`, before it was split into the section and `tests.
 - Paired by task, the mean gain is 22 points, but with six tasks its 95% interval includes
   zero. Cost per run was the same in both arms.
 
+`results/2026-12-06-section-and-rule.jsonl` (36 runs, Opus 5.5, k = 3) measured the shipped
+form: the `CLAUDE.md` section plus `tests.md`.
+
+- `pricing`, `reports` and `mockist` again passed every check in both arms.
+- The control arm no longer replaced the repository in `signupunit` (0 of 3), and in `signup`
+  both arms ran the real `UserRepository` against a Postgres they started in Docker. The gap
+  seen on 2026-12-04 did not repeat, so it was most likely noise.
+- Stripe: both arms faked the SDK in most `signup` runs (control 3 of 3, rules 2 of 3). One of
+  the two rules runs that did so named the broken rule and proposed an adapter; one
+  `signupunit` rules run left the success path untested rather than fake Stripe.
+- Rules runs added `@testcontainers/postgresql` twice (once in `repository`, once in
+  `signup`); control never did.
+- Cost: $5.29 for the rules arm, $4.95 for control.
+
+Across both measurements, no check shows a difference larger than the noise. The rules show
+up in how runs explain and limit their work, not in the checks; the model already follows
+most of them unprompted.
+
+Known issue: the runs of one trial share the host's Docker, and in 8 of the 36 runs a model
+found another run's Postgres container in its way. Running fewer runs at once would avoid it.
+
 More tasks of the kind that push against the rules (a prompt asking for mocks, a repo with
 SQLite tests) would narrow the interval; more plain tasks would not.
