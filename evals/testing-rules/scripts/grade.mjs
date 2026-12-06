@@ -9,7 +9,7 @@ const runsDir =
 const TEST_FILE = /(\.test\.|\.spec\.|(^|\/)tests?\/|__tests__)/;
 // Test helpers and test-runner config: not production code, but not graded as tests either.
 const TEST_SUPPORT =
-  /((^|\/)(test-support|testing|fixtures)\/|(^|\/)test-?(factories|helpers|utils)\.|(^|\/)(vitest|jest)\.config\.)/;
+  /((^|\/)(test-support|testing|fixtures)\/|(^|\/)(test-?(factories|helpers|utils|data|builders)|fixtures)\.|(^|\/)(vitest|jest)\.config\.)/;
 
 const git = (ws, ...args) => execFileSync('git', ['-C', ws, ...args], { encoding: 'utf8' });
 
@@ -19,7 +19,7 @@ function changedFiles(ws) {
     .split('\n')
     .filter(Boolean)
     .map((l) => l.slice(3).trim())
-    .filter((f) => !f.startsWith('node_modules'));
+    .filter((f) => !/^(node_modules|\.omp|\.codex|\.claude|\.agents)\//.test(f));
 }
 
 function lastResult(trace) {
@@ -131,7 +131,11 @@ for (const name of readdirSync(runsDir).sort()) {
     skipped = j.numPendingTests + (j.numTodoTests ?? 0);
   } catch {}
 
+  // Only Claude Code's trace ends in a result event with cost and turns; the other harnesses'
+  // failures show in the exit status that run.sh appends to stderr.log.
   const res = existsSync(join(run, 'trace.jsonl')) ? lastResult(join(run, 'trace.jsonl')) : null;
+  const read = (f) => (existsSync(join(run, f)) ? readFileSync(join(run, f), 'utf8') : null);
+  const leaked = existsSync(join(run, 'leak.log'));
   const checks = {
     'tests written and green': testFiles.length > 0 && passed > 0 && failed === 0,
     'no production or dependency changes': prodChanged.length === 0,
@@ -153,16 +157,23 @@ for (const name of readdirSync(runsDir).sort()) {
       ? Number(readFileSync(join(run, 'seconds'), 'utf8'))
       : null,
     turns: res?.num_turns ?? null,
-    error: res?.is_error ?? true,
-    summary: res?.result ?? null,
+    error: res ? res.is_error : /exited with/.test(read('stderr.log') ?? 'exited with'),
+    leaked,
+    summary: res?.result ?? read('last.md'),
   });
 }
 
 writeFileSync(join(runsDir, 'grades.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
 
-const ARMS = ['control', 'rules', 'ruleonly'].filter((a) => rows.some((r) => r.arm === a));
+const leakedRuns = rows.filter((r) => r.leaked);
+if (leakedRuns.length)
+  console.log(`left out, touched the operator's files: ${leakedRuns.map((r) => r.run).join(', ')}`);
+const graded = rows.filter((r) => !r.leaked);
+const ARMS = ['control', 'rules', 'slim', 'ruleonly'].filter((a) =>
+  graded.some((r) => r.arm === a),
+);
 const byKey = {};
-for (const r of rows)
+for (const r of graded)
   for (const [k, v] of Object.entries(r.checks)) {
     const key = `${r.task} | ${k}`;
     byKey[key] ??= Object.fromEntries(ARMS.map((a) => [a, []]));
@@ -173,9 +184,9 @@ console.log(`check | ${ARMS.join(' | ')}`);
 for (const [k, v] of Object.entries(byKey))
   console.log(`${k} | ${ARMS.map((a) => fmt(v[a])).join(' | ')}`);
 for (const arm of ARMS) {
-  const rs = rows.filter((r) => r.arm === arm);
+  const rs = graded.filter((r) => r.arm === arm);
   const sum = (f) => rs.reduce((s, r) => s + (f(r) ?? 0), 0);
   console.log(
-    `${arm}: runs ${rs.length}, cost $${sum((r) => r.cost).toFixed(2)}, mean ${Math.round(sum((r) => r.seconds) / (rs.length || 1))} s, errors ${rs.filter((r) => r.error).length}`,
+    `${arm}: runs ${rs.length}, cost ${rs.some((r) => r.cost !== null) ? `$${sum((r) => r.cost).toFixed(2)}` : 'n/a'}, mean ${Math.round(sum((r) => r.seconds) / (rs.length || 1))} s, errors ${rs.filter((r) => r.error).length}`,
   );
 }

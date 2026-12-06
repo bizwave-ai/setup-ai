@@ -1,47 +1,68 @@
 #!/usr/bin/env bash
-# Runs every task in every arm, one trial at a time (all tasks of a trial in parallel), then grades.
-# Usage: EVAL_TOKEN=<Claude OAuth token> run-all.sh
-# Optional: EVAL_TASKS, EVAL_ARMS, EVAL_TRIALS (default 3), EVAL_MODEL, EVAL_RUNS_DIR.
+# Runs every task in every arm on one harness and model, then grades.
+# Usage: run-all.sh            (EVAL_HARNESS=claude needs EVAL_TOKEN, a Claude OAuth token)
+# Optional: EVAL_HARNESS (claude|codex|omp), EVAL_MODEL, EVAL_TASKS, EVAL_ARMS, EVAL_TRIALS
+# (default 3), EVAL_JOBS (runs at once), EVAL_RUNS_DIR, EVAL_CODEX_AUTH, EVAL_OMP_AGENT_DIR.
 set -euo pipefail
 
 SCRIPTS=$(cd "$(dirname "$0")" && pwd)
 EVAL_DIR=$(dirname "$SCRIPTS")
+REPO=$(cd "$EVAL_DIR/../.." && pwd)
+HARNESS=${EVAL_HARNESS:-claude}
+case $HARNESS in
+  claude) MODEL=${EVAL_MODEL:-claude-opus-5-5} JOBS=${EVAL_JOBS:-18} AGENT_DIR=.claude ;;
+  codex) MODEL=${EVAL_MODEL:-gpt-6.2-sol} JOBS=${EVAL_JOBS:-6} AGENT_DIR=.codex ;;
+  omp) MODEL=${EVAL_MODEL:-zai/glm-5.4} JOBS=${EVAL_JOBS:-2} AGENT_DIR=.omp/agent ;;
+  *) echo "unknown harness: $HARNESS" >&2; exit 2 ;;
+esac
 TMP=${TMPDIR:-/tmp}
-RUNS=${EVAL_RUNS_DIR:-${TMP%/}/setup-ai-evals/testing-rules}
+RUNS=${EVAL_RUNS_DIR:-${TMP%/}/setup-ai-evals/testing-rules/$HARNESS-${MODEL//\//-}}
 case "$RUNS" in /*) ;; *) RUNS="$PWD/$RUNS" ;; esac
-export EVAL_RUNS_DIR="$RUNS"
 TASKS=${EVAL_TASKS:-pricing signup reports signupunit repository mockist}
-ARMS=${EVAL_ARMS:-control rules ruleonly}
+ARMS=${EVAL_ARMS:-control rules slim}
 TRIALS=${EVAL_TRIALS:-3}
-: "${EVAL_TOKEN:?EVAL_TOKEN must hold a Claude OAuth token}"
-
-# Claude Code loads instruction files from every ancestor of a run's workspace, the user's
-# ~/.claude/CLAUDE.md included when the runs sit under $HOME, and they would reach every arm.
-dir=$RUNS
-while :; do
-  for f in CLAUDE.md .claude/CLAUDE.md CLAUDE.local.md AGENTS.md; do
-    if [ -f "$dir/$f" ]; then
-      echo "EVAL_RUNS_DIR has $dir/$f above it, which would load in every arm; pick a folder outside \$HOME, such as \$TMPDIR" >&2
-      exit 2
-    fi
-  done
-  [ "$dir" = / ] && break
-  dir=$(dirname "$dir")
+for arm in $ARMS; do
+  case $arm in control | rules | slim) ;; *) echo "unknown arm: $arm" >&2; exit 2 ;; esac
 done
+if [ "$HARNESS" = claude ]; then : "${EVAL_TOKEN:?EVAL_TOKEN must hold a Claude OAuth token}"; fi
+export EVAL_TOKEN EVAL_HARNESS=$HARNESS EVAL_MODEL=$MODEL EVAL_RUNS_DIR=$RUNS
 
 mkdir -p "$RUNS"
-rm -rf "$RUNS/template"
+rm -rf "$RUNS/template" "$RUNS/homes"
 cp -R "$EVAL_DIR/template" "$RUNS/template"
 pnpm -C "$RUNS/template" install --silent
+pnpm -C "$REPO" -s build > /dev/null
+
+# One HOME per arm, made by the setup-ai installer itself, so the rules arm holds exactly what a
+# user gets: the Tests section in the agent's instructions file and the Tests rule (Claude Code in
+# rules/, Codex and oh-my-pi in ~/.agents/rules, Codex with an index in AGENTS.md). The slim arm
+# is the same install with the section cut back to its opening paragraph, to show whether the
+# rest of the section earns its place in every session. Other agents' dirs are removed so a run
+# sees only its own harness's config.
+for arm in $ARMS; do
+  h=$RUNS/homes/$arm
+  mkdir -p "$h/$AGENT_DIR"
+  if [ "$arm" != control ]; then
+    env -i HOME="$h" PATH="$PATH" TMPDIR="$TMP" node "$REPO/dist/cli.mjs" -y \
+      --only engineering-rules --rules tests --global engineering-rules > "$h.install.log" 2>&1
+    for other in .claude .codex .omp .agents; do
+      case "$HARNESS:$other" in
+        claude:.claude | codex:.codex | codex:.agents | omp:.omp | omp:.agents) ;;
+        *) rm -rf "${h:?}/$other" ;;
+      esac
+    done
+  fi
+  if [ "$arm" = slim ]; then
+    file=$h/$AGENT_DIR/$([ "$HARNESS" = claude ] && echo CLAUDE.md || echo AGENTS.md)
+    awk '/^Decide what to test/ { cut = 1 } /<!-- \/setup-ai:tests -->/ { cut = 0 } !cut' \
+      "$file" > "$file.slim" && mv "$file.slim" "$file"
+  fi
+done
 
 for trial in $(seq 1 "$TRIALS"); do
   for task in $TASKS; do
-    for arm in $ARMS; do
-      "$SCRIPTS/run-one.sh" "$task" "$arm" "$trial" &
-    done
+    for arm in $ARMS; do echo "$task $arm $trial"; done
   done
-  wait
-  echo "trial $trial finished"
-done
+done | xargs -P "$JOBS" -L 1 "$SCRIPTS/run-one.sh"
 
 node "$SCRIPTS/grade.mjs" "$RUNS"

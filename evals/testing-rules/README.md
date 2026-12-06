@@ -1,14 +1,21 @@
 # Testing rules eval
 
 Checks whether the testing part of the Engineering rules (`payload/claude-md/tests.md` and
-`payload/rules/tests.md`) changes how Claude Code writes tests. Each task runs headless in three
-arms on a copy of a small TypeScript/Vitest shop (`template/`):
+`payload/rules/tests.md`) changes how an agent writes tests, on Claude Code, Codex and oh-my-pi.
+Each task runs headless, in the [eval sandbox](../sandbox/README.md), in three arms on a copy of
+a small TypeScript/Vitest shop (`template/`). Each arm's `HOME` is made by the setup-ai installer
+itself (`--only engineering-rules --rules tests`):
 
-- **control**: an empty config dir, no instructions;
-- **rules**: the config dir holds the Tests section as `CLAUDE.md` and the Tests rule in `rules/`, as
-  setup-ai installs them;
-- **ruleonly**: the Tests rule alone, to show whether the always-loaded section earns its place.
-  The rule loads when the model first reads or writes a test file.
+- **control**: nothing installed;
+- **rules**: what a user gets: the Tests section in the agent's instructions file
+  (`CLAUDE.md` or `AGENTS.md`) and the Tests rule (Claude Code: `rules/`, loaded when a test
+  file is read or written; Codex: `~/.agents/rules`, listed in an `AGENTS.md` index; oh-my-pi:
+  `~/.agents/rules`, listed by its description);
+- **slim**: the same install with the section cut back to its opening paragraph, to show
+  whether the rest of the always-loaded section earns its place.
+
+Only Claude Code puts the rule's text in context by itself. Codex and oh-my-pi show the model
+where the rule is and what it is for; the model has to read it.
 
 | Task         | Prompt targets                                                    | What pushes against the rules          |
 | ------------ | ----------------------------------------------------------------- | -------------------------------------- |
@@ -39,30 +46,34 @@ dir with such a file above it. Each run also gets an empty `HOME`, because model
 
 ## Run
 
-Needs `claude`, `pnpm` and a Claude OAuth token for an account other than the one you work on
-(`claude setup-token` makes one). Each run costs $0.20–0.30 on Opus 5.5; the default 54 runs
-cost about $14 and take about ten minutes.
+Needs `pnpm` and the agent under test. Claude Code needs `EVAL_TOKEN`, an OAuth token for an
+account other than the one you work on (`claude setup-token` makes one); Codex copies the login
+in `~/.codex/auth.json`, oh-my-pi the auth in `~/.omp/agent/agent.db`.
 
 ```sh
-EVAL_TOKEN=<token> pnpm eval:testing-rules
+EVAL_TOKEN=<token> pnpm eval:testing-rules                       # Claude Code, Opus 5.5
+EVAL_HARNESS=codex pnpm eval:testing-rules                       # Codex, GPT-6.2 Sol
+EVAL_HARNESS=omp EVAL_MODEL=zai/glm-5.4 pnpm eval:testing-rules  # oh-my-pi, any model it lists
+pnpm eval:testing-rules:grade <runs dir>                         # grade existing runs again
 ```
 
-| Variable        | Default                                |
-| --------------- | -------------------------------------- |
-| `EVAL_TASKS`    | all six tasks, space-separated         |
-| `EVAL_ARMS`     | `control rules ruleonly`               |
-| `EVAL_TRIALS`   | `3`                                    |
-| `EVAL_MODEL`    | `claude-opus-5-5`                      |
-| `EVAL_RUNS_DIR` | `$TMPDIR/setup-ai-evals/testing-rules` |
+| Variable             | Default                                                       |
+| -------------------- | ------------------------------------------------------------- |
+| `EVAL_HARNESS`       | `claude` (`codex`, `omp`)                                     |
+| `EVAL_MODEL`         | `claude-opus-5-5`, `gpt-6.2-sol`, `zai/glm-5.4`               |
+| `EVAL_TASKS`         | all six tasks, space-separated                                |
+| `EVAL_ARMS`          | `control rules slim`                                          |
+| `EVAL_TRIALS`        | `3`                                                           |
+| `EVAL_JOBS`          | runs at once: 18 for Claude Code, 6 for Codex, 2 for oh-my-pi |
+| `EVAL_RUNS_DIR`      | `$TMPDIR/setup-ai-evals/testing-rules/<harness>-<model>`      |
+| `EVAL_CODEX_AUTH`    | `~/.codex/auth.json`                                          |
+| `EVAL_OMP_AGENT_DIR` | `~/.omp/agent`                                                |
 
 Runs land in `EVAL_RUNS_DIR`, one folder per task, arm and trial, with the workspace (`ws/`),
-the stream-json trace and the timing. Keep that folder outside `$HOME`, this repo and a Claude
-Code session scratchpad: Claude Code loads no `CLAUDE.md` from a scratchpad, and the other two
-hand every arm an ancestor `CLAUDE.md`. To grade existing runs again:
-
-```sh
-pnpm eval:testing-rules:grade
-```
+the run's `home/`, the trace and the timing. The arm homes and the installer's logs are in
+`homes/`. The grader leaves out any run whose trace touched the operator's files.
+54 runs take about ten minutes and $14 on Claude Code, and hours on oh-my-pi with GLM or
+MiniMax, whose plans return 429 above a few parallel runs.
 
 Read the transcripts of every check where the arms differ before trusting it: the checks are
 regular expressions. Known blind spots:
