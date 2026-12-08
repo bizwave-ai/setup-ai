@@ -68,7 +68,7 @@ const catalogLeaves: readonly Leaf[] = ITEMS.flatMap((item): Leaf[] => {
 /** Catalog hint parts the placement pickers replace with their own agent and scope hints. */
 const PLACEMENT_HINT_PARTS = new Set(['Claude only', 'global only']);
 
-export const PLACEMENT_IDS = catalogLeaves.map(({ id }) => id);
+export const PLACEMENT_IDS: readonly string[] = catalogLeaves.map(({ id }) => id);
 export const PERSONAL_SECTION = 'personal-section';
 export const AGENT_LABELS: Readonly<Record<Agent, string>> = {
   claude: 'Claude Code',
