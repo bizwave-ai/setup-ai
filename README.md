@@ -35,10 +35,13 @@ Project-only setup writes only inside the project. Claude plugins are declared i
 project hooks, plugins and styles are Claude-only.
 
 Claude-only projects keep instructions in `.claude/CLAUDE.md`. With Codex or
-oh-my-pi, shared instructions go into `AGENTS.md` and the root `CLAUDE.md` links to it.
+oh-my-pi, shared instructions go into `AGENTS.md` and root `CLAUDE.md` imports them.
+Setup keeps existing imports and direct symlinks between those files. If either root
+path cannot be used, project-only setup stops before writing. Mixed setup skips the
+shared instructions and continues with the remaining items.
+
 Scoped rules go to `.agents/rules/`, with an index in `AGENTS.md`. Claude also gets
-native `.claude/rules/` copies when selected. If both root documents already exist
-with different content, reconcile them before running setup.
+native `.claude/rules/` copies when selected.
 
 | Category                | You get                                                                                                               | Keep in mind                                                                                                                                                                         |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -141,6 +144,8 @@ Pass `--config profile.json` to reuse your choices and add your own MCP servers,
 skills and plugins. Flags override profile fields individually. Use `agents`, `scope`,
 `globalItems` and `projectItems` for exact choices. Use `only`, `rules` and `global`
 to change the defaults for an omitted list; an empty exact list selects none.
+To use `--scope project` with a profile that selects `globalItems`, also pass
+`--global-items ''`.
 
 ```json
 {
