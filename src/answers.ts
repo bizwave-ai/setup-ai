@@ -86,7 +86,9 @@ export async function askOnePassword(): Promise<OnePasswordAnswers | undefined> 
   );
   if (!wanted) return undefined;
   const signIn = await askAccounts();
-  const serviceAccounts = await askServiceAccounts(signIn.accounts);
+  // The service-account commands are shell functions for zsh and bash, which Windows lacks.
+  const serviceAccounts =
+    process.platform === 'win32' ? [] : await askServiceAccounts(signIn.accounts);
   if (serviceAccounts.length > 0) {
     const exports = serviceAccounts.map(({ name }) => `export ${tokenVariable(name)}=…`);
     p.note(
