@@ -103,6 +103,11 @@ const program = new Command()
       globalItems: options.globalItems ?? profile?.globalItems,
       projectItems: options.projectItems ?? profile?.projectItems,
     };
+    if (options.scope === 'project' && !options.globalItems && profile?.globalItems?.length) {
+      throw new Error(
+        `${config} selects globalItems. Pass --global-items '' with --scope project to clear them.`,
+      );
+    }
     await run({
       ...options,
       ...placement,
