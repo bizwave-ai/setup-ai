@@ -121,11 +121,24 @@ const BASH_PATTERNS = [
 // A 1Password value may only land in a shell variable. Redirections are no guard:
 // zsh's MULTIOS tees `op read … 2>&1 >/dev/null | head` to both /dev/null and the
 // pipe, which printed a token on 2026-11-23.
-const OP_SECRET = /\bop\s+(?:read|inject|item\s+get|document\s+get)\b/g;
+// setup-ai writes the user's service-account wrappers around `op` (such as `opa`) to this file.
+const OP_FUNCTIONS = path.join(process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || '', '.config'), 'setup-ai', 'op-functions.sh');
+
+function opCommands() {
+  try {
+    const names = [...fs.readFileSync(OP_FUNCTIONS, 'utf8').matchAll(/^function ([a-z][a-z0-9_]*) \{$/gm)].map(m => m[1]);
+    return `(?:${['op', ...names].join('|')})`;
+  } catch {
+    return 'op';
+  }
+}
+
+const OP = opCommands();
+const OP_SECRET = new RegExp(`\\b${OP}\\s+(?:read|inject|item\\s+get|document\\s+get)\\b`, 'g');
 const OP_ASSIGNED = /[A-Za-z_][A-Za-z0-9_]*=\$\(\s*$/;
 // `op item get --format json` prints concealed values even without --reveal, so only a final
 // jq stage that keeps nothing but label, type and id may follow it.
-const OP_METADATA_LOOKUP = /^op\s+item\s+get\b(?:[^|;&>]|\b2>\s*\/dev\/null)*\|\s*jq\s+(?:-[a-z]+\s+)*'\.fields\[\]\s*(?:\|\s*\{\s*(?:label|type|id)(?:\s*,\s*(?:label|type|id))*\s*\}|\.(?:label|type|id))'\s*(?:$|[;&])/;
+const OP_METADATA_LOOKUP = new RegExp(`^${OP}\\s+item\\s+get\\b` + /(?:[^|;&>]|\b2>\s*\/dev\/null)*\|\s*jq\s+(?:-[a-z]+\s+)*'\.fields\[\]\s*(?:\|\s*\{\s*(?:label|type|id)(?:\s*,\s*(?:label|type|id))*\s*\}|\.(?:label|type|id))'\s*(?:$|[;&])/.source);
 
 function substitutionBody(cmd, start) {
   let depth = 1;
@@ -138,7 +151,7 @@ function substitutionBody(cmd, start) {
 
 function checkOnePassword(cmd) {
   const deny = (id, reason) => ({ blocked: true, pattern: { level: 'critical', id, reason } });
-  if (/\bop\s+run\b[^;&|]*--no-masking/.test(cmd)) {
+  if (new RegExp(`\\b${OP}\\s+run\\b[^;&|]*--no-masking`).test(cmd)) {
     return deny('op-run-unmasked', '`op run --no-masking` prints secrets; drop the flag');
   }
   for (const m of cmd.matchAll(OP_SECRET)) {

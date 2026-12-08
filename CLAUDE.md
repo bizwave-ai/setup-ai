@@ -66,8 +66,14 @@ for working on this repo.
   agent that supports its kind unless its `agents` lists some. Their personal `CLAUDE.md` section
   is `personal.md` beside that profile (or `~/.config/setup-ai/` without one), written by an
   interview: `claude -p` with `payload/setup-ai/interview.md` as the system prompt and
-  `--json-schema` for each turn, continued with `--resume`. An existing `personal.md` is
-  reused without asking; `--interview` asks again.
+  `--json-schema` for each turn, continued with `--resume`. `evals.md` comes from the same
+  loop with `payload/setup-ai/evals-interview.md`; `languages.json` and `1password.json`
+  come from clack prompts and are rendered into sections at run time, replacing the
+  catalog fragment with the same id. Every saved answer is reused without asking;
+  `--interview [topics]` asks again.
+- 1Password service-account commands go to `~/.config/setup-ai/op-functions.sh`, sourced
+  from a marked block in `~/.zshrc` or `~/.bashrc`. `protect-secrets.js` reads the command
+  names from that file, so its path is fixed. Token values never pass through the CLI.
 - Catalog skills install from their source repos with the `skills` CLI; never copy a skill
   into `payload/`.
 - The zvec-grep embedding model is recommended from the machine (Apple Silicon, RAM, cores)

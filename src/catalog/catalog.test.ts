@@ -43,7 +43,8 @@ describe('catalog', () => {
         expect(item.files, `${item.id} must copy ${path}`).toContain(path);
       }
       for (const fragment of item.claudeMd ?? []) {
-        expect(existsSync(payload(fragment)), `${item.id}: ${fragment}`).toBe(true);
+        expect(typeof fragment, `${item.id}: catalog fragments are files`).toBe('string');
+        expect(existsSync(payload(String(fragment))), `${item.id}: ${fragment}`).toBe(true);
       }
       if (item.bundledCommand) {
         expect(existsSync(payload(item.bundledCommand)), `${item.id}: ${item.bundledCommand}`).toBe(

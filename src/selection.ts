@@ -1,6 +1,7 @@
 import { basename, join } from 'node:path';
 import { CATEGORIES, ITEMS, narrowRuleItem } from './catalog/catalog.ts';
 import type { Agent, CategoryId, Command, Item, Scope } from './catalog/types.ts';
+import { sectionId } from './claude-md.ts';
 import {
   type ConfigDir,
   filesDir,
@@ -23,6 +24,8 @@ export interface Selection {
   personal?: readonly Item[];
   /** Extra commands an installer item runs after its install, by item id. */
   postInstall?: Readonly<Record<string, readonly Command[]>>;
+  /** Sections built from the user's answers, each replacing the catalog fragment with its id. */
+  sections?: readonly { id: string; text: string }[];
 }
 
 export interface PlannedItem {
@@ -39,17 +42,32 @@ export function isCategoryId(value: string): value is CategoryId {
   return (CATEGORY_IDS as readonly string[]).includes(value);
 }
 
-type CatalogSelection = Pick<Selection, 'categories' | 'rules'>;
+type CatalogSelection = Pick<Selection, 'categories' | 'rules' | 'sections'>;
 
-function selectedCatalog({ categories, rules }: CatalogSelection): Item[] {
+function selectedCatalog({ categories, rules, sections }: CatalogSelection): Item[] {
   const allowed = rules && new Set(rules);
   const items: Item[] = [];
   for (const item of ITEMS) {
     if (!categories.includes(item.category)) continue;
     const selected = allowed ? narrowRuleItem(item, allowed) : item;
-    if (selected) items.push(selected);
+    if (selected) items.push(withSections(selected, sections ?? []));
   }
   return items;
+}
+
+function withSections(item: Item, sections: NonNullable<Selection['sections']>): Item {
+  if (item.kind !== 'files' || !item.claudeMd || sections.length === 0) return item;
+  const claudeMd = item.claudeMd.map(
+    (source) => sections.find(({ id }) => id === sectionId(source)) ?? source,
+  );
+  return { ...item, claudeMd };
+}
+
+/** Whether the selection installs a catalog item that writes this CLAUDE.md section. */
+export function selectsSection(selection: CatalogSelection, id: string): boolean {
+  return selectedCatalog(selection).some(
+    (item) => item.kind === 'files' && item.claudeMd?.some((source) => sectionId(source) === id),
+  );
 }
 
 /** Categories where the project/global choice changes anything. */
@@ -98,6 +116,7 @@ function globalTargets(
     case 'mcp':
       return mine.map((config) => globalTarget(config, projectDir));
     case 'installer':
+    case 'shell-init':
       return mine.slice(0, 1).map((config) => globalTarget(config, projectDir));
     case 'skill': {
       const claude = mine.find((config) => config.agent === 'claude');

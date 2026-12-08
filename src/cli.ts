@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { resolve } from 'node:path';
 import { Command, InvalidArgumentError } from 'commander';
+import { INTERVIEW_TOPICS, type InterviewTopic } from './answers.ts';
 import { RULE_IDS } from './catalog/catalog.ts';
 import type { CategoryId } from './catalog/types.ts';
-import { personalSectionPath } from './interview.ts';
+import { answersDir } from './interview.ts';
 import { loadProfile } from './profile.ts';
 import { run } from './run.ts';
 import { CATEGORY_IDS, isCategoryId } from './selection.ts';
@@ -30,6 +31,19 @@ function ruleList(value: string): string[] {
   return ids;
 }
 
+function topicList(value: string): InterviewTopic[] {
+  const topics = value.split(',').map((topic) => topic.trim());
+  const unknown = topics.filter(
+    (topic) => !(INTERVIEW_TOPICS as readonly string[]).includes(topic),
+  );
+  if (unknown.length > 0) {
+    throw new InvalidArgumentError(
+      `unknown ${unknown.join(', ')}; choose from ${INTERVIEW_TOPICS.join(', ')}`,
+    );
+  }
+  return topics as InterviewTopic[];
+}
+
 interface CliOptions {
   yes: boolean;
   dryRun: boolean;
@@ -39,7 +53,7 @@ interface CliOptions {
   instances?: string[];
   embedding?: string;
   config?: string;
-  interview: boolean;
+  interview?: true | InterviewTopic[];
 }
 
 const program = new Command()
@@ -73,9 +87,9 @@ const program = new Command()
   )
   .option('--config <path>', 'JSON profile with your selections and personal items')
   .option(
-    '--interview',
-    'interview you again for the personal CLAUDE.md section, kept as personal.md beside the profile',
-    false,
+    '--interview [topics]',
+    `ask again even when answers are saved beside the profile; comma-separated topics (${INTERVIEW_TOPICS.join(', ')}), all when omitted`,
+    topicList,
   )
   .action(async ({ config, interview, ...options }: CliOptions) => {
     const profile = config ? await loadProfile(config) : undefined;
@@ -87,8 +101,8 @@ const program = new Command()
       instances: options.instances ?? profile?.instances,
       embedding: options.embedding ?? profile?.embedding,
       personal: profile?.items,
-      personalPath: personalSectionPath(config && resolve(config)),
-      reinterview: interview,
+      answersDir: answersDir(config && resolve(config)),
+      reinterview: interview === true ? INTERVIEW_TOPICS : interview,
       interactive: !options.yes && Boolean(process.stdout.isTTY),
       projectDir: process.cwd(),
     });

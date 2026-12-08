@@ -4,6 +4,13 @@ import { homedir } from 'node:os';
 import { dirname, sep } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import * as p from '@clack/prompts';
+import {
+  answered,
+  answerFiles,
+  askLanguages,
+  askOnePassword,
+  type InterviewTopic,
+} from './answers.ts';
 import { ALL_AGENTS, CATEGORIES, RULE_CHOICES, RULE_GROUPS } from './catalog/catalog.ts';
 import type { CategoryId, FilesItem, Item } from './catalog/types.ts';
 import {
@@ -19,6 +26,8 @@ import { removeInstallBackups, writeFileAtomic } from './fs.ts';
 import { installItem, planItem } from './installers/index.ts';
 import { describeChange } from './installers/types.ts';
 import { claudeInterviewer, type Interviewer, type InterviewUi, interview } from './interview.ts';
+import { languageSection, parseLanguageAnswers } from './languages.ts';
+import { onePasswordSection, opFunctionsItem, parseOnePasswordAnswers } from './one-password.ts';
 import {
   chosenConfigDirs,
   itemsNotFor,
@@ -26,6 +35,7 @@ import {
   resolveItems,
   type Selection,
   scopeChoices,
+  selectsSection,
   unsupportedItems,
 } from './selection.ts';
 import { findConfigDirs, isHomeDir, PAYLOAD_DIR, type Target } from './target.ts';
@@ -40,10 +50,11 @@ export interface RunOptions {
   personal?: readonly Item[];
   /** zvec-grep model; recommended for this machine when omitted. */
   embedding?: string;
-  /** The personal CLAUDE.md section: written by the interview, added when it exists. */
-  personalPath?: string;
-  /** Interview again even when the personal section exists. */
-  reinterview?: boolean;
+  /** Where the interviews keep their answers (`personal.md`, `languages.json` …); none are asked or added without it. */
+  answersDir?: string;
+  /** Topics to ask about again even when their answers exist. */
+  reinterview?: readonly InterviewTopic[];
+  /** Stands in for `claude -p` in both Claude interviews. */
   interviewer?: Interviewer;
   projectDir: string;
   env?: NodeJS.ProcessEnv;
@@ -79,38 +90,119 @@ const clackUi: InterviewUi = {
   },
 };
 
-async function offerInterview(options: RunOptions, path: string): Promise<void> {
-  if (existsSync(path) && !options.reinterview) return;
-  const wanted = answered(
-    await p.confirm({
-      message: 'Write a personal CLAUDE.md section with Claude? It asks a few questions about you.',
-    }),
-  );
-  if (!wanted) return;
+/** The sections Claude writes with the user, from a prompt in `payload/setup-ai/`. */
+const CLAUDE_INTERVIEWS = {
+  personal: {
+    id: 'personal-section',
+    label: 'Your personal CLAUDE.md section',
+    question: 'Write a personal CLAUDE.md section with Claude? It asks a few questions about you.',
+    prompt: 'setup-ai/interview.md',
+  },
+  evals: {
+    id: 'evals-section',
+    label: 'Your rules for running evals',
+    question:
+      'Write rules for running evals with Claude? For example separate accounts, which tokens to use, usage caps.',
+    prompt: 'setup-ai/evals-interview.md',
+  },
+} as const;
+
+async function offerInterview(
+  options: RunOptions,
+  path: string,
+  { label, question, prompt }: (typeof CLAUDE_INTERVIEWS)[keyof typeof CLAUDE_INTERVIEWS],
+): Promise<void> {
+  if (!answered(await p.confirm({ message: question }))) return;
   let section: string | undefined;
   try {
-    section = await interview(options.interviewer ?? claudeInterviewer(options.env), clackUi);
+    section = await interview(
+      options.interviewer ?? claudeInterviewer(options.env, prompt),
+      clackUi,
+    );
   } catch (error) {
-    p.log.warn(`Skipped the personal section: ${messageOf(error)}`);
+    p.log.warn(`Skipped ${label.toLowerCase()}: ${messageOf(error)}`);
     return;
   }
-  if (!section) return;
+  if (section) await saveAnswer(path, `${section.trim()}\n`);
+}
+
+async function saveAnswer(path: string, content: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${section.trim()}\n`);
+  await writeFile(path, content);
   p.log.success(`Saved to ${path}; keep it next to your profile to reuse it on other machines.`);
 }
 
-function personalSection(path: string): FilesItem {
+function sectionItem(id: string, label: string, path: string): FilesItem {
   return {
     kind: 'files',
-    id: 'personal-section',
+    id,
     category: 'personal',
-    label: 'Your personal CLAUDE.md section',
+    label,
     scopes: ['global'],
     agents: ALL_AGENTS,
     files: [],
     claudeMd: [path],
   };
+}
+
+/** Asks what is missing or asked for again, then adds every saved answer to the selection. */
+async function withAnswers(
+  options: RunOptions,
+  dir: string,
+  selection: Selection,
+  env: NodeJS.ProcessEnv,
+): Promise<Selection> {
+  const files = answerFiles(dir);
+  const shouldAsk = (topic: InterviewTopic) =>
+    options.interactive &&
+    !options.dryRun &&
+    (!existsSync(files[topic]) || Boolean(options.reinterview?.includes(topic)));
+
+  for (const topic of ['personal', 'evals'] as const) {
+    if (shouldAsk(topic)) await offerInterview(options, files[topic], CLAUDE_INTERVIEWS[topic]);
+  }
+  const wantsLanguage = selectsSection(selection, 'language');
+  if (wantsLanguage && shouldAsk('language')) {
+    const languages = await askLanguages();
+    if (languages) await saveAnswer(files.language, `${JSON.stringify(languages, null, 2)}\n`);
+  }
+  const wantsOnePassword = selectsSection(selection, '1password');
+  if (wantsOnePassword && shouldAsk('1password')) {
+    const onePassword = await askOnePassword();
+    if (onePassword) {
+      await saveAnswer(files['1password'], `${JSON.stringify(onePassword, null, 2)}\n`);
+    }
+  }
+
+  const personal = [...(selection.personal ?? [])];
+  const sections = [...(selection.sections ?? [])];
+  for (const topic of ['personal', 'evals'] as const) {
+    const { id, label } = CLAUDE_INTERVIEWS[topic];
+    if (existsSync(files[topic])) personal.push(sectionItem(id, label, files[topic]));
+  }
+  if (wantsLanguage && existsSync(files.language)) {
+    const raw = await readFile(files.language, 'utf8');
+    sections.push({
+      id: 'language',
+      text: languageSection(parseLanguageAnswers(raw, files.language)),
+    });
+  }
+  if (wantsOnePassword && existsSync(files['1password'])) {
+    const answers = parseOnePasswordAnswers(
+      await readFile(files['1password'], 'utf8'),
+      files['1password'],
+    );
+    const base = await readFile(new URL('claude-md/1password.md', PAYLOAD_DIR), 'utf8');
+    sections.push({ id: '1password', text: onePasswordSection(base, answers) });
+    const functions = opFunctionsItem(answers, env);
+    if (functions) personal.push(functions);
+    else if (answers.serviceAccounts.length > 0) {
+      p.log.warn(
+        'Your shell is neither zsh nor bash, so setup-ai cannot add the 1Password commands; source them yourself.',
+      );
+    }
+  }
+  return { ...selection, personal, sections };
 }
 
 async function chooseEmbedding(options: RunOptions, machine: Machine): Promise<EmbeddingChoice> {
@@ -141,14 +233,6 @@ async function chooseEmbedding(options: RunOptions, machine: Machine): Promise<E
     }),
   );
   return embeddingChoiceFor(model, machine);
-}
-
-function answered<T>(value: T): Exclude<T, symbol> {
-  if (p.isCancel(value)) {
-    p.cancel('Cancelled.');
-    process.exit(130);
-  }
-  return value as Exclude<T, symbol>;
 }
 
 const DEFAULT_CATEGORIES: readonly CategoryId[] = CATEGORIES.filter((c) => !c.optIn).map(
@@ -306,16 +390,8 @@ async function finalSelection(
     personal: options.personal,
   };
   if (options.interactive) selection = await ask(selection, env, machine.platform);
-  if (options.personalPath) {
-    if (options.interactive && !options.dryRun) {
-      await offerInterview(options, options.personalPath);
-    }
-    if (existsSync(options.personalPath)) {
-      selection = {
-        ...selection,
-        personal: [...(selection.personal ?? []), personalSection(options.personalPath)],
-      };
-    }
+  if (options.answersDir) {
+    selection = await withAnswers(options, options.answersDir, selection, env);
   }
 
   if (selection.categories.includes('code-search')) {

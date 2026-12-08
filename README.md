@@ -79,10 +79,27 @@ If you have no `personal.md` yet, the CLI offers to write one with Claude. Claud
 a few questions about you and shows the section it wrote. You can save it, ask for
 changes, or skip it. The interview needs a signed-in `claude` CLI.
 
-The CLI keeps `personal.md` next to your `--config` profile, or in
-`~/.config/setup-ai/` without one. When the file exists, the CLI adds it to your global
-`CLAUDE.md` and `AGENTS.md` without asking. Pass `--interview` to write it again. Keep
-it with your profile, and a new machine skips the interview.
+The CLI then asks about three more rules, each only while its answers are not saved:
+
+- **Running evals** (`evals.md`): Claude interviews you about where evals run, which
+  credentials they use (separate accounts, OAuth or API tokens, a 1Password item ID) and
+  the usage caps to respect, then writes the rules for you to review.
+- **Language** (`languages.json`), when the Language rule is selected: list the
+  languages you work in, separated by commas (`Polish, English`, `polski`, `pl`), then
+  pick one for the conversation, commits, PRs, code, docs and generated pages. The
+  table replaces the default Language rule.
+- **1Password** (`1password.json`), when the 1Password rule is selected: your accounts,
+  and service-account tokens for agents. For each token you name a command, such as
+  `opa`, and the CLI writes it to `~/.config/setup-ai/op-functions.sh` and sources that
+  file from `~/.zshrc` or `~/.bashrc`. You export the token yourself as
+  `OP_SERVICE_ACCOUNT_TOKEN_<NAME>`; the CLI never sees it. The protect-secrets hook
+  treats these commands like `op`.
+
+The CLI keeps the answers next to your `--config` profile, or in `~/.config/setup-ai/`
+without one. When a file exists, the CLI adds it to your global `CLAUDE.md` and
+`AGENTS.md` without asking. Pass `--interview` to ask everything again, or
+`--interview evals,language` for some topics. Keep the files with your profile, and a
+new machine skips the questions.
 
 ### 5. Embedding model
 
@@ -124,7 +141,7 @@ prompts.
 | `--rules <ids>`         | Narrow the two groups in step 1, for example `comments,plan-first`. `--rules ''` selects none. |
 | `--global <categories>` | Step 2. `--global ''` opts out of the recommendations; global-only items stay global.          |
 | `--instances <names>`   | Step 3, for example `default,work`                                                             |
-| `--interview`           | Writes step 4 again                                                                            |
+| `--interview [topics]`  | Asks step 4 again: `personal`, `evals`, `language`, `1password`; all when omitted              |
 | `--embedding <model>`   | Step 5                                                                                         |
 | `--dry-run`             | Shows the plan and writes nothing                                                              |
 | `--yes`                 | Accepts the defaults                                                                           |

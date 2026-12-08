@@ -1,8 +1,8 @@
-import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PAYLOAD_DIR } from './target.ts';
 
 type Check = (cmd: string) => { blocked: boolean };
@@ -77,6 +77,24 @@ describe('protect-secrets', () => {
     "T=$(gcloud secrets versions access latest --secret=db | jq -r '.KEY' > /tmp/out)",
   ])('blocks %s', (cmd) => {
     expect(secrets(cmd).blocked).toBe(true);
+  });
+
+  it('treats the service-account commands setup-ai wrote like op', async () => {
+    const xdg = join(dir, 'xdg');
+    await mkdir(join(xdg, 'setup-ai'), { recursive: true });
+    await writeFile(join(xdg, 'setup-ai', 'op-functions.sh'), 'function opa {\n  op "$@"\n}\n');
+    const script = join(dir, 'protect-secrets-opa.js');
+    await copyFile(new URL('hooks/protect-secrets.js', PAYLOAD_DIR), script);
+    vi.stubEnv('XDG_CONFIG_HOME', xdg);
+    const withOpa: Check = createRequire(script)(script).checkBashCommand;
+    vi.unstubAllEnvs();
+
+    expect(withOpa("opa read 'op://Agentic/x/credential'").blocked).toBe(true);
+    expect(withOpa("T=$(opa read 'op://Agentic/x/credential' 2>/dev/null)").blocked).toBe(false);
+    expect(withOpa("opa item get x 2>/dev/null | jq '.fields[] | {label, type}'").blocked).toBe(
+      false,
+    );
+    expect(withOpa('opal read notes.txt').blocked).toBe(false);
   });
 
   it.each([

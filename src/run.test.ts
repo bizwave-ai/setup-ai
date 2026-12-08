@@ -298,7 +298,7 @@ describe('run with a personal section', () => {
       interactive: false,
       dryRun: true,
       only: ['security-hooks'],
-      personalPath,
+      answersDir: dir,
       projectDir: '/proj',
       env,
     });
@@ -307,6 +307,89 @@ describe('run with a personal section', () => {
       claudeMd: [personalPath],
     });
     await rm(dir, { recursive: true });
+  });
+});
+
+describe('run with saved answers', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'setup-ai-answers-'));
+  });
+
+  afterEach(() => rm(dir, { recursive: true, force: true }));
+
+  const sectionsOf = (planned: PlannedItem[], id: string) => {
+    const item = planned.find((entry) => entry.item.id === id)?.item;
+    return item?.kind === 'files' ? item.claudeMd : undefined;
+  };
+
+  it('writes the evals rules and the chosen languages in place of the catalog language rule', async () => {
+    await writeFile(join(dir, 'evals.md'), '## Running evals\n');
+    const uses = { conversation: 'pl', commits: 'en', pullRequests: 'en', code: 'en' };
+    await writeFile(
+      join(dir, 'languages.json'),
+      JSON.stringify({ languages: ['pl', 'en'], uses: { ...uses, docs: 'en', pages: 'pl' } }),
+    );
+
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['engineering-rules'],
+      rules: ['language'],
+      answersDir: dir,
+      projectDir: '/proj',
+      env,
+    });
+
+    expect(sectionsOf(planned, 'evals-section')).toEqual([join(dir, 'evals.md')]);
+    const [language] = sectionsOf(planned, 'engineering-rules') ?? [];
+    expect(language).toMatchObject({ id: 'language' });
+    expect(typeof language === 'object' && language.text).toContain(
+      '| Conversation with me | Polish |',
+    );
+  });
+
+  it('adds the 1Password commands to the rule and to the shell when the rule is selected', async () => {
+    await writeFile(
+      join(dir, '1password.json'),
+      JSON.stringify({ accounts: [], serviceAccounts: [{ name: 'opa', vault: 'Agentic' }] }),
+    );
+    const shellEnv = { ...env, HOME: dir, SHELL: '/bin/zsh' };
+
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['security-hooks'],
+      global: ['security-hooks'],
+      answersDir: dir,
+      projectDir: '/proj',
+      env: shellEnv,
+    });
+
+    const [rule] = sectionsOf(planned, '1password-rule') ?? [];
+    expect(typeof rule === 'object' && rule.text).toContain('Reach for `opa` (vault `Agentic`)');
+    expect(planned.filter(({ item }) => item.id === 'op-functions')).toHaveLength(
+      supportsWorktrees ? 1 : 0,
+    );
+  });
+
+  it('leaves saved answers out when their rule is not selected', async () => {
+    await writeFile(
+      join(dir, '1password.json'),
+      JSON.stringify({ accounts: [], serviceAccounts: [{ name: 'opa' }] }),
+    );
+
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['skills'],
+      answersDir: dir,
+      projectDir: '/proj',
+      env: { ...env, SHELL: '/bin/zsh' },
+    });
+
+    expect(planned.some(({ item }) => item.id === 'op-functions')).toBe(false);
   });
 });
 

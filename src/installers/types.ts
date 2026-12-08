@@ -5,6 +5,7 @@ export type Change =
   | { type: 'write-file'; path: string }
   | { type: 'merge-settings'; path: string; entries: readonly string[] }
   | { type: 'compose-claude-md'; path: string; sections: readonly string[] }
+  | { type: 'source-in-rc'; path: string; script: string }
   | { type: 'run'; cmd: string; args: readonly string[]; when?: string }
   | { type: 'register-mcp-server'; name: string; url: string; secretVars: readonly string[] };
 
@@ -32,6 +33,8 @@ export function describeChange(change: Change, shorten = (path: string) => path)
       return `merge into ${shorten(change.path)}: ${change.entries.join(', ')}`;
     case 'compose-claude-md':
       return `add to ${shorten(change.path)}: ${change.sections.join(', ')}`;
+    case 'source-in-rc':
+      return `add to ${shorten(change.path)}: source ${shorten(change.script)}`;
     case 'run':
       return `run ${[change.cmd, ...change.args].join(' ')}${change.when ? ` (${change.when})` : ''}`;
     case 'register-mcp-server': {

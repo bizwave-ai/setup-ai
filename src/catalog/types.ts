@@ -78,13 +78,15 @@ export interface FilesItem extends ItemBase {
   kind: 'files';
   /** Paths inside `payload/`, which mirrors the layout of a Claude config dir. */
   files: readonly string[];
-  /** CLAUDE.md sections: fragments inside `payload/claude-md/`, or absolute paths to the user's own. */
-  claudeMd?: readonly string[];
+  /** CLAUDE.md sections: fragments inside `payload/claude-md/`, absolute paths to the user's own, or text built from their answers. */
+  claudeMd?: readonly ClaudeMdSource[];
   /** Path inside `payload/` for an executable installed once in the user's bin dir. */
   bundledCommand?: string;
   hooks?: readonly HookSpec[];
   statusLine?: { script: string };
 }
+
+export type ClaudeMdSource = string | { id: string; text: string };
 
 export interface InstallerItem extends ItemBase {
   kind: 'installer';
@@ -123,5 +125,15 @@ export interface SkillItem extends ItemBase {
   skill: string;
 }
 
-export type Item = PluginItem | FilesItem | InstallerItem | McpItem | SkillItem;
+/** A script written once per machine and sourced from the user's shell startup file. */
+export interface ShellInitItem extends ItemBase {
+  kind: 'shell-init';
+  /** Absolute path of the script. */
+  script: string;
+  content: string;
+  /** Absolute path of the startup file that sources the script. */
+  rcFile: string;
+}
+
+export type Item = PluginItem | FilesItem | InstallerItem | McpItem | SkillItem | ShellInitItem;
 export type ItemKind = Item['kind'];

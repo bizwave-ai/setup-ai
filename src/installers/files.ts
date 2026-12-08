@@ -173,13 +173,16 @@ export class FileInstaller implements Installer<FilesItem> {
     if (item.claudeMd?.length || indexId) {
       const sections = await Promise.all(
         (item.claudeMd ?? []).map(
-          async (fragment): Promise<Section> => ({
-            id: sectionId(fragment),
-            // Absolute paths are the user's own fragments from a --config profile.
-            body: await readFile(
-              isAbsolute(fragment) ? fragment : new URL(fragment, PAYLOAD_DIR),
-              'utf8',
-            ),
+          async (source): Promise<Section> => ({
+            id: sectionId(source),
+            body:
+              typeof source !== 'string'
+                ? source.text
+                : // Absolute paths are the user's own fragments beside their --config profile.
+                  await readFile(
+                    isAbsolute(source) ? source : new URL(source, PAYLOAD_DIR),
+                    'utf8',
+                  ),
           }),
         ),
       );
