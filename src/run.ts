@@ -35,6 +35,7 @@ import {
   resolveItems,
   type Selection,
   scopeChoices,
+  selectedFragment,
   selectsSection,
   unsupportedItems,
 } from './selection.ts';
@@ -132,6 +133,10 @@ async function saveAnswer(path: string, content: string): Promise<void> {
   p.log.success(`Saved to ${path}; keep it next to your profile to reuse it on other machines.`);
 }
 
+function saveJsonAnswer(path: string, value: unknown): Promise<void> {
+  return saveAnswer(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
 function sectionItem(id: string, label: string, path: string): FilesItem {
   return {
     kind: 'files',
@@ -156,56 +161,84 @@ async function withAnswers(
   env: NodeJS.ProcessEnv,
 ): Promise<Selection> {
   const files = answerFiles(dir);
+  const wanted: WantedAnswers = {
+    language: selectsSection(selection, 'language'),
+    onePasswordFragment: selectedFragment(selection, '1password'),
+  };
+  await askMissingAnswers(options, files, wanted);
+  return withSavedAnswers(selection, files, wanted, env);
+}
+
+const CLAUDE_TOPICS = ['personal', 'evals'] as const;
+
+type AnswerFiles = ReturnType<typeof answerFiles>;
+
+interface WantedAnswers {
+  language: boolean;
+  onePasswordFragment: string | undefined;
+}
+
+async function askMissingAnswers(
+  options: RunOptions,
+  files: AnswerFiles,
+  wanted: WantedAnswers,
+): Promise<void> {
   const shouldAsk = (topic: InterviewTopic) =>
     options.interactive &&
     !options.dryRun &&
     (!existsSync(files[topic]) || Boolean(options.reinterview?.includes(topic)));
 
-  for (const topic of ['personal', 'evals'] as const) {
+  for (const topic of CLAUDE_TOPICS) {
     if (shouldAsk(topic)) await offerInterview(options, files[topic], CLAUDE_INTERVIEWS[topic]);
   }
-  const wantsLanguage = selectsSection(selection, 'language');
-  if (wantsLanguage && shouldAsk('language')) {
+  if (wanted.language && shouldAsk('language')) {
     const languages = await askLanguages();
-    if (languages) await saveAnswer(files.language, `${JSON.stringify(languages, null, 2)}\n`);
+    if (languages) await saveJsonAnswer(files.language, languages);
   }
-  const wantsOnePassword = selectsSection(selection, '1password');
-  if (wantsOnePassword && shouldAsk('1password')) {
+  if (wanted.onePasswordFragment && shouldAsk('1password')) {
     const onePassword = await askOnePassword();
-    if (onePassword) {
-      await saveAnswer(files['1password'], `${JSON.stringify(onePassword, null, 2)}\n`);
-    }
+    if (onePassword) await saveJsonAnswer(files['1password'], onePassword);
   }
+}
 
+async function withSavedAnswers(
+  selection: Selection,
+  files: AnswerFiles,
+  wanted: WantedAnswers,
+  env: NodeJS.ProcessEnv,
+): Promise<Selection> {
   const personal = [...(selection.personal ?? [])];
   const sections = [...(selection.sections ?? [])];
-  for (const topic of ['personal', 'evals'] as const) {
+  for (const topic of CLAUDE_TOPICS) {
     const { id, label } = CLAUDE_INTERVIEWS[topic];
     if (existsSync(files[topic])) personal.push(sectionItem(id, label, files[topic]));
   }
-  if (wantsLanguage && existsSync(files.language)) {
+  if (wanted.language && existsSync(files.language)) {
     const raw = await readFile(files.language, 'utf8');
     sections.push({
       id: 'language',
       text: languageSection(parseLanguageAnswers(raw, files.language)),
     });
   }
-  if (wantsOnePassword && existsSync(files['1password'])) {
-    const answers = parseOnePasswordAnswers(
-      await readFile(files['1password'], 'utf8'),
-      files['1password'],
-    );
-    const base = await readFile(new URL('claude-md/1password.md', PAYLOAD_DIR), 'utf8');
-    sections.push({ id: '1password', text: onePasswordSection(base, answers) });
-    const functions = opFunctionsItem(answers, env);
-    if (functions) personal.push(functions);
-    else if (answers.serviceAccounts.length > 0) {
-      p.log.warn(
-        'Your shell is neither zsh nor bash, so setup-ai cannot add the 1Password commands; source them yourself.',
-      );
-    }
+  if (wanted.onePasswordFragment && existsSync(files['1password'])) {
+    const saved = await savedOnePassword(files['1password'], wanted.onePasswordFragment, env);
+    sections.push(saved.section);
+    if (saved.functions) personal.push(saved.functions);
   }
   return { ...selection, personal, sections };
+}
+
+/** The 1Password rule with the saved accounts and commands, and the item that installs them. */
+async function savedOnePassword(path: string, fragment: string, env: NodeJS.ProcessEnv) {
+  const answers = parseOnePasswordAnswers(await readFile(path, 'utf8'), path);
+  const base = await readFile(new URL(fragment, PAYLOAD_DIR), 'utf8');
+  const functions = opFunctionsItem(answers, env);
+  if (!functions && answers.serviceAccounts.length > 0) {
+    p.log.warn(
+      'Your shell is neither zsh nor bash, so setup-ai cannot add the 1Password commands; source them yourself.',
+    );
+  }
+  return { section: { id: '1password', text: onePasswordSection(base, answers) }, functions };
 }
 
 async function chooseEmbedding(options: RunOptions, machine: Machine): Promise<EmbeddingChoice> {

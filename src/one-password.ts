@@ -30,9 +30,26 @@ export function tokenVariable(name: string): string {
   return `OP_SERVICE_ACCOUNT_TOKEN_${name.toUpperCase()}`;
 }
 
-/** The protect-secrets hook reads the command names from this file, so it must stay put. */
-function opFunctionsPath(env: NodeJS.ProcessEnv = process.env): string {
-  return join(setupAiConfigDir(env), 'op-functions.sh');
+export function opFunctionsItem(
+  answers: OnePasswordAnswers,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): ShellInitItem | undefined {
+  const rcFile = rcFileFor(env, platform);
+  if (!rcFile || answers.serviceAccounts.length === 0) return undefined;
+  const names = answers.serviceAccounts.map(({ name }) => name).join(', ');
+  return {
+    kind: 'shell-init',
+    id: 'op-functions',
+    category: 'personal',
+    label: `1Password service-account commands (${names})`,
+    scopes: ['global'],
+    agents: ALL_AGENTS,
+    platforms: ['darwin', 'linux'],
+    script: opFunctionsPath(env),
+    content: opFunctionsScript(answers),
+    rcFile,
+  };
 }
 
 /** The startup file of the user's shell, for zsh and bash; undefined for any other shell. */
@@ -46,7 +63,20 @@ function rcFileFor(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | 
   return undefined;
 }
 
-const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+/** The protect-secrets hook reads the command names from this file, so it must stay put. */
+function opFunctionsPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(setupAiConfigDir(env), 'op-functions.sh');
+}
+
+export function opFunctionsScript({ serviceAccounts }: OnePasswordAnswers): string {
+  return [
+    '# Managed by setup-ai: 1Password commands that use a service-account token.',
+    '# Export each OP_SERVICE_ACCOUNT_TOKEN_<NAME> before you start an agent.',
+    '',
+    ...serviceAccounts.map(shellFunction),
+    '',
+  ].join('\n');
+}
 
 /** `function name {` rather than `name() {`, which zsh rejects when an alias of that name exists. */
 function shellFunction({ name, vault }: OnePasswordAnswers['serviceAccounts'][number]) {
@@ -74,37 +104,7 @@ function shellFunction({ name, vault }: OnePasswordAnswers['serviceAccounts'][nu
   ].join('\n');
 }
 
-export function opFunctionsScript({ serviceAccounts }: OnePasswordAnswers): string {
-  return [
-    '# Managed by setup-ai: 1Password commands that use a service-account token.',
-    '# Export each OP_SERVICE_ACCOUNT_TOKEN_<NAME> before you start an agent.',
-    '',
-    ...serviceAccounts.map(shellFunction),
-    '',
-  ].join('\n');
-}
-
-export function opFunctionsItem(
-  answers: OnePasswordAnswers,
-  env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
-): ShellInitItem | undefined {
-  const rcFile = rcFileFor(env, platform);
-  if (!rcFile || answers.serviceAccounts.length === 0) return undefined;
-  const names = answers.serviceAccounts.map(({ name }) => name).join(', ');
-  return {
-    kind: 'shell-init',
-    id: 'op-functions',
-    category: 'personal',
-    label: `1Password service-account commands (${names})`,
-    scopes: ['global'],
-    agents: ALL_AGENTS,
-    platforms: ['darwin', 'linux'],
-    script: opFunctionsPath(env),
-    content: opFunctionsScript(answers),
-    rcFile,
-  };
-}
+const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 /** The catalog's 1Password rule with the user's accounts and commands added. */
 export function onePasswordSection(

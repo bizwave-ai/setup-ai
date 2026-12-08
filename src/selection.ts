@@ -70,6 +70,16 @@ export function selectsSection(selection: CatalogSelection, id: string): boolean
   );
 }
 
+/** The catalog fragment that writes this CLAUDE.md section, when the selection installs it. */
+export function selectedFragment(selection: CatalogSelection, id: string): string | undefined {
+  for (const item of selectedCatalog(selection)) {
+    if (item.kind !== 'files') continue;
+    const fragment = item.claudeMd?.find((source) => sectionId(source) === id);
+    if (typeof fragment === 'string') return fragment;
+  }
+  return undefined;
+}
+
 /** Categories where the project/global choice changes anything. */
 export function scopeChoices(
   selection: CatalogSelection,
