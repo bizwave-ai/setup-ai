@@ -134,12 +134,14 @@ function opCommandPattern() {
 }
 
 const OP_COMMAND_PATTERN = opCommandPattern();
-const OP_SECRET = new RegExp(`\\b${OP_COMMAND_PATTERN}\\s+(?:read|inject|item\\s+get|document\\s+get)\\b`, 'g');
+// Global flags may sit between a CLI and its subcommand: `op --account a read`, `kubectl -n x get`.
+const GLOBAL_FLAGS = /(?:\s+--?[\w-]+(?:[=\s](?!-)[^\s;&|]+)?)*/.source;
+const OP_SECRET = new RegExp(`\\b${OP_COMMAND_PATTERN}${GLOBAL_FLAGS}\\s+(?:read|inject|item${GLOBAL_FLAGS}\\s+get|document${GLOBAL_FLAGS}\\s+get)\\b`, 'g');
 const CAPTURED_IN_VARIABLE = /[A-Za-z_][A-Za-z0-9_]*=\$\(\s*$/;
 // `op item get --format json` prints concealed values even without --reveal, so only a final
 // jq stage that keeps nothing but label, type and id may follow it.
 const METADATA_ONLY_JQ = /(?:[^|;&>]|\b2>\s*\/dev\/null)*\|\s*jq\s+(?:-[a-z]+\s+)*'\.fields\[\]\s*(?:\|\s*\{\s*(?:label|type|id)(?:\s*,\s*(?:label|type|id))*\s*\}|\.(?:label|type|id))'\s*(?:$|[;&])/;
-const OP_METADATA_LOOKUP = new RegExp(`^${OP_COMMAND_PATTERN}\\s+item\\s+get\\b${METADATA_ONLY_JQ.source}`);
+const OP_METADATA_LOOKUP = new RegExp(`^${OP_COMMAND_PATTERN}${GLOBAL_FLAGS}\\s+item${GLOBAL_FLAGS}\\s+get\\b${METADATA_ONLY_JQ.source}`);
 
 function substitutionBody(cmd, start) {
   let depth = 1;
@@ -152,7 +154,7 @@ function substitutionBody(cmd, start) {
 
 function checkOnePassword(cmd) {
   const deny = (id, reason) => ({ blocked: true, pattern: { level: 'critical', id, reason } });
-  if (new RegExp(`\\b${OP_COMMAND_PATTERN}\\s+run\\b[^;&|]*--no-masking`).test(cmd)) {
+  if (new RegExp(`\\b${OP_COMMAND_PATTERN}${GLOBAL_FLAGS}\\s+run\\b[^;&|]*--no-masking`).test(cmd)) {
     return deny('op-run-unmasked', '`op run --no-masking` prints secrets; drop the flag');
   }
   for (const m of cmd.matchAll(OP_SECRET)) {
@@ -174,7 +176,14 @@ function checkOnePassword(cmd) {
 // Secret-store reads follow the 1Password rule, except that `| jq` may pick one key out of a
 // JSON blob inside the substitution. A bare `gcloud secrets versions access` run to probe for
 // auth errors printed a whole env blob through the same MULTIOS tee.
-const STORE_SECRET = /\bgcloud\s+secrets\s+versions\s+access\b|\bkubectl\s+get\s+secrets?\b[^;&|]*-o\s*(?:json|ya?ml|jsonpath|go-template)|\baws\s+secretsmanager\s+get-secret-value\b|\bvault\s+(?:kv\s+get|read)\b/g;
+const STORE_SECRET = new RegExp([
+  `\\bgcloud${GLOBAL_FLAGS}\\s+secrets\\s+versions\\s+access\\b`,
+  `\\bkubectl${GLOBAL_FLAGS}\\s+get\\s+secrets?\\b[^;&|]*(?:-o|--output)[=\\s]*(?:json|ya?ml|jsonpath|go-template)`,
+  `\\baws${GLOBAL_FLAGS}\\s+secretsmanager\\s+get-secret-value\\b`,
+  `\\bvault${GLOBAL_FLAGS}\\s+(?:kv${GLOBAL_FLAGS}\\s+get|read)\\b`,
+].join('|'), 'g');
+// `jq` builtins such as `stderr` and `debug` print the whole input past the substitution.
+const KEY_PATH_JQ = /^\s*jq\s+-r\s+'\.[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\["[^"']*"\])*'\s*$/;
 
 function checkSecretStore(cmd) {
   const deny = reason => ({ blocked: true, pattern: { level: 'critical', id: 'secret-store-output', reason } });
@@ -184,8 +193,9 @@ function checkSecretStore(cmd) {
       return deny('A secret-store value may only be captured as VAR=$(… 2>/dev/null [| jq -r \'.KEY\']); never print, pipe or redirect it, not even to probe for errors');
     }
     const body = substitutionBody(cmd, before.length).replace(/2>\s*\/dev\/null/g, '');
-    const stages = body.split('|').slice(1);
-    if (/>|2>&1|&>|\btee\b/.test(body) || stages.some(s => !/^\s*jq\s+-r\s+'[^']*'\s*$/.test(s))) {
+    const redirectsOutput = />|\btee\b/.test(body);
+    const pipesOnlyToJq = body.split('|').slice(1).every(stage => KEY_PATH_JQ.test(stage));
+    if (redirectsOutput || !pipesOnlyToJq) {
       return deny('Inside $(… secret read …) allow only `2>/dev/null` and one `| jq -r \'.KEY\'`');
     }
   }
