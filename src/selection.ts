@@ -8,8 +8,7 @@ import {
   RULE_GROUPS,
 } from './catalog/catalog.ts';
 import type { Agent, CategoryId, Item, Scope } from './catalog/types.ts';
-import type { Change } from './installers/types.ts';
-import { PROJECT_ALIAS, PROJECT_DOCUMENT } from './project-alias.ts';
+import { PROJECT_DOCUMENT } from './project-instructions.ts';
 import {
   type ConfigDir,
   filesDir,
@@ -43,7 +42,6 @@ export interface Selection extends PlacementOptions {
 export interface PlannedItem {
   item: Item;
   target: Target;
-  alias?: Extract<Change, { type: 'symlink' }>;
   /** True when the item cannot go where its category was sent. */
   forced: boolean;
   commandCopy?: { from: string; path: string };
@@ -345,7 +343,6 @@ export function placementChoices(
         item.kind === 'skill' && checked.global.has(id) ? [item.skill] : [],
       ),
     );
-    let aliasPlanned = false;
     const planned: PlannedItem[] = [];
     for (const [parent, group] of groupByItem()) {
       if (
@@ -364,19 +361,9 @@ export function placementChoices(
             : [projectTargetFor(item)];
         const from = item.kind === 'files' ? item.bundledCommand : undefined;
         for (const [index, target] of targets.entries()) {
-          const alias =
-            !aliasPlanned && target.projectDocument?.shared
-              ? {
-                  type: 'symlink' as const,
-                  path: join(projectDir, PROJECT_ALIAS),
-                  to: PROJECT_DOCUMENT,
-                }
-              : undefined;
-          if (alias) aliasPlanned = true;
           planned.push({
             item,
             target,
-            ...(alias ? { alias } : {}),
             forced:
               scope === 'global' &&
               exact.global === undefined &&

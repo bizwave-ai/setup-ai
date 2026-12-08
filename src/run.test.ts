@@ -229,13 +229,14 @@ describe('run', () => {
       .mockResolvedValueOnce(['context7', 'comments'])
       .mockResolvedValueOnce(['web-search-rule', 'tests']);
 
+    const projectDir = await mkdtemp(join(tmpdir(), 'setup-ai-wizard-'));
     const planned = await run({
       interactive: true,
       dryRun: true,
-      projectDir: '/proj',
+      projectDir,
       env,
       machine: small,
-    });
+    }).finally(() => rm(projectDir, { recursive: true, force: true }));
 
     expect(planned.map(({ item, target }) => [item.id, target.scope])).toEqual([
       ['engineering-rules', 'global'],
@@ -248,11 +249,11 @@ describe('run', () => {
     expect(planned.map(({ forced }) => forced)).toEqual([false, false, false, false, false, false]);
     expect(planned[0]?.item).toMatchObject({ files: ['rules/comments.md'] });
     expect(planned[2]?.item).toMatchObject({ files: ['rules/tests.md'] });
-    expect(planned[2]?.alias).toEqual({
-      type: 'symlink',
-      path: '/proj/CLAUDE.md',
-      to: 'AGENTS.md',
-    });
+    expect(planned[2]?.target.projectDocument?.path).toBe(join(projectDir, 'AGENTS.md'));
+    expect(p.note).toHaveBeenCalledWith(
+      expect.stringContaining('add to ./CLAUDE.md: @AGENTS.md'),
+      'Plan',
+    );
     const projectRows = vi
       .mocked(p.multiselect)
       .mock.lastCall?.[0].options.map(({ value }) => value);
@@ -619,7 +620,7 @@ describe.skipIf(!supportsWorktrees)('worktree rule installation', () => {
   it('installs a project instruction but still places the command in the home', async () => {
     await install({ global: [] });
     expect(await readFile(join(project, 'AGENTS.md'), 'utf8')).toContain('setup-ai:git-worktrees');
-    expect(await readlink(join(project, 'CLAUDE.md'))).toBe('AGENTS.md');
+    expect(await readFile(join(project, 'CLAUDE.md'), 'utf8')).toContain('\n@AGENTS.md\n');
     expect(existsSync(command)).toBe(true);
     expect(existsSync(join(home, '.codex/AGENTS.md'))).toBe(false);
   });
@@ -1011,10 +1012,14 @@ describe('strict project setup', () => {
       expect(await readFile(join(project, '.agents/rules/tests.md'), 'utf8')).toContain(
         'description:',
       );
-      expect(await readlink(join(project, 'CLAUDE.md'))).toBe('AGENTS.md');
+      const claude = join(project, 'CLAUDE.md');
+      const importDoc = await readFile(claude, 'utf8');
+      expect((await lstat(claude)).isFile()).toBe(true);
+      expect(importDoc).toContain('\n@AGENTS.md\n');
 
       await setup({ agents: [agent] });
       expect(await readFile(join(project, 'AGENTS.md'), 'utf8')).toBe(doc);
+      expect(await readFile(claude, 'utf8')).toBe(importDoc);
       expect(await readdir(project)).toEqual(['.agents', 'AGENTS.md', 'CLAUDE.md']);
       expect(await readdir(home)).toEqual(['project']);
     },
@@ -1103,9 +1108,56 @@ describe('strict project setup', () => {
     expect(existsSync(join(project, 'CLAUDE.md'))).toBe(false);
   });
 
-  it('preflights root documents even when the shared write is later in the plan', async () => {
-    await writeFile(join(project, 'CLAUDE.md'), 'legacy');
-    await writeFile(join(project, 'AGENTS.md'), 'different');
+  it('adds one import without replacing either existing document or mistaking a code sample for an import', async () => {
+    const claude = join(project, 'CLAUDE.md');
+    const agents = join(project, 'AGENTS.md');
+    const original = 'Claude-specific notes\n\n```markdown\n@AGENTS.md\n```\n';
+    await writeFile(claude, original);
+    await writeFile(agents, 'Shared notes\n');
+
+    await setup({ dryRun: true });
+    expect(await readFile(claude, 'utf8')).toBe(original);
+    expect(await readFile(agents, 'utf8')).toBe('Shared notes\n');
+
+    await setup();
+    const updated = await readFile(claude, 'utf8');
+    expect(updated).toBe(
+      `${original}\n<!-- setup-ai:shared-project-instructions -->\n@AGENTS.md\n<!-- /setup-ai:shared-project-instructions -->\n`,
+    );
+    expect(await readFile(agents, 'utf8')).toMatch(/^Shared notes\n[\s\S]+setup-ai:tests/);
+    await writeFile(claude + BACKUP_SUFFIX, original);
+    await setup();
+    expect(await readFile(claude, 'utf8')).toBe(updated);
+    expect(existsSync(claude + BACKUP_SUFFIX)).toBe(false);
+  });
+
+  it('leaves an existing import and Claude-specific text untouched', async () => {
+    const claude = join(project, 'CLAUDE.md');
+    const original = '@./AGENTS.md\r\n\r\nClaude-specific notes\r\n';
+    await writeFile(claude, original);
+    await setup();
+    expect(await readFile(claude, 'utf8')).toBe(original);
+    expect(await readFile(join(project, 'AGENTS.md'), 'utf8')).toContain('setup-ai:tests');
+  });
+
+  it.each([
+    ['CLAUDE.md', './AGENTS.md', 'AGENTS.md'],
+    ['AGENTS.md', 'CLAUDE.md', 'CLAUDE.md'],
+  ])('keeps the existing %s link to %s', async (linkName, to, destination) => {
+    const link = join(project, linkName);
+    await symlink(to, link);
+    await setup({ dryRun: true });
+    expect(existsSync(join(project, destination))).toBe(false);
+    await setup();
+    expect(await readlink(link)).toBe(to);
+    expect(await readFile(link, 'utf8')).toContain('setup-ai:tests');
+    expect(await readFile(link, 'utf8')).not.toContain('@AGENTS.md');
+  });
+
+  it('refuses an unsafe root path before any project-only writes', async () => {
+    const outside = join(home, 'outside.md');
+    await writeFile(outside, 'outside');
+    await symlink(outside, join(project, 'CLAUDE.md'));
     for (const dryRun of [true, false]) {
       await expect(
         setup({
@@ -1113,10 +1165,23 @@ describe('strict project setup', () => {
           agents: ['claude', 'omp'],
           projectItems: ['code-index', 'web-search-rule'],
         }),
-      ).rejects.toThrow(/CLAUDE\.md.*AGENTS\.md/);
+      ).rejects.toThrow(/CLAUDE\.md/);
     }
-    expect(await readdir(project)).toEqual(['AGENTS.md', 'CLAUDE.md']);
-    expect(await readFile(join(project, 'CLAUDE.md'), 'utf8')).toBe('legacy');
-    expect(await readFile(join(project, 'AGENTS.md'), 'utf8')).toBe('different');
+    expect(await readdir(project)).toEqual(['CLAUDE.md']);
+    expect(await readFile(outside, 'utf8')).toBe('outside');
+  });
+
+  it('continues with global installs when a root document cannot be used in mixed scope', async () => {
+    await mkdir(join(project, 'AGENTS.md'));
+    const planned = await setup({
+      scope: 'global-and-project',
+      globalItems: ['comments'],
+    });
+    expect(planned.map(({ target }) => target.scope)).toEqual(['global']);
+    expect(await readFile(join(home, '.codex', 'AGENTS.md'), 'utf8')).toContain(
+      'setup-ai:comments',
+    );
+    expect(await readdir(project)).toEqual(['AGENTS.md']);
+    expect(p.log.info).toHaveBeenCalledWith(expect.stringContaining('Skipping shared project'));
   });
 });

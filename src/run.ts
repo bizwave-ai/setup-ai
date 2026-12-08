@@ -6,6 +6,7 @@ import { stripVTControlCharacters } from 'node:util';
 import * as p from '@clack/prompts';
 import { ALL_AGENTS, CATEGORIES } from './catalog/catalog.ts';
 import type { Agent, CategoryId, FilesItem, Item, Scope } from './catalog/types.ts';
+import { updateClaudeMd } from './claude-md.ts';
 import {
   detectMachine,
   EMBEDDING_MODELS,
@@ -18,10 +19,10 @@ import {
 import { removeInstallBackups, writeFileAtomic } from './fs.ts';
 import { installItem, planItem } from './installers/index.ts';
 import { STRICT_PROJECT_PLUGIN_HINT } from './installers/plugin.ts';
-import { describeChange } from './installers/types.ts';
+import { type Change, describeChange } from './installers/types.ts';
 import { claudeInterviewer, type Interviewer, type InterviewUi, interview } from './interview.ts';
-import { ensureProjectAlias, preflightProjectAlias } from './project-alias.ts';
 import { assertProjectWrites } from './project-boundary.ts';
+import { PROJECT_IMPORT_SECTION, sharedProjectLayout } from './project-instructions.ts';
 import {
   AGENT_LABELS,
   consumersOf,
@@ -262,12 +263,8 @@ function shortener(projectDir: string): (path: string) => string {
 const targetLabel = (target: Target) =>
   target.name ? `${target.scope}: ${target.name}` : target.scope;
 
-function plannedChanges(
-  { item, target, commandCopy, alias }: PlannedItem,
-  platform: NodeJS.Platform,
-) {
+function plannedChanges({ item, target, commandCopy }: PlannedItem, platform: NodeJS.Platform) {
   const changes = planItem(item, target, platform);
-  if (alias) changes.unshift(alias);
   if (commandCopy) changes.unshift({ type: 'write-file', path: commandCopy.path });
   return changes;
 }
@@ -314,13 +311,21 @@ async function installBundledWt(
   p.log.message(`${result}: ${path}`);
 }
 
+function prepareSharedProject(planned: PlannedItem[]): string | undefined {
+  const first = planned.find(({ target }) => target.projectDocument?.shared);
+  if (!first?.target.projectDocument) return undefined;
+  const { document, importPath } = sharedProjectLayout(first.target.projectDocument.path);
+  for (const { target } of planned) {
+    if (target.projectDocument?.shared) target.projectDocument.path = document;
+  }
+  return importPath;
+}
+
 function preflightWrites(
   planned: readonly PlannedItem[],
   projectDir: string,
   platform: NodeJS.Platform,
 ): void {
-  const canonical = planned.find(({ alias }) => alias)?.target.projectDocument?.path;
-  if (canonical) preflightProjectAlias(canonical);
   if (!planned.some(({ target }) => target.strictProject)) return;
   const paths = planned.flatMap((entry) =>
     plannedChanges(entry, platform).map((change) => {
@@ -356,8 +361,10 @@ function planSummary(
   agents: readonly Agent[],
   projectDir: string,
   platform: NodeJS.Platform,
+  importPath?: string,
 ): string {
   const shorten = shortener(projectDir);
+  let showImport = importPath !== undefined;
   return planned
     .map((entry) => {
       const { item, target, forced } = entry;
@@ -372,9 +379,17 @@ function planSummary(
       ]
         .filter(Boolean)
         .join(', ');
-      const lines = plannedChanges(entry, platform).map(
-        (change) => `    ${describeChange(change, shorten)}`,
-      );
+      const changes = plannedChanges(entry, platform);
+      if (showImport && importPath && target.projectDocument?.shared) {
+        const change: Change = {
+          type: 'compose-claude-md',
+          path: importPath,
+          sections: [PROJECT_IMPORT_SECTION.body],
+        };
+        changes.splice(entry.commandCopy ? 1 : 0, 0, change);
+        showImport = false;
+      }
+      const lines = changes.map((change) => `    ${describeChange(change, shorten)}`);
       return [`${item.label} (${scope})`, ...lines].join('\n');
     })
     .join('\n');
@@ -425,9 +440,21 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
     process.exitCode = 1;
     return [];
   }
+  let importPath: string | undefined;
+  try {
+    importPath = prepareSharedProject(planned);
+  } catch (error) {
+    if (planned.some(({ target }) => target.strictProject)) throw error;
+    p.log.info(`Skipping shared project instructions: ${messageOf(error)}`);
+    planned = planned.filter(({ target }) => !target.projectDocument?.shared);
+    if (!planned.length) {
+      p.outro('Nothing else to set up.');
+      return planned;
+    }
+  }
   preflightWrites(planned, options.projectDir, platform);
   await attachEmbedding(planned, options, machine);
-  p.note(planSummary(planned, placement.agents, options.projectDir, platform), 'Plan');
+  p.note(planSummary(planned, placement.agents, options.projectDir, platform, importPath), 'Plan');
   logAgentSkips(planned, placement.agents);
   if (options.dryRun) {
     p.outro('Dry run: nothing was written.');
@@ -456,7 +483,6 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
 
   const failed: string[] = [];
   let blockedByCommand: Item | undefined;
-  let aliasReady = false;
   for (const [index, { item, target, commandCopy }] of planned.entries()) {
     if (abort.signal.aborted) break;
     if (item === blockedByCommand) continue;
@@ -476,9 +502,9 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
       }
     }
     try {
-      if (!aliasReady && target.projectDocument?.shared) {
-        await ensureProjectAlias(target.projectDocument.path, backups);
-        aliasReady = true;
+      if (importPath && target.projectDocument?.shared) {
+        await updateClaudeMd(importPath, [PROJECT_IMPORT_SECTION], backups);
+        importPath = undefined;
       }
       await installItem(
         item,
