@@ -96,10 +96,11 @@ The CLI then asks about three more rules, each only while its answers are not sa
   The protect-secrets hook treats these commands like `op`.
 
 The CLI keeps the answers next to your `--config` profile, or in `~/.config/setup-ai/`
-without one. When a file exists, the CLI adds it to your global `CLAUDE.md` and
-`AGENTS.md` without asking. Pass `--interview` to ask everything again, or
-`--interview evals,language` for some topics. Keep the files with your profile, and a
-new machine skips the questions.
+without one, and reuses every saved file without asking. `personal.md` and `evals.md` go
+to your global `CLAUDE.md` and `AGENTS.md`; the language and 1Password answers replace
+their rule's text wherever that rule is installed. Pass `--interview` to ask everything
+again, or `--interview evals,language` for some topics. Keep the files with your profile,
+and a new machine skips the questions.
 
 ### 5. Embedding model
 
