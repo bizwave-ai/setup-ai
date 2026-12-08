@@ -118,9 +118,6 @@ const BASH_PATTERNS = [
   { level: 'strict', id: 'base64-secrets',       regex: /\bbase64\b[^|;]*(\.env|credentials|secrets|id_rsa|\.pem)/i,       reason: 'Base64 encoding secrets' },
 ];
 
-// A 1Password value may only land in a shell variable. Redirections are no guard:
-// zsh's MULTIOS tees `op read … 2>&1 >/dev/null | head` to both /dev/null and the
-// pipe, which printed a token on 2026-11-23.
 // setup-ai writes the user's service-account wrappers around `op` (such as `opa`) to this file.
 const OP_FUNCTIONS = path.join(process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || '', '.config'), 'setup-ai', 'op-functions.sh');
 
@@ -136,6 +133,9 @@ function opCommandPattern() {
 const OP_COMMAND_PATTERN = opCommandPattern();
 // Global flags may sit between a CLI and its subcommand: `op --account a read`, `kubectl -n x get`.
 const GLOBAL_FLAGS = /(?:\s+--?[\w-]+(?:[=\s](?!-)[^\s;&|]+)?)*/.source;
+// A 1Password value may only land in a shell variable. Redirections are no guard:
+// zsh's MULTIOS tees `op read … 2>&1 >/dev/null | head` to both /dev/null and the
+// pipe, which printed a token on 2026-11-23.
 const OP_SECRET = new RegExp(`\\b${OP_COMMAND_PATTERN}${GLOBAL_FLAGS}\\s+(?:read|inject|item${GLOBAL_FLAGS}\\s+get|document${GLOBAL_FLAGS}\\s+get)\\b`, 'g');
 const CAPTURED_IN_VARIABLE = /[A-Za-z_][A-Za-z0-9_]*=\$\(\s*$/;
 // `op item get --format json` prints concealed values even without --reveal, so only a final
