@@ -25,8 +25,11 @@ function categoryList(value: string): CategoryId[] {
   return ids as CategoryId[];
 }
 
+const commaList = (value: string) =>
+  value.trim() === '' ? [] : value.split(',').map((id) => id.trim());
+
 function ruleList(value: string): string[] {
-  const ids = value.trim() === '' ? [] : value.split(',').map((id) => id.trim());
+  const ids = commaList(value);
   const unknown = ids.filter((id) => !RULE_IDS.includes(id));
   if (unknown.length > 0) {
     throw new InvalidArgumentError(
@@ -35,9 +38,6 @@ function ruleList(value: string): string[] {
   }
   return ids;
 }
-
-const commaList = (value: string) =>
-  value.trim() === '' ? [] : value.split(',').map((id) => id.trim());
 
 interface CliOptions extends PlacementOptions {
   yes: boolean;
