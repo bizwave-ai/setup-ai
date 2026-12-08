@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 import { resolve } from 'node:path';
 import { Command, InvalidArgumentError } from 'commander';
-import { INTERVIEW_TOPICS, type InterviewTopic } from './answers.ts';
+import { answersDir, INTERVIEW_TOPICS, type InterviewTopic } from './answers.ts';
 import { RULE_IDS } from './catalog/catalog.ts';
 import type { CategoryId } from './catalog/types.ts';
-import { answersDir } from './interview.ts';
 import { loadProfile } from './profile.ts';
 import { run } from './run.ts';
 import { CATEGORY_IDS, isCategoryId } from './selection.ts';

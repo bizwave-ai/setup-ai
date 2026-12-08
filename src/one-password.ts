@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { ALL_AGENTS } from './catalog/catalog.ts';
 import type { ShellInitItem } from './catalog/types.ts';
-import { homeOf } from './target.ts';
+import { homeOf, setupAiConfigDir } from './target.ts';
 
 export interface OnePasswordAnswers {
   /** Sign-in addresses, such as `my.1password.com`. */
@@ -32,7 +32,7 @@ export function tokenVariable(name: string): string {
 
 /** The protect-secrets hook reads the command names from this file, so it must stay put. */
 export function opFunctionsPath(env: NodeJS.ProcessEnv = process.env): string {
-  return join(env.XDG_CONFIG_HOME || join(homeOf(env), '.config'), 'setup-ai', 'op-functions.sh');
+  return join(setupAiConfigDir(env), 'op-functions.sh');
 }
 
 /** The startup file of the user's shell, for zsh and bash; undefined for any other shell. */

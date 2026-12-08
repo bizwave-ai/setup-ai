@@ -1,6 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { stripVTControlCharacters } from 'node:util';
 import { NonZeroExitError } from 'tinyexec';
 import { capture } from './exec.ts';
@@ -44,15 +43,6 @@ export interface InterviewUi {
 
 /** Five topics plus a follow-up each. */
 export const MAX_QUESTIONS = 10;
-
-/** Where answers are kept, so later runs and other machines reuse them without asking. */
-export function answersDir(
-  configPath: string | undefined,
-  env: NodeJS.ProcessEnv = process.env,
-): string {
-  if (configPath) return dirname(configPath);
-  return join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'setup-ai');
-}
 
 /** `prompt` is the system prompt's path inside `payload/`. */
 export function claudeInterviewer(

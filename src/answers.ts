@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import * as p from '@clack/prompts';
 import {
   defaultLanguageFor,
@@ -9,9 +9,18 @@ import {
   parseLanguages,
 } from './languages.ts';
 import { commandNameProblem, type OnePasswordAnswers, tokenVariable } from './one-password.ts';
+import { setupAiConfigDir } from './target.ts';
 
 export const INTERVIEW_TOPICS = ['personal', 'evals', 'language', '1password'] as const;
 export type InterviewTopic = (typeof INTERVIEW_TOPICS)[number];
+
+/** Where answers are kept, so later runs and other machines reuse them without asking. */
+export function answersDir(
+  configPath: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  return configPath ? dirname(configPath) : setupAiConfigDir(env);
+}
 
 export function answerFiles(dir: string): Record<InterviewTopic, string> {
   return {

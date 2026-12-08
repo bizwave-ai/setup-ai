@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { NonZeroExitError } from 'tinyexec';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { answersDir } from './answers.ts';
 import { capture } from './exec.ts';
 import {
-  answersDir,
   claudeInterviewer,
   type Interviewer,
   type InterviewUi,
