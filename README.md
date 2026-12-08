@@ -124,7 +124,8 @@ recommended placements supply the defaults.
 
 The CLI refuses project items in your home directory, where `./.claude` is your global
 config and their hook paths would break in every other project. Run it from a project,
-or send those categories global with `--global`; the error names them.
+or, in the default scope without `--project-items`, send those categories global with
+`--global`; the error names them.
 
 Category ids: `engineering-rules`, `engineering-plugins`, `process-flow`,
 `context-saving`, `tool-call-hygiene`, `code-search`, `mcp-servers`, `skills`,

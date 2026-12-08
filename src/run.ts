@@ -332,8 +332,12 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
     ),
   ];
   if (projectCategories.length > 0 && isHomeDir(options.projectDir, env)) {
+    const globalAdvice =
+      options.scope === 'project' || options.projectItems
+        ? ''
+        : `, or install them globally: --global ${projectCategories.join(',')}`;
     p.cancel(
-      `Project items cannot go to your home directory. Run setup-ai from a project, or install them globally: --global ${projectCategories.join(',')}`,
+      `Project items cannot go to your home directory. Run setup-ai from a project${globalAdvice}`,
     );
     process.exitCode = 1;
     return [];
