@@ -9,6 +9,7 @@ import {
 } from './catalog/catalog.ts';
 import type { Agent, CategoryId, Item, Scope } from './catalog/types.ts';
 import type { Change } from './installers/types.ts';
+import { PROJECT_ALIAS, PROJECT_DOCUMENT } from './project-alias.ts';
 import {
   type ConfigDir,
   filesDir,
@@ -331,7 +332,7 @@ export function placementChoices(
           );
           const shared = sharedConsumer !== undefined;
           let path = join(project.dir, 'CLAUDE.md');
-          if (shared) path = join(projectDir, 'AGENTS.md');
+          if (shared) path = join(projectDir, PROJECT_DOCUMENT);
           else if (sharedAgent && item.id === 'tool-call-hygiene') {
             path = join(project.dir, 'rules', 'tool-call-hygiene.md');
           }
@@ -347,7 +348,11 @@ export function placementChoices(
         for (const [index, target] of targets.entries()) {
           const alias =
             !aliasPlanned && target.projectDocument?.shared
-              ? { type: 'symlink' as const, path: join(projectDir, 'CLAUDE.md'), to: 'AGENTS.md' }
+              ? {
+                  type: 'symlink' as const,
+                  path: join(projectDir, PROJECT_ALIAS),
+                  to: PROJECT_DOCUMENT,
+                }
               : undefined;
           if (alias) aliasPlanned = true;
           planned.push({
