@@ -178,7 +178,7 @@ export class FileInstaller implements Installer<FilesItem> {
             body:
               typeof source !== 'string'
                 ? source.text
-                : // Absolute paths are the user's own fragments beside their --config profile.
+                : // Absolute paths are the user's own sections, saved from their answers.
                   await readFile(
                     isAbsolute(source) ? source : new URL(source, PAYLOAD_DIR),
                     'utf8',

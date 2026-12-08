@@ -145,7 +145,10 @@ function sectionItem(id: string, label: string, path: string): FilesItem {
   };
 }
 
-/** Asks what is missing or asked for again, then adds every saved answer to the selection. */
+/**
+ * Asks for the answers the selection needs that are missing or asked for again, then adds the
+ * saved ones: personal and evals always, language and 1Password only when their rule is selected.
+ */
 async function withAnswers(
   options: RunOptions,
   dir: string,

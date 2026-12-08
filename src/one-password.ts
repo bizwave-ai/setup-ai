@@ -12,7 +12,10 @@ export interface OnePasswordAnswers {
   serviceAccounts: { name: string; vault?: string; account?: string }[];
 }
 
-/** Lowercase, so the token variable derived from it is a valid name in every shell. */
+/**
+ * Lowercase only: the protect-secrets hook recognises no other command names, and opa and Opa
+ * would share one token variable.
+ */
 const COMMAND_NAME = /^[a-z][a-z0-9_]*$/;
 
 export function commandNameProblem(name: string, taken: readonly string[]): string | undefined {

@@ -13,7 +13,6 @@ import { commandNameProblem, type OnePasswordAnswers, tokenVariable } from './on
 export const INTERVIEW_TOPICS = ['personal', 'evals', 'language', '1password'] as const;
 export type InterviewTopic = (typeof INTERVIEW_TOPICS)[number];
 
-/** Where each answer is kept beside the profile, so later runs and other machines reuse it. */
 export function answerFiles(dir: string): Record<InterviewTopic, string> {
   return {
     personal: join(dir, 'personal.md'),
