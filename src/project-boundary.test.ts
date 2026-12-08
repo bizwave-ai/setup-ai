@@ -31,6 +31,15 @@ describe('assertProjectWrites', () => {
     ).not.toThrow();
   });
 
+  it('accepts an absolute link that points back inside the project', () => {
+    const { project } = fixture();
+    mkdirSync(join(project, 'real-claude'));
+    symlinkSync(join(project, 'real-claude'), join(project, '.claude'));
+    expect(() =>
+      assertProjectWrites(project, [join(project, '.claude', 'settings.json')]),
+    ).not.toThrow();
+  });
+
   it('rejects escaping paths, ancestors and dangling leaf referents', () => {
     const { project, outside } = fixture();
     symlinkSync(outside, join(project, 'escape'));

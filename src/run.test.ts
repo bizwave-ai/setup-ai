@@ -245,6 +245,7 @@ describe('run', () => {
       ['context7', 'global'],
       ['web-search-rule', 'project'],
     ]);
+    expect(planned.map(({ forced }) => forced)).toEqual([false, false, false, false, false, false]);
     expect(planned[0]?.item).toMatchObject({ files: ['rules/comments.md'] });
     expect(planned[2]?.item).toMatchObject({ files: ['rules/tests.md'] });
     expect(planned[2]?.alias).toEqual({
