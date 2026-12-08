@@ -76,8 +76,8 @@ export async function askOnePassword(): Promise<OnePasswordAnswers | undefined> 
     }),
   );
   if (!wanted) return undefined;
-  const { accounts, choosing } = await askAccounts();
-  const serviceAccounts = await askServiceAccounts(accounts);
+  const signIn = await askAccounts();
+  const serviceAccounts = await askServiceAccounts(signIn.accounts);
   if (serviceAccounts.length > 0) {
     const exports = serviceAccounts.map(({ name }) => `export ${tokenVariable(name)}=…`);
     p.note(
@@ -90,7 +90,7 @@ export async function askOnePassword(): Promise<OnePasswordAnswers | undefined> 
       'Your tokens',
     );
   }
-  return { accounts, ...(choosing ? { choosing } : {}), serviceAccounts };
+  return { ...signIn, serviceAccounts };
 }
 
 async function askAccounts(): Promise<Pick<OnePasswordAnswers, 'accounts' | 'choosing'>> {

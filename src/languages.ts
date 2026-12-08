@@ -87,7 +87,6 @@ export function parseLanguageAnswers(raw: string, path: string): LanguageAnswers
   const data = JSON.parse(raw) as Partial<LanguageAnswers>;
   const valid =
     Array.isArray(data.languages) &&
-    data.uses &&
     LANGUAGE_USES.every(({ key }) => typeof data.uses?.[key] === 'string');
   if (!valid) throw new Error(`${path}: expected languages and a language for each use`);
   return data as LanguageAnswers;
