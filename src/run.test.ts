@@ -42,7 +42,7 @@ vi.mock('./fs.ts', async (importOriginal) => {
 const env = { CLAUDE_CONFIG_DIR: '/cfg', HOME: '/no-home' };
 
 const small = { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 } as const;
-const supportsWorktrees = process.platform === 'linux' || process.platform === 'darwin';
+const isPosix = process.platform === 'linux' || process.platform === 'darwin';
 
 describe('run', () => {
   it('plans the categories that are not opt-in without prompting when not interactive', async () => {
@@ -370,7 +370,7 @@ describe('run with saved answers', () => {
     const [rule] = sectionsOf(planned, '1password-rule') ?? [];
     expect(typeof rule === 'object' && rule.text).toContain('Reach for `opa` (vault `Agentic`)');
     expect(planned.filter(({ item }) => item.id === 'op-functions')).toHaveLength(
-      supportsWorktrees ? 1 : 0,
+      isPosix ? 1 : 0,
     );
   });
 
@@ -611,7 +611,7 @@ describe('run with backups', () => {
   });
 });
 
-describe.skipIf(!supportsWorktrees)('worktree rule installation', () => {
+describe.skipIf(!isPosix)('worktree rule installation', () => {
   let root: string;
   let home: string;
   let project: string;

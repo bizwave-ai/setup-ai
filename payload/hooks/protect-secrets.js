@@ -124,7 +124,7 @@ const BASH_PATTERNS = [
 // setup-ai writes the user's service-account wrappers around `op` (such as `opa`) to this file.
 const OP_FUNCTIONS = path.join(process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || '', '.config'), 'setup-ai', 'op-functions.sh');
 
-function opCommands() {
+function opCommandPattern() {
   try {
     const names = [...fs.readFileSync(OP_FUNCTIONS, 'utf8').matchAll(/^function ([a-z][a-z0-9_]*) \{$/gm)].map(m => m[1]);
     return `(?:${['op', ...names].join('|')})`;
@@ -133,12 +133,12 @@ function opCommands() {
   }
 }
 
-const OP = opCommands();
-const OP_SECRET = new RegExp(`\\b${OP}\\s+(?:read|inject|item\\s+get|document\\s+get)\\b`, 'g');
-const OP_ASSIGNED = /[A-Za-z_][A-Za-z0-9_]*=\$\(\s*$/;
+const OP_COMMAND_PATTERN = opCommandPattern();
+const OP_SECRET = new RegExp(`\\b${OP_COMMAND_PATTERN}\\s+(?:read|inject|item\\s+get|document\\s+get)\\b`, 'g');
+const CAPTURED_IN_VARIABLE = /[A-Za-z_][A-Za-z0-9_]*=\$\(\s*$/;
 // `op item get --format json` prints concealed values even without --reveal, so only a final
 // jq stage that keeps nothing but label, type and id may follow it.
-const OP_METADATA_LOOKUP = new RegExp(`^${OP}\\s+item\\s+get\\b` + /(?:[^|;&>]|\b2>\s*\/dev\/null)*\|\s*jq\s+(?:-[a-z]+\s+)*'\.fields\[\]\s*(?:\|\s*\{\s*(?:label|type|id)(?:\s*,\s*(?:label|type|id))*\s*\}|\.(?:label|type|id))'\s*(?:$|[;&])/.source);
+const OP_METADATA_LOOKUP = new RegExp(`^${OP_COMMAND_PATTERN}\\s+item\\s+get\\b` + /(?:[^|;&>]|\b2>\s*\/dev\/null)*\|\s*jq\s+(?:-[a-z]+\s+)*'\.fields\[\]\s*(?:\|\s*\{\s*(?:label|type|id)(?:\s*,\s*(?:label|type|id))*\s*\}|\.(?:label|type|id))'\s*(?:$|[;&])/.source);
 
 function substitutionBody(cmd, start) {
   let depth = 1;
@@ -151,7 +151,7 @@ function substitutionBody(cmd, start) {
 
 function checkOnePassword(cmd) {
   const deny = (id, reason) => ({ blocked: true, pattern: { level: 'critical', id, reason } });
-  if (new RegExp(`\\b${OP}\\s+run\\b[^;&|]*--no-masking`).test(cmd)) {
+  if (new RegExp(`\\b${OP_COMMAND_PATTERN}\\s+run\\b[^;&|]*--no-masking`).test(cmd)) {
     return deny('op-run-unmasked', '`op run --no-masking` prints secrets; drop the flag');
   }
   for (const m of cmd.matchAll(OP_SECRET)) {
@@ -159,7 +159,7 @@ function checkOnePassword(cmd) {
     const after = cmd.slice(m.index);
     const isMetadataLookup = OP_METADATA_LOOKUP.test(after);
     if (isMetadataLookup) continue;
-    if (!OP_ASSIGNED.test(before)) {
+    if (!CAPTURED_IN_VARIABLE.test(before)) {
       return deny('op-output', 'A 1Password value may only be captured as VAR=$(op … 2>/dev/null); never print, pipe or redirect it');
     }
     const body = substitutionBody(cmd, before.length);
@@ -179,7 +179,7 @@ function checkSecretStore(cmd) {
   const deny = reason => ({ blocked: true, pattern: { level: 'critical', id: 'secret-store-output', reason } });
   for (const m of cmd.matchAll(STORE_SECRET)) {
     const before = cmd.slice(0, m.index);
-    if (!OP_ASSIGNED.test(before)) {
+    if (!CAPTURED_IN_VARIABLE.test(before)) {
       return deny('A secret-store value may only be captured as VAR=$(… 2>/dev/null [| jq -r \'.KEY\']); never print, pipe or redirect it, not even to probe for errors');
     }
     const body = substitutionBody(cmd, before.length).replace(/2>\s*\/dev\/null/g, '');
