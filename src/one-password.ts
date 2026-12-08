@@ -124,8 +124,9 @@ export function onePasswordSection(
   }
   if (accounts.length > 0) {
     const list = accounts.map((address) => `\`${address}\``).join(', ');
+    const choiceHint = choosing ? ` Choose one this way: ${choosing.replace(/\.?$/, '.')}` : '';
     lines.push(
-      `- Accounts: ${list}.${choosing ? ` Choose one this way: ${choosing.replace(/\.?$/, '.')}` : ''}`,
+      `- Accounts: ${list}.${choiceHint}`,
       '  When an item is not in the first one you try, try the others.',
       serviceAccounts.length > 0
         ? '- Only when no service-account command has the item, use plain `op` with\n  `--account <address>` on every call'

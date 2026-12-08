@@ -138,7 +138,8 @@ const OP_SECRET = new RegExp(`\\b${OP_COMMAND_PATTERN}\\s+(?:read|inject|item\\s
 const CAPTURED_IN_VARIABLE = /[A-Za-z_][A-Za-z0-9_]*=\$\(\s*$/;
 // `op item get --format json` prints concealed values even without --reveal, so only a final
 // jq stage that keeps nothing but label, type and id may follow it.
-const OP_METADATA_LOOKUP = new RegExp(`^${OP_COMMAND_PATTERN}\\s+item\\s+get\\b` + /(?:[^|;&>]|\b2>\s*\/dev\/null)*\|\s*jq\s+(?:-[a-z]+\s+)*'\.fields\[\]\s*(?:\|\s*\{\s*(?:label|type|id)(?:\s*,\s*(?:label|type|id))*\s*\}|\.(?:label|type|id))'\s*(?:$|[;&])/.source);
+const METADATA_ONLY_JQ = /(?:[^|;&>]|\b2>\s*\/dev\/null)*\|\s*jq\s+(?:-[a-z]+\s+)*'\.fields\[\]\s*(?:\|\s*\{\s*(?:label|type|id)(?:\s*,\s*(?:label|type|id))*\s*\}|\.(?:label|type|id))'\s*(?:$|[;&])/;
+const OP_METADATA_LOOKUP = new RegExp(`^${OP_COMMAND_PATTERN}\\s+item\\s+get\\b${METADATA_ONLY_JQ.source}`);
 
 function substitutionBody(cmd, start) {
   let depth = 1;
