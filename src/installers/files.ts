@@ -61,7 +61,8 @@ const isRule = (file: string) => file.startsWith('rules/');
 
 /**
  * Other agents have no use for Claude's styles or status line. They get hook scripts in their
- * own dir and rules in `~/.agents/rules`, which oh-my-pi loads and Codex is pointed to.
+ * own dir and rules in `~/.agents/rules`, or `<project>/.agents/rules` for a shared project
+ * document, which oh-my-pi loads and Codex is pointed to.
  */
 function copies(item: FilesItem, target: Target): Copy[] {
   const copy = (from: string, dir: string, to = from): Copy => ({
@@ -94,7 +95,10 @@ function isExecutable(file: string): boolean {
   return file.startsWith('hooks/') || file.endsWith('.sh');
 }
 
-/** Codex has no rules of its own, so its AGENTS.md lists them; the section is named after the item. */
+/**
+ * Codex has no rules of its own, so AGENTS.md lists them: a shared project document under one
+ * fixed section, a Codex dir under a section named after the item.
+ */
 function rulesIndexId(item: FilesItem, target: Target): string | undefined {
   if (target.scope === 'project' && target.projectDocument?.shared && item.files.some(isRule)) {
     return 'engineering-rules-index';

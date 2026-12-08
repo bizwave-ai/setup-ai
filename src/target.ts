@@ -51,7 +51,7 @@ export function isHomeDir(dir: string, env: NodeJS.ProcessEnv = process.env): bo
 /**
  * Every agent config dir on this machine. Claude's come first: the default one (or
  * `$CLAUDE_CONFIG_DIR`) and each ccs instance, since ccs keeps plugins and MCP servers per
- * instance. Codex and oh-my-pi follow when their dir exists.
+ * instance. Codex and oh-my-pi follow when their dir exists or `explicitAgents` names them.
  */
 export function findConfigDirs(
   env: NodeJS.ProcessEnv = process.env,

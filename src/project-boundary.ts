@@ -2,6 +2,7 @@ import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { BACKUP_SUFFIX } from './fs.ts';
 
+// Linux's MAXSYMLINKS: the kernel itself fails with ELOOP past this depth.
 const MAX_SYMLINK_HOPS = 40;
 
 /** Refuse project writes whose destination or recovery copy escapes the project. */
