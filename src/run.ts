@@ -268,7 +268,7 @@ function plannedChanges(
   return changes;
 }
 
-async function finalSelection(options: RunOptions, env: NodeJS.ProcessEnv, machine: Machine) {
+async function choosePlacement(options: RunOptions, env: NodeJS.ProcessEnv, machine: Machine) {
   const { personalPath } = options;
   const personalExists = Boolean(personalPath && existsSync(personalPath));
   const canOfferPersonal = personalExists || (options.interactive && !options.dryRun);
@@ -316,9 +316,9 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   const env = options.env ?? process.env;
   const machine = options.machine ?? detectMachine();
   const platform = machine.platform;
-  const selection = await finalSelection(options, env, machine);
-  const planned = selection.resolve();
-  for (const item of selection.skippedPlatform()) {
+  const placement = await choosePlacement(options, env, machine);
+  const planned = placement.resolve();
+  for (const item of placement.skippedPlatform()) {
     p.log.info(`Skipped on ${platform}: ${item.label} (${item.platforms?.join(', ')} only)`);
   }
   if (planned.length === 0) {
@@ -369,7 +369,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
         const { item, target, forced } = entry;
         const claudeOnly =
           target.scope === 'project' &&
-          selection.agents.length > 1 &&
+          placement.agents.length > 1 &&
           consumersOf(item, 'project').length === 1;
         const scope = [
           targetLabel(target),
@@ -386,7 +386,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
       .join('\n'),
     'Plan',
   );
-  for (const agent of selection.agents) {
+  for (const agent of placement.agents) {
     const skipped = [
       ...new Set(
         planned

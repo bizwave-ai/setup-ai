@@ -233,7 +233,7 @@ export function placementChoices(
   const exact = { global: selection.globalItems, project: selection.projectItems };
   const otherScope = { global: 'project', project: 'global' } as const;
 
-  function available({ item }: Leaf, scope: Scope, checkPlatform = true): readonly Agent[] {
+  function agentsAt({ item }: Leaf, scope: Scope, checkPlatform = true): readonly Agent[] {
     if ((checkPlatform && !supports(item, platform)) || !item.scopes.includes(scope)) return [];
     if (scope === 'global') {
       return strictProject ? [] : globalAgents.filter((agent) => agentsOf(item).includes(agent));
@@ -252,7 +252,7 @@ export function placementChoices(
   function rows(scope: Scope) {
     const exclude = scope === 'project' ? exact.global : undefined;
     return leaves.flatMap((leaf) => {
-      const consumers = available(leaf, scope);
+      const consumers = agentsAt(leaf, scope);
       if (!consumers.length || exclude?.includes(leaf.id)) return [];
       const group = RULE_GROUPS.find(({ categories }) =>
         (categories as readonly CategoryId[]).includes(leaf.item.category),
@@ -286,14 +286,14 @@ export function placementChoices(
     for (const scope of ['global', 'project'] as const) {
       for (const id of exact[scope] ?? []) {
         const leaf = leaves.find((leaf) => leaf.id === id);
-        if (!leaf || !available(leaf, scope).length) {
+        if (!leaf || !agentsAt(leaf, scope).length) {
           const reason =
             strictProject && id === 'git-worktrees' ? ' (wt writes to ~/.local/bin)' : '';
           throw new Error(`Item ${id} is not available for ${scope} placement${reason}`);
         }
       }
       for (const leaf of leaves) {
-        if (checkedFor(leaf, scope) && available(leaf, scope).length) checked[scope].add(leaf.id);
+        if (checkedFor(leaf, scope) && agentsAt(leaf, scope).length) checked[scope].add(leaf.id);
       }
     }
     const catalogSkills = new Set(
@@ -370,8 +370,8 @@ export function placementChoices(
         .filter(
           (leaf) =>
             !supports(leaf.item, platform) &&
-            ((checkedFor(leaf, 'global') && available(leaf, 'global', false).length) ||
-              (checkedFor(leaf, 'project') && available(leaf, 'project', false).length)),
+            ((checkedFor(leaf, 'global') && agentsAt(leaf, 'global', false).length) ||
+              (checkedFor(leaf, 'project') && agentsAt(leaf, 'project', false).length)),
         )
         .map(({ item }) => item),
     ),

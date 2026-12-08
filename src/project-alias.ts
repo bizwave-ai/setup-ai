@@ -4,23 +4,14 @@ import { readFile, rename, symlink, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { BACKUP_SUFFIX, copyBackup, writeFileAtomic } from './fs.ts';
 
-function entry(path: string) {
-  try {
-    return lstatSync(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw error;
-  }
-}
-
 /** Refuse ambiguous root documents before any planned writes, including during dry runs. */
 export function preflightProjectAlias(canonical: string): void {
   const alias = join(dirname(canonical), 'CLAUDE.md');
-  const document = entry(canonical);
+  const document = lstatSync(canonical, { throwIfNoEntry: false });
   if (document && !document.isFile()) {
     throw new Error(`Project instruction document must be a regular file: ${canonical}`);
   }
-  const link = entry(alias);
+  const link = lstatSync(alias, { throwIfNoEntry: false });
   if (!link) return;
   if (link.isSymbolicLink()) {
     if (readlinkSync(alias) !== 'AGENTS.md') {
@@ -42,7 +33,7 @@ export function preflightProjectAlias(canonical: string): void {
 export async function ensureProjectAlias(canonical: string, backups: Set<string>): Promise<void> {
   preflightProjectAlias(canonical);
   const alias = join(dirname(canonical), 'CLAUDE.md');
-  const current = entry(alias);
+  const current = lstatSync(alias, { throwIfNoEntry: false });
   if (current?.isSymbolicLink()) {
     backups.add(alias + BACKUP_SUFFIX);
     return;
@@ -51,7 +42,7 @@ export async function ensureProjectAlias(canonical: string, backups: Set<string>
     await symlink('AGENTS.md', alias);
     return;
   }
-  if (!entry(canonical)) {
+  if (!lstatSync(canonical, { throwIfNoEntry: false })) {
     await writeFileAtomic(canonical, await readFile(alias), undefined, backups);
   }
   await copyBackup(alias, alias + BACKUP_SUFFIX);
