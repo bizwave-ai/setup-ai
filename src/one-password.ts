@@ -36,10 +36,13 @@ function opFunctionsPath(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /** The startup file of the user's shell, for zsh and bash; undefined for any other shell. */
-function rcFileFor(env: NodeJS.ProcessEnv = process.env): string | undefined {
+function rcFileFor(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
   const shell = env.SHELL?.split('/').at(-1);
   if (shell === 'zsh') return join(env.ZDOTDIR || homeOf(env), '.zshrc');
-  if (shell === 'bash') return join(homeOf(env), '.bashrc');
+  // macOS terminals start bash as a login shell, which reads .bash_profile and not .bashrc.
+  if (shell === 'bash') {
+    return join(homeOf(env), platform === 'darwin' ? '.bash_profile' : '.bashrc');
+  }
   return undefined;
 }
 
@@ -84,8 +87,9 @@ export function opFunctionsScript({ serviceAccounts }: OnePasswordAnswers): stri
 export function opFunctionsItem(
   answers: OnePasswordAnswers,
   env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
 ): ShellInitItem | undefined {
-  const rcFile = rcFileFor(env);
+  const rcFile = rcFileFor(env, platform);
   if (!rcFile || answers.serviceAccounts.length === 0) return undefined;
   const names = answers.serviceAccounts.map(({ name }) => name).join(', ');
   return {

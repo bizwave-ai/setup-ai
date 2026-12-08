@@ -61,7 +61,15 @@ describe('opFunctionsItem', () => {
       script: '/h/.config/setup-ai/op-functions.sh',
       rcFile: '/h/.zshrc',
     });
-    expect(opFunctionsItem(answers, { SHELL: '/bin/bash', HOME: '/h' })?.rcFile).toBe('/h/.bashrc');
+    expect(opFunctionsItem(answers, { SHELL: '/bin/bash', HOME: '/h' }, 'linux')?.rcFile).toBe(
+      '/h/.bashrc',
+    );
+  });
+
+  it('is sourced from .bash_profile for bash on macOS, whose terminals start login shells', () => {
+    expect(opFunctionsItem(answers, { SHELL: '/bin/bash', HOME: '/h' }, 'darwin')?.rcFile).toBe(
+      '/h/.bash_profile',
+    );
   });
 
   it('is left out for other shells and without service accounts', () => {

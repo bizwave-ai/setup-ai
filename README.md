@@ -91,9 +91,9 @@ The CLI then asks about three more rules, each only while its answers are not sa
 - **1Password** (`1password.json`), when the 1Password rule is selected: your accounts,
   and service-account tokens for agents. For each token you name a command, such as
   `opa`, and the CLI writes it to `~/.config/setup-ai/op-functions.sh` and sources that
-  file from `~/.zshrc` or `~/.bashrc`. You export the token yourself as
-  `OP_SERVICE_ACCOUNT_TOKEN_<NAME>`; the CLI never sees it. The protect-secrets hook
-  treats these commands like `op`.
+  file from `~/.zshrc`, or for bash from `~/.bashrc` (`~/.bash_profile` on macOS). You
+  export the token yourself as `OP_SERVICE_ACCOUNT_TOKEN_<NAME>`; the CLI never sees it.
+  The protect-secrets hook treats these commands like `op`.
 
 The CLI keeps the answers next to your `--config` profile, or in `~/.config/setup-ai/`
 without one. When a file exists, the CLI adds it to your global `CLAUDE.md` and

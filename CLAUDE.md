@@ -72,8 +72,9 @@ for working on this repo.
   catalog fragment with the same id. Every saved answer is reused without asking;
   `--interview [topics]` asks again.
 - 1Password service-account commands go to `~/.config/setup-ai/op-functions.sh`, sourced
-  from a marked block in `~/.zshrc` or `~/.bashrc`. `protect-secrets.js` reads the command
-  names from that file, so its path is fixed. Token values never pass through the CLI.
+  from a marked block in `~/.zshrc`, or for bash in `~/.bashrc` (`~/.bash_profile` on
+  macOS). `protect-secrets.js` reads the command names from that file, so its path is
+  fixed. Token values never pass through the CLI.
 - Catalog skills install from their source repos with the `skills` CLI; never copy a skill
   into `payload/`.
 - The zvec-grep embedding model is recommended from the machine (Apple Silicon, RAM, cores)
