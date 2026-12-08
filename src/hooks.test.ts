@@ -68,6 +68,13 @@ describe('protect-secrets', () => {
     'find . -name .env -execdir cat {} \\;',
     "find . -name '*.pem' -execdir cat {} +",
     'find ~/.ssh -name id_ed25519 | xargs cat',
+    'gcloud secrets versions access latest --secret=db',
+    'gcloud secrets versions access latest --secret=db 2>&1 >/dev/null | head',
+    'kubectl get secret db -o json',
+    'aws secretsmanager get-secret-value --secret-id db',
+    'vault kv get secret/db',
+    'T=$(gcloud secrets versions access latest --secret=db | head -1)',
+    "T=$(gcloud secrets versions access latest --secret=db | jq -r '.KEY' > /tmp/out)",
   ])('blocks %s', (cmd) => {
     expect(secrets(cmd).blocked).toBe(true);
   });
@@ -76,6 +83,10 @@ describe('protect-secrets', () => {
     "op item get x --format json 2>/dev/null | jq '.fields[] | {label, type}'",
     'find . -name "*.log" -exec rm {} \\;',
     'grep -r location src',
+    'T=$(gcloud secrets versions access latest --secret=db 2>/dev/null)',
+    "T=$(gcloud secrets versions access latest --secret=env 2>/dev/null | jq -r '.API_KEY')",
+    'gcloud secrets list',
+    'kubectl get secrets',
   ])('allows %s', (cmd) => {
     expect(secrets(cmd).blocked).toBe(false);
   });

@@ -157,6 +157,27 @@ function checkOnePassword(cmd) {
   return { blocked: false, pattern: null };
 }
 
+// Secret-store reads follow the 1Password rule, except that `| jq` may pick one key out of a
+// JSON blob inside the substitution. A bare `gcloud secrets versions access` run to probe for
+// auth errors printed a whole env blob through the same MULTIOS tee.
+const STORE_SECRET = /\bgcloud\s+secrets\s+versions\s+access\b|\bkubectl\s+get\s+secrets?\b[^;&|]*-o\s*(?:json|ya?ml|jsonpath|go-template)|\baws\s+secretsmanager\s+get-secret-value\b|\bvault\s+(?:kv\s+get|read)\b/g;
+
+function checkSecretStore(cmd) {
+  const deny = reason => ({ blocked: true, pattern: { level: 'critical', id: 'secret-store-output', reason } });
+  for (const m of cmd.matchAll(STORE_SECRET)) {
+    const before = cmd.slice(0, m.index);
+    if (!OP_ASSIGNED.test(before)) {
+      return deny('A secret-store value may only be captured as VAR=$(… 2>/dev/null [| jq -r \'.KEY\']); never print, pipe or redirect it, not even to probe for errors');
+    }
+    const body = substitutionBody(cmd, before.length).replace(/2>\s*\/dev\/null/g, '');
+    const stages = body.split('|').slice(1);
+    if (/>|2>&1|&>|\btee\b/.test(body) || stages.some(s => !/^\s*jq\s+-r\s+'[^']*'\s*$/.test(s))) {
+      return deny('Inside $(… secret read …) allow only `2>/dev/null` and one `| jq -r \'.KEY\'`');
+    }
+  }
+  return { blocked: false, pattern: null };
+}
+
 const LEVELS = { critical: 1, high: 2, strict: 3 };
 const EMOJIS = { critical: '🔐', high: '🛡️', strict: '⚠️' };
 const LOG_DIR = path.join(process.env.HOME, '.claude', 'hooks-logs');
@@ -188,6 +209,8 @@ function checkBashCommand(cmd, safetyLevel = SAFETY_LEVEL) {
   if (!cmd) return { blocked: false, pattern: null };
   const op = checkOnePassword(cmd);
   if (op.blocked) return op;
+  const store = checkSecretStore(cmd);
+  if (store.blocked) return store;
   for (const allow of ALLOWLIST) {
     if (allow.test(cmd)) return { blocked: false, pattern: null };
   }
