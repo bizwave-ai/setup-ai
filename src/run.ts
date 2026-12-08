@@ -314,6 +314,85 @@ async function installBundledWt(
   p.log.message(`${result}: ${path}`);
 }
 
+function preflightWrites(
+  planned: readonly PlannedItem[],
+  projectDir: string,
+  platform: NodeJS.Platform,
+): void {
+  const canonical = planned.find(({ alias }) => alias)?.target.projectDocument?.path;
+  if (canonical) preflightProjectAlias(canonical);
+  if (!planned.some(({ target }) => target.strictProject)) return;
+  const paths = planned.flatMap((entry) =>
+    plannedChanges(entry, platform).map((change) => {
+      if ('path' in change) return change.path;
+      throw new Error(`Not a project-local write: ${describeChange(change)}`);
+    }),
+  );
+  assertProjectWrites(projectDir, paths);
+}
+
+async function attachEmbedding(
+  planned: PlannedItem[],
+  options: RunOptions,
+  machine: Machine,
+): Promise<void> {
+  for (const entry of planned) {
+    if (
+      entry.item.id === 'zvec-grep' &&
+      entry.item.kind === 'installer' &&
+      entry.target.scope === 'global'
+    ) {
+      const embedding = await chooseEmbedding(options, machine);
+      entry.item = {
+        ...entry.item,
+        postInstall: [...(entry.item.postInstall ?? []), setModelCommand(embedding)],
+      };
+    }
+  }
+}
+
+function planSummary(
+  planned: readonly PlannedItem[],
+  agents: readonly Agent[],
+  projectDir: string,
+  platform: NodeJS.Platform,
+): string {
+  const shorten = shortener(projectDir);
+  return planned
+    .map((entry) => {
+      const { item, target, forced } = entry;
+      const claudeOnly =
+        target.scope === 'project' &&
+        agents.length > 1 &&
+        consumersOf(item, 'project').length === 1;
+      const scope = [
+        targetLabel(target),
+        forced && 'the only scope it supports',
+        claudeOnly && 'Claude Code only',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      const lines = plannedChanges(entry, platform).map(
+        (change) => `    ${describeChange(change, shorten)}`,
+      );
+      return [`${item.label} (${scope})`, ...lines].join('\n');
+    })
+    .join('\n');
+}
+
+function logAgentSkips(planned: readonly PlannedItem[], agents: readonly Agent[]): void {
+  for (const agent of agents) {
+    const skipped = [
+      ...new Set(
+        planned
+          .filter(({ item, target }) => !consumersOf(item, target.scope).includes(agent))
+          .map(({ item }) => item.id),
+      ),
+    ];
+    if (skipped.length) p.log.info(`Not set up for ${agent}: ${skipped.join(', ')}`);
+  }
+}
+
 export async function run(options: RunOptions): Promise<PlannedItem[]> {
   p.intro('setup-ai');
 
@@ -346,64 +425,10 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
     process.exitCode = 1;
     return [];
   }
-  const canonical = planned.find(({ alias }) => alias)?.target.projectDocument?.path;
-  if (canonical) preflightProjectAlias(canonical);
-  if (planned.some(({ target }) => target.strictProject)) {
-    const paths = planned.flatMap((entry) =>
-      plannedChanges(entry, platform).map((change) => {
-        if ('path' in change) return change.path;
-        throw new Error(`Not a project-local write: ${describeChange(change)}`);
-      }),
-    );
-    assertProjectWrites(options.projectDir, paths);
-  }
-  for (const entry of planned) {
-    if (
-      entry.item.id === 'zvec-grep' &&
-      entry.item.kind === 'installer' &&
-      entry.target.scope === 'global'
-    ) {
-      const embedding = await chooseEmbedding(options, machine);
-      entry.item = {
-        ...entry.item,
-        postInstall: [...(entry.item.postInstall ?? []), setModelCommand(embedding)],
-      };
-    }
-  }
-  const shorten = shortener(options.projectDir);
-  p.note(
-    planned
-      .map((entry) => {
-        const { item, target, forced } = entry;
-        const claudeOnly =
-          target.scope === 'project' &&
-          placement.agents.length > 1 &&
-          consumersOf(item, 'project').length === 1;
-        const scope = [
-          targetLabel(target),
-          forced && 'the only scope it supports',
-          claudeOnly && 'Claude Code only',
-        ]
-          .filter(Boolean)
-          .join(', ');
-        const lines = plannedChanges(entry, platform).map(
-          (change) => `    ${describeChange(change, shorten)}`,
-        );
-        return [`${item.label} (${scope})`, ...lines].join('\n');
-      })
-      .join('\n'),
-    'Plan',
-  );
-  for (const agent of placement.agents) {
-    const skipped = [
-      ...new Set(
-        planned
-          .filter(({ item, target }) => !consumersOf(item, target.scope).includes(agent))
-          .map(({ item }) => item.id),
-      ),
-    ];
-    if (skipped.length) p.log.info(`Not set up for ${agent}: ${skipped.join(', ')}`);
-  }
+  preflightWrites(planned, options.projectDir, platform);
+  await attachEmbedding(planned, options, machine);
+  p.note(planSummary(planned, placement.agents, options.projectDir, platform), 'Plan');
+  logAgentSkips(planned, placement.agents);
   if (options.dryRun) {
     p.outro('Dry run: nothing was written.');
     return planned;
