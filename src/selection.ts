@@ -286,8 +286,7 @@ export function placementChoices(
     });
   }
 
-  function resolve(): PlannedItem[] {
-    const checked = { global: new Set<string>(), project: new Set<string>() };
+  function assertExactAvailable(): void {
     for (const scope of ['global', 'project'] as const) {
       for (const id of exact[scope] ?? []) {
         const leaf = leaves.find((leaf) => leaf.id === id);
@@ -297,24 +296,58 @@ export function placementChoices(
           throw new Error(`Item ${id} is not available for ${scope} placement${reason}`);
         }
       }
+    }
+  }
+
+  function checkedLeaves(): Record<Scope, Set<string>> {
+    const checked = { global: new Set<string>(), project: new Set<string>() };
+    for (const scope of ['global', 'project'] as const) {
       for (const leaf of leaves) {
         if (checkedFor(leaf, scope) && agentsAt(leaf, scope).length) checked[scope].add(leaf.id);
       }
     }
+    return checked;
+  }
+
+  function groupByItem(): Map<Item, Leaf[]> {
+    const groups = new Map<Item, Leaf[]>();
+    for (const leaf of leaves) {
+      const group = groups.get(leaf.item);
+      if (group) group.push(leaf);
+      else groups.set(leaf.item, [leaf]);
+    }
+    return groups;
+  }
+
+  function projectTargetFor(item: Item): Target {
+    if (item.kind !== 'files' || !item.claudeMd?.length) return project;
+    const sharedConsumer = agents.find(
+      (agent) => agent !== 'claude' && agentsOf(item).includes(agent),
+    );
+    const shared = sharedConsumer !== undefined;
+    let path = join(project.dir, 'CLAUDE.md');
+    if (shared) path = join(projectDir, PROJECT_DOCUMENT);
+    else if (sharedAgent && item.id === 'tool-call-hygiene') {
+      path = join(project.dir, 'rules', 'tool-call-hygiene.md');
+    }
+    return {
+      ...project,
+      agent: nativeClaude ? 'claude' : (sharedConsumer ?? 'claude'),
+      projectDocument: { path, shared, nativeClaude },
+    };
+  }
+
+  function resolve(): PlannedItem[] {
+    assertExactAvailable();
+    const checked = checkedLeaves();
     const catalogSkills = new Set(
       catalogLeaves.flatMap(({ id, item }) =>
         item.kind === 'skill' && checked.global.has(id) ? [item.skill] : [],
       ),
     );
-    const batches = new Map<Item, Leaf[]>();
-    for (const leaf of leaves) {
-      const batch = batches.get(leaf.item);
-      if (batch) batch.push(leaf);
-      else batches.set(leaf.item, [leaf]);
-    }
     let aliasPlanned = false;
     const planned: PlannedItem[] = [];
-    for (const [parent, batch] of batches) {
+    for (const [parent, group] of groupByItem()) {
       if (
         parent.category === 'personal' &&
         parent.kind === 'skill' &&
@@ -322,28 +355,13 @@ export function placementChoices(
       )
         continue;
       for (const scope of ['global', 'project'] as const) {
-        const first = batch.find(({ id }) => checked[scope].has(id));
+        const first = group.find(({ id }) => checked[scope].has(id));
         if (!first) continue;
         const item = narrowRuleItem(parent, checked[scope]) ?? parent;
-        let target = project;
-        if (scope === 'project' && item.kind === 'files' && item.claudeMd?.length) {
-          const sharedConsumer = agents.find(
-            (agent) => agent !== 'claude' && agentsOf(item).includes(agent),
-          );
-          const shared = sharedConsumer !== undefined;
-          let path = join(project.dir, 'CLAUDE.md');
-          if (shared) path = join(projectDir, PROJECT_DOCUMENT);
-          else if (sharedAgent && item.id === 'tool-call-hygiene') {
-            path = join(project.dir, 'rules', 'tool-call-hygiene.md');
-          }
-          target = {
-            ...project,
-            agent: nativeClaude ? 'claude' : (sharedConsumer ?? 'claude'),
-            projectDocument: { path, shared, nativeClaude },
-          };
-        }
         const targets =
-          scope === 'global' ? globalTargets(item, configs, projectDir, env) : [target];
+          scope === 'global'
+            ? globalTargets(item, configs, projectDir, env)
+            : [projectTargetFor(item)];
         const from = item.kind === 'files' ? item.bundledCommand : undefined;
         for (const [index, target] of targets.entries()) {
           const alias =
