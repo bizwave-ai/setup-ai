@@ -369,9 +369,7 @@ describe('run with saved answers', () => {
 
     const [rule] = sectionsOf(planned, '1password-rule') ?? [];
     expect(typeof rule === 'object' && rule.text).toContain('Reach for `opa` (vault `Agentic`)');
-    expect(planned.filter(({ item }) => item.id === 'op-functions')).toHaveLength(
-      isPosix ? 1 : 0,
-    );
+    expect(planned.filter(({ item }) => item.id === 'op-functions')).toHaveLength(isPosix ? 1 : 0);
   });
 
   it('leaves saved answers out when their rule is not selected', async () => {
