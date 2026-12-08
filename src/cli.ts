@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { resolve } from 'node:path';
 import { Command, InvalidArgumentError } from 'commander';
-import { RULE_IDS } from './catalog/catalog.ts';
+import { ALL_AGENTS, RULE_IDS } from './catalog/catalog.ts';
 import type { CategoryId } from './catalog/types.ts';
 import { personalSectionPath } from './interview.ts';
 import { loadProfile } from './profile.ts';
@@ -11,6 +11,7 @@ import {
   isCategoryId,
   PERSONAL_SECTION,
   PLACEMENT_IDS,
+  PLACEMENT_SCOPES,
   type PlacementOptions,
 } from './selection.ts';
 
@@ -56,8 +57,8 @@ const program = new Command()
   .description('Set up the harness of AI coding agents')
   .option('-y, --yes', 'accept defaults without prompting', false)
   .option('--dry-run', 'show what would change without writing anything', false)
-  .option('--agents <ids>', 'comma-separated agent IDs: claude, codex, omp', commaList)
-  .option('--scope <scope>', 'project or global-and-project (default)')
+  .option('--agents <ids>', `comma-separated agent IDs: ${ALL_AGENTS.join(', ')}`, commaList)
+  .option('--scope <scope>', `${PLACEMENT_SCOPES.join(' or ')} (default)`)
   .option('--global-items <ids>', "comma-separated global item IDs; '' selects none", commaList)
   .option('--project-items <ids>', "comma-separated project item IDs; '' selects none", commaList)
   .addHelpText(

@@ -20,9 +20,13 @@ import {
   type Target,
 } from './target.ts';
 
+/** The last scope is the default. */
+export const PLACEMENT_SCOPES = ['project', 'global-and-project'] as const;
+export type PlacementScope = (typeof PLACEMENT_SCOPES)[number];
+
 export interface PlacementOptions {
   agents?: readonly Agent[];
-  scope?: 'project' | 'global-and-project';
+  scope?: PlacementScope;
   globalItems?: readonly string[];
   projectItems?: readonly string[];
 }
@@ -88,9 +92,9 @@ export function validatePlacement(
   if (agents && !agents.length) fail('agents must select at least one agent');
   const unknownAgents = agents?.filter((agent) => !ALL_AGENTS.includes(agent));
   if (unknownAgents?.length)
-    fail(`unknown agents: ${unknownAgents.join(', ')}; choose claude, codex, omp`);
-  if (scope !== undefined && scope !== 'project' && scope !== 'global-and-project') {
-    fail(`unknown scope ${scope}; choose project or global-and-project`);
+    fail(`unknown agents: ${unknownAgents.join(', ')}; choose ${ALL_AGENTS.join(', ')}`);
+  if (scope !== undefined && !(PLACEMENT_SCOPES as readonly string[]).includes(scope)) {
+    fail(`unknown scope ${scope}; choose ${PLACEMENT_SCOPES.join(' or ')}`);
   }
   const catalogIds = new Set([...ITEMS.map(({ id }) => id), ...PLACEMENT_IDS]);
   const ids = new Set([...PLACEMENT_IDS, PERSONAL_SECTION]);

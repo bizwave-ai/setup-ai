@@ -26,7 +26,9 @@ import {
   AGENT_LABELS,
   consumersOf,
   PERSONAL_SECTION,
+  PLACEMENT_SCOPES,
   type PlacementOptions,
+  type PlacementScope,
   type PlannedItem,
   placementChoices,
   type Selection,
@@ -34,6 +36,11 @@ import {
   validatePlacement,
 } from './selection.ts';
 import { isHomeDir, PAYLOAD_DIR, type Target } from './target.ts';
+
+const SCOPE_LABELS: Readonly<Record<PlacementScope, string>> = {
+  project: 'This project only',
+  'global-and-project': 'Global settings and this project',
+};
 
 export interface RunOptions extends PlacementOptions {
   interactive: boolean;
@@ -179,12 +186,9 @@ async function ask(
     }),
   );
   const scope = answered(
-    await p.select<NonNullable<PlacementOptions['scope']>>({
+    await p.select<PlacementScope>({
       message: 'Where should Setup AI install?',
-      options: [
-        { value: 'project', label: 'This project only' },
-        { value: 'global-and-project', label: 'Global settings and this project' },
-      ],
+      options: PLACEMENT_SCOPES.map((value) => ({ value, label: SCOPE_LABELS[value] })),
       initialValue: selection.scope ?? 'global-and-project',
     }),
   );
