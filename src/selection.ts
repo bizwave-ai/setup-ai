@@ -286,7 +286,7 @@ export function placementChoices(
     for (const scope of ['global', 'project'] as const) {
       for (const id of exact[scope] ?? []) {
         const leaf = leaves.find((leaf) => leaf.id === id);
-        if (!leaf || !agentsAt(leaf, scope).length) {
+        if (!leaf || !agentsAt(leaf, scope, false).length) {
           const reason =
             strictProject && id === 'git-worktrees' ? ' (wt writes to ~/.local/bin)' : '';
           throw new Error(`Item ${id} is not available for ${scope} placement${reason}`);

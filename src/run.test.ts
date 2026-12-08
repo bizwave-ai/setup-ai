@@ -208,6 +208,20 @@ describe('run', () => {
     expect(p.log.info).toHaveBeenCalledWith(expect.stringContaining('Git worktrees (wt)'));
   });
 
+  it('skips an exact item this platform does not support instead of failing', async () => {
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      globalItems: ['git-worktrees'],
+      projectItems: [],
+      projectDir: '/proj',
+      env,
+      machine: { ...small, platform: 'win32' },
+    });
+    expect(planned).toEqual([]);
+    expect(p.log.info).toHaveBeenCalledWith(expect.stringContaining('Git worktrees (wt)'));
+  });
+
   it('lets the wizard split rule siblings and remove only the globally checked leaves', async () => {
     vi.mocked(p.select).mockResolvedValueOnce('global-and-project');
     vi.mocked(p.multiselect)
