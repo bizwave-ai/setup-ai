@@ -2,6 +2,8 @@ import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { BACKUP_SUFFIX } from './fs.ts';
 
+const MAX_SYMLINK_HOPS = 40;
+
 /** Refuse project writes whose destination or recovery copy escapes the project. */
 export function assertProjectWrites(projectDir: string, paths: readonly string[]): void {
   const root = resolve(projectDir);
@@ -33,7 +35,8 @@ export function assertProjectWrites(projectDir: string, paths: readonly string[]
         current = next;
         continue;
       }
-      if (++links > 40) throw new Error(`Too many symbolic links in project write: ${path}`);
+      if (++links > MAX_SYMLINK_HOPS)
+        throw new Error(`Too many symbolic links in project write: ${path}`);
       let link = readlinkSync(next);
       if (sep === '\\') link = link.replaceAll('/', sep);
       if (isAbsolute(link)) {

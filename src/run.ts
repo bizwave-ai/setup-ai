@@ -217,6 +217,14 @@ async function ask(
   async function pick(scope: Scope): Promise<string[]> {
     const rows = choices().rows(scope);
     if (!rows.length) return [];
+    const strictPluginHint = (item: Item) =>
+      scope === 'project' &&
+      answers.scope === 'project' &&
+      item.kind === 'plugin' &&
+      STRICT_PROJECT_PLUGIN_HINT;
+    const preselected = ({ checked, value }: (typeof rows)[number]) =>
+      checked &&
+      (value !== PERSONAL_SECTION || personalExists || selection.globalItems?.includes(value));
     return answered(
       await p.multiselect<string>({
         message:
@@ -226,26 +234,9 @@ async function ask(
         options: rows.map(({ value, label, hint, item }) => ({
           value,
           label,
-          hint:
-            [
-              hint,
-              scope === 'project' &&
-                answers.scope === 'project' &&
-                item.kind === 'plugin' &&
-                STRICT_PROJECT_PLUGIN_HINT,
-            ]
-              .filter(Boolean)
-              .join('; ') || undefined,
+          hint: [hint, strictPluginHint(item)].filter(Boolean).join('; ') || undefined,
         })),
-        initialValues: rows
-          .filter(
-            ({ checked, value }) =>
-              checked &&
-              (value !== PERSONAL_SECTION ||
-                personalExists ||
-                selection.globalItems?.includes(value)),
-          )
-          .map(({ value }) => value),
+        initialValues: rows.filter(preselected).map(({ value }) => value),
         required: false,
       }),
     );
@@ -280,10 +271,9 @@ function plannedChanges(
 async function finalSelection(options: RunOptions, env: NodeJS.ProcessEnv, machine: Machine) {
   const { personalPath } = options;
   const personalExists = Boolean(personalPath && existsSync(personalPath));
+  const canOfferPersonal = personalExists || (options.interactive && !options.dryRun);
   const personalDocument =
-    personalPath && (personalExists || (options.interactive && !options.dryRun))
-      ? personalSection(personalPath)
-      : undefined;
+    personalPath && canOfferPersonal ? personalSection(personalPath) : undefined;
   let selection: Selection = {
     ...options,
     categories: options.only ?? DEFAULT_CATEGORIES,

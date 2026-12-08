@@ -989,6 +989,7 @@ describe('strict project setup', () => {
       const preview = await setup({ agents: [agent], dryRun: true });
       expect(await readdir(project)).toEqual([]);
       expect(await setup({ agents: [agent] })).toEqual(preview);
+
       const doc = await readFile(join(project, 'AGENTS.md'), 'utf8');
       expect(doc).toContain('<!-- setup-ai:tests -->');
       expect(doc).toContain('`.agents/rules/tests.md`');
@@ -996,6 +997,7 @@ describe('strict project setup', () => {
         'description:',
       );
       expect(await readlink(join(project, 'CLAUDE.md'))).toBe('AGENTS.md');
+
       await setup({ agents: [agent] });
       expect(await readFile(join(project, 'AGENTS.md'), 'utf8')).toBe(doc);
       expect(await readdir(project)).toEqual(['.agents', 'AGENTS.md', 'CLAUDE.md']);

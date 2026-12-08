@@ -53,6 +53,7 @@ describe('strict project plugin declaration', () => {
         entries: [`example@market (${STRICT_PROJECT_PLUGIN_HINT})`],
       },
     ]);
+
     const backups = new Set<string>();
     await installer.install(item, target, { log: () => {}, backups });
     expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
@@ -61,6 +62,7 @@ describe('strict project plugin declaration', () => {
       extraKnownMarketplaces: { market: { source: { source: 'github', repo: 'owner/repo' } } },
     });
     expect(backups.has(`${path}.bak-setup-ai`)).toBe(true);
+
     const once = await readFile(path, 'utf8');
     await installer.install(item, target, { log: () => {}, backups });
     expect(await readFile(path, 'utf8')).toBe(once);

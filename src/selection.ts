@@ -65,6 +65,9 @@ const catalogLeaves: readonly Leaf[] = ITEMS.flatMap((item): Leaf[] => {
     : [{ id: item.id, item, label: item.label }];
 });
 
+/** Catalog hint parts the placement pickers replace with their own agent and scope hints. */
+const PLACEMENT_HINT_PARTS = new Set(['Claude only', 'global only']);
+
 export const PLACEMENT_IDS = catalogLeaves.map(({ id }) => id);
 export const PERSONAL_SECTION = 'personal-section';
 export const AGENT_LABELS: Readonly<Record<Agent, string>> = {
@@ -184,12 +187,11 @@ const desiredScope = (leaf: Leaf, selection: Selection): Scope =>
 
 function defaultScope(leaf: Leaf, selection: Selection): Scope | undefined {
   const { item } = leaf;
-  if (
+  const unselected =
     item.category !== 'personal' &&
     (!selection.categories.includes(item.category) ||
-      (leaf.rule && selection.rules && !selection.rules.includes(leaf.id)))
-  )
-    return undefined;
+      (leaf.rule && selection.rules && !selection.rules.includes(leaf.id)));
+  if (unselected) return undefined;
   const wanted = desiredScope(leaf, selection);
   if (item.scopes.includes(wanted)) return wanted;
   if (wanted === 'project' && selection.scope !== 'project' && item.scopes.includes('global')) {
@@ -260,7 +262,7 @@ export function placementChoices(
       const hint = [
         leaf.hint
           ?.split(', ')
-          .filter((part) => part !== 'Claude only' && part !== 'global only')
+          .filter((part) => !PLACEMENT_HINT_PARTS.has(part))
           .join(', '),
         consumers.length < agents.length &&
           `${consumers.map((agent) => AGENT_LABELS[agent]).join(', ')} only`,
@@ -324,11 +326,11 @@ export function placementChoices(
             (agent) => agent !== 'claude' && agentsOf(item).includes(agent),
           );
           const shared = sharedConsumer !== undefined;
-          const path = shared
-            ? join(projectDir, 'AGENTS.md')
-            : sharedAgent && item.id === 'tool-call-hygiene'
-              ? join(project.dir, 'rules', 'tool-call-hygiene.md')
-              : join(project.dir, 'CLAUDE.md');
+          let path = join(project.dir, 'CLAUDE.md');
+          if (shared) path = join(projectDir, 'AGENTS.md');
+          else if (sharedAgent && item.id === 'tool-call-hygiene') {
+            path = join(project.dir, 'rules', 'tool-call-hygiene.md');
+          }
           target = {
             ...project,
             agent: nativeClaude ? 'claude' : (sharedConsumer ?? 'claude'),
