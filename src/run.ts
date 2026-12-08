@@ -100,7 +100,6 @@ const CLAUDE_INTERVIEWS = {
     prompt: 'setup-ai/interview.md',
   },
   evals: {
-    id: 'evals-section',
     label: 'Your rules for running evals',
     question:
       'Write rules for running evals with Claude? For example separate accounts, which tokens to use, usage caps.',
@@ -152,7 +151,7 @@ function sectionItem(id: string, label: string, path: string): FilesItem {
 
 /**
  * Asks for the answers the selection needs that are missing or asked for again, then adds the
- * saved ones: personal and evals always, language and 1Password only when their rule is selected.
+ * saved ones: personal always, evals, language and 1Password only when their rule is selected.
  */
 async function withAnswers(
   options: RunOptions,
@@ -162,6 +161,7 @@ async function withAnswers(
 ): Promise<Selection> {
   const files = answerFiles(dir);
   const wanted: WantedAnswers = {
+    evals: selectsSection(selection, 'evals'),
     language: selectsSection(selection, 'language'),
     onePasswordFragment: selectedFragment(selection, '1password'),
   };
@@ -169,11 +169,10 @@ async function withAnswers(
   return withSavedAnswers(selection, files, wanted, env);
 }
 
-const CLAUDE_TOPICS = ['personal', 'evals'] as const;
-
 type AnswerFiles = ReturnType<typeof answerFiles>;
 
 interface WantedAnswers {
+  evals: boolean;
   language: boolean;
   onePasswordFragment: string | undefined;
 }
@@ -188,8 +187,11 @@ async function askMissingAnswers(
     !options.dryRun &&
     (!existsSync(files[topic]) || Boolean(options.reinterview?.includes(topic)));
 
-  for (const topic of CLAUDE_TOPICS) {
-    if (shouldAsk(topic)) await offerInterview(options, files[topic], CLAUDE_INTERVIEWS[topic]);
+  if (shouldAsk('personal')) {
+    await offerInterview(options, files.personal, CLAUDE_INTERVIEWS.personal);
+  }
+  if (wanted.evals && shouldAsk('evals')) {
+    await offerInterview(options, files.evals, CLAUDE_INTERVIEWS.evals);
   }
   if (wanted.language && shouldAsk('language')) {
     const languages = await askLanguages();
@@ -209,9 +211,12 @@ async function withSavedAnswers(
 ): Promise<Selection> {
   const personal = [...(selection.personal ?? [])];
   const sections = [...(selection.sections ?? [])];
-  for (const topic of CLAUDE_TOPICS) {
-    const { id, label } = CLAUDE_INTERVIEWS[topic];
-    if (existsSync(files[topic])) personal.push(sectionItem(id, label, files[topic]));
+  if (existsSync(files.personal)) {
+    const { id, label } = CLAUDE_INTERVIEWS.personal;
+    personal.push(sectionItem(id, label, files.personal));
+  }
+  if (wanted.evals && existsSync(files.evals)) {
+    sections.push({ id: 'evals', text: (await readFile(files.evals, 'utf8')).trim() });
   }
   if (wanted.language && existsSync(files.language)) {
     const raw = await readFile(files.language, 'utf8');

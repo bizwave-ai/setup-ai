@@ -324,8 +324,8 @@ describe('run with saved answers', () => {
     return item?.kind === 'files' ? item.claudeMd : undefined;
   };
 
-  it('writes the evals rules and the chosen languages in place of the catalog language rule', async () => {
-    await writeFile(join(dir, 'evals.md'), '## Running evals\n');
+  it('writes the saved evals rules and languages in place of their catalog rules', async () => {
+    await writeFile(join(dir, 'evals.md'), '## Running evals\n\n- Run evals on acme\n');
     const uses = { conversation: 'pl', commits: 'en', pullRequests: 'en', code: 'en' };
     await writeFile(
       join(dir, 'languages.json'),
@@ -336,14 +336,14 @@ describe('run with saved answers', () => {
       interactive: false,
       dryRun: true,
       only: ['engineering-rules'],
-      rules: ['language'],
+      rules: ['language', 'evals'],
       answersDir: dir,
       projectDir: '/proj',
       env,
     });
 
-    expect(sectionsOf(planned, 'evals-section')).toEqual([join(dir, 'evals.md')]);
-    const [language] = sectionsOf(planned, 'engineering-rules') ?? [];
+    const [language, evals] = sectionsOf(planned, 'engineering-rules') ?? [];
+    expect(evals).toEqual({ id: 'evals', text: '## Running evals\n\n- Run evals on acme' });
     expect(language).toMatchObject({ id: 'language' });
     expect(typeof language === 'object' && language.text).toContain(
       '| Conversation with me | Polish |',
@@ -388,6 +388,22 @@ describe('run with saved answers', () => {
     });
 
     expect(planned.some(({ item }) => item.id === 'op-functions')).toBe(false);
+  });
+
+  it('leaves the saved evals rules out when the evals rule is not selected', async () => {
+    await writeFile(join(dir, 'evals.md'), '## Running evals\n\n- Run evals on acme\n');
+
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['engineering-rules'],
+      rules: ['pnpm'],
+      answersDir: dir,
+      projectDir: '/proj',
+      env,
+    });
+
+    expect(sectionsOf(planned, 'engineering-rules')).toEqual(['claude-md/pnpm.md']);
   });
 });
 

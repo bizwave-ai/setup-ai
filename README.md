@@ -81,9 +81,10 @@ changes, or skip it. The interview needs a signed-in `claude` CLI.
 
 The CLI then asks about three more rules, each only while its answers are not saved:
 
-- **Running evals** (`evals.md`): Claude interviews you about where evals run, which
-  credentials they use (separate accounts, OAuth or API tokens, a 1Password item ID) and
-  the usage caps to respect, then writes the rules for you to review.
+- **Running evals** (`evals.md`), when the Running evals rule is selected: Claude
+  interviews you about where evals run, which credentials they use (separate accounts,
+  OAuth or API tokens, a 1Password item ID) and the usage caps to respect, then writes
+  the rules for you to review. They replace the default Running evals rule.
 - **Language** (`languages.json`), when the Language rule is selected: list the
   languages you work in, separated by commas (`Polish, English`, `polski`, `pl`), then
   pick one for the conversation, commits, PRs, code, docs and generated pages. The
@@ -96,8 +97,8 @@ The CLI then asks about three more rules, each only while its answers are not sa
   The protect-secrets hook treats these commands like `op`.
 
 The CLI keeps the answers next to your `--config` profile, or in `~/.config/setup-ai/`
-without one, and reuses every saved file without asking. `personal.md` and `evals.md` go
-to your global `CLAUDE.md` and `AGENTS.md`; the language and 1Password answers replace
+without one, and reuses every saved file without asking. `personal.md` goes to your
+global `CLAUDE.md` and `AGENTS.md`; the evals, language and 1Password answers replace
 their rule's text wherever that rule is installed. Pass `--interview` to ask everything
 again, or `--interview evals,language` for some topics. Keep the files with your profile,
 and a new machine skips the questions.

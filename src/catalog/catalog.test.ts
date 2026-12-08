@@ -67,6 +67,7 @@ describe('catalog', () => {
         'comments',
         'readability',
         'tests',
+        'evals',
         'git-worktrees',
         'plan-first',
         'plannotator',
@@ -76,7 +77,7 @@ describe('catalog', () => {
         'tool-call-hygiene',
       ]),
     );
-    expect(RULE_IDS).toHaveLength(16);
+    expect(RULE_IDS).toHaveLength(17);
   });
 
   it('ships the worktree command and instruction as one choice', () => {

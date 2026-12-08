@@ -210,6 +210,7 @@ export const RULE_CHOICES: readonly RuleChoice[] = [
   fragmentRule(engineeringRules, 'scope-discipline', 'Scope discipline'),
   fragmentRule(engineeringRules, 'commits', 'Commits'),
   fragmentRule(engineeringRules, 'tests', 'Tests', 'rules/tests.md'),
+  fragmentRule(engineeringRules, 'evals', 'Running evals'),
   standaloneRule(gitWorktrees, 'put ~/.local/bin on PATH (macOS and Linux)'),
   standaloneRule(planFirst),
   standaloneRule(plannotator),
