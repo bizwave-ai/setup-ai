@@ -41,6 +41,22 @@ describe('onePasswordSection', () => {
     expect(section).toContain('- Accounts: `a.1password.com`, `b.1password.com`.\n');
     expect(section).toContain('Pass `--account <address>` on every `op` call');
   });
+
+  it('promises the vault only for the commands that have one', () => {
+    const section = onePasswordSection(base, {
+      accounts: [],
+      serviceAccounts: [{ name: 'opa', vault: 'Agentic' }, { name: 'opb' }],
+    });
+
+    expect(section).toContain('`opa` adds the vault to `item`/`document` calls.');
+    expect(section).not.toContain('`opb` adds');
+  });
+
+  it('promises no vault when no command has one', () => {
+    const section = onePasswordSection(base, { accounts: [], serviceAccounts: [{ name: 'opa' }] });
+
+    expect(section).not.toContain('the vault');
+  });
 });
 
 describe('commandNameProblem', () => {

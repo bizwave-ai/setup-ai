@@ -120,10 +120,15 @@ export function onePasswordSection(
       })
       .join(', ');
     const runs = serviceAccounts.length === 1 ? 'it runs' : 'they run';
+    const withVault = serviceAccounts.filter(({ vault }) => vault).map(({ name }) => `\`${name}\``);
+    const vaultNote =
+      withVault.length === 0
+        ? ''
+        : ` ${withVault.join(', ')} ${withVault.length === 1 ? 'adds' : 'add'} the vault to \`item\`/\`document\` calls.`;
     lines.push(
       `- Reach for ${commands} first: ${runs} \`op\` on a service-account token, so no`,
-      '  sign-in prompt stops you. Output is JSON, and `item`/`document` calls get the vault',
-      `  added. Capture values the same way: \`T=$(${serviceAccounts[0]?.name} read 'op://…' 2>/dev/null)\``,
+      `  sign-in prompt stops you. Output is JSON.${vaultNote}`,
+      `  Capture values the same way: \`T=$(${serviceAccounts[0]?.name} read 'op://…' 2>/dev/null)\``,
     );
   }
   if (accounts.length > 0) {
