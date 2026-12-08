@@ -35,6 +35,14 @@ const LAYOUT: Readonly<Record<Agent, { instructions: string; hooks: string }>> =
 
 const OMP_ADAPTER = { from: 'omp/claude-hooks.ts', to: 'hooks/pre/claude-hooks.ts' };
 
+type SharedProjectTarget = Target & { projectDocument: NonNullable<Target['projectDocument']> };
+
+const sharesProjectDocument = (target: Target): target is SharedProjectTarget =>
+  target.scope === 'project' && Boolean(target.projectDocument?.shared);
+
+const instructionsPath = (target: Target): string =>
+  target.projectDocument?.path ?? join(target.dir, LAYOUT[target.agent].instructions);
+
 function settingsPatch(item: FilesItem, target: Target): SettingsPatch | undefined {
   if (
     target.scope === 'project' &&
@@ -70,7 +78,7 @@ function copies(item: FilesItem, target: Target): Copy[] {
     path: join(dir, to),
     executable: isExecutable(to),
   });
-  if (target.scope === 'project' && target.projectDocument?.shared) {
+  if (sharesProjectDocument(target)) {
     const list = target.projectDocument.nativeClaude
       ? item.files.map((file) => copy(file, target.dir))
       : [];
@@ -100,7 +108,7 @@ function isExecutable(file: string): boolean {
  * fixed section, a Codex dir under a section named after the item.
  */
 function rulesIndexId(item: FilesItem, target: Target): string | undefined {
-  if (target.scope === 'project' && target.projectDocument?.shared && item.files.some(isRule)) {
+  if (sharesProjectDocument(target) && item.files.some(isRule)) {
     return 'engineering-rules-index';
   }
   const indexed = target.agent === 'codex' && target.agentsDir && item.files.some(isRule);
@@ -169,7 +177,7 @@ export class FileInstaller implements Installer<FilesItem> {
     if (sections.length) {
       changes.push({
         type: 'compose-claude-md',
-        path: target.projectDocument?.path ?? join(target.dir, layout.instructions),
+        path: instructionsPath(target),
         sections,
       });
     }
@@ -206,12 +214,11 @@ export class FileInstaller implements Installer<FilesItem> {
           }),
         ),
       );
-      const indexDir =
-        target.scope === 'project' && target.projectDocument?.shared ? '.agents' : target.agentsDir;
+      const indexDir = sharesProjectDocument(target) ? '.agents' : target.agentsDir;
       if (indexId && indexDir) {
         sections.push(await rulesIndex(item, indexDir, indexId));
       }
-      const path = target.projectDocument?.path ?? join(target.dir, layout.instructions);
+      const path = instructionsPath(target);
       log(`${await updateClaudeMd(path, sections, backups)}: ${path}`);
     }
 
