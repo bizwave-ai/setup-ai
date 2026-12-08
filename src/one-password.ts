@@ -31,12 +31,12 @@ export function tokenVariable(name: string): string {
 }
 
 /** The protect-secrets hook reads the command names from this file, so it must stay put. */
-export function opFunctionsPath(env: NodeJS.ProcessEnv = process.env): string {
+function opFunctionsPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(setupAiConfigDir(env), 'op-functions.sh');
 }
 
 /** The startup file of the user's shell, for zsh and bash; undefined for any other shell. */
-export function rcFileFor(env: NodeJS.ProcessEnv = process.env): string | undefined {
+function rcFileFor(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const shell = env.SHELL?.split('/').at(-1);
   if (shell === 'zsh') return join(env.ZDOTDIR || homeOf(env), '.zshrc');
   if (shell === 'bash') return join(homeOf(env), '.bashrc');
