@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { opFunctionsScript } from './one-password.ts';
 import { PAYLOAD_DIR } from './target.ts';
 
 type Check = (cmd: string) => { blocked: boolean };
@@ -11,13 +12,14 @@ let dangerous: Check;
 let secrets: Check;
 
 // The hooks are CommonJS, which this repo's "type": "module" would break, so they load from outside.
+async function load(name: string, as = name) {
+  const script = join(dir, as);
+  await copyFile(new URL(`hooks/${name}`, PAYLOAD_DIR), script);
+  return createRequire(script)(script);
+}
+
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'setup-ai-hooks-'));
-  const load = async (name: string) => {
-    const script = join(dir, name);
-    await copyFile(new URL(`hooks/${name}`, PAYLOAD_DIR), script);
-    return createRequire(script)(script);
-  };
   dangerous = (await load('block-dangerous-commands.js')).checkCommand;
   secrets = (await load('protect-secrets.js')).checkBashCommand;
 });
@@ -75,6 +77,19 @@ describe('protect-secrets', () => {
     'vault kv get secret/db',
     'T=$(gcloud secrets versions access latest --secret=db | head -1)',
     "T=$(gcloud secrets versions access latest --secret=db | jq -r '.KEY' > /tmp/out)",
+    "T=$(gcloud secrets versions access latest --secret=db 2>/dev/null | jq -r 'stderr')",
+    "T=$(gcloud secrets versions access latest --secret=db 2>/dev/null | jq -r '.a | debug')",
+    'gcloud --project p secrets versions access latest --secret=db',
+    'kubectl -n prod get secret db -o json',
+    'kubectl get secret db -o=json',
+    'kubectl get secret db --output yaml',
+    "kubectl get secret db -o jsonpath='{.data}'",
+    'aws --region eu-west-1 secretsmanager get-secret-value --secret-id db',
+    'vault read secret/db',
+    "op --account acme.1password.com read 'op://a/b/c'",
+    'op --account acme.1password.com item get x',
+    'op run --no-masking -- env',
+    'op --account acme.1password.com run --no-masking -- env',
   ])('blocks %s', (cmd) => {
     expect(secrets(cmd).blocked).toBe(true);
   });
@@ -82,14 +97,17 @@ describe('protect-secrets', () => {
   it('treats the service-account commands setup-ai wrote like op', async () => {
     const xdg = join(dir, 'xdg');
     await mkdir(join(xdg, 'setup-ai'), { recursive: true });
-    await writeFile(join(xdg, 'setup-ai', 'op-functions.sh'), 'function opa {\n  op "$@"\n}\n');
-    const script = join(dir, 'protect-secrets-opa.js');
-    await copyFile(new URL('hooks/protect-secrets.js', PAYLOAD_DIR), script);
+    await writeFile(
+      join(xdg, 'setup-ai', 'op-functions.sh'),
+      opFunctionsScript({ accounts: [], serviceAccounts: [{ name: 'opa', vault: 'Agentic' }] }),
+    );
     vi.stubEnv('XDG_CONFIG_HOME', xdg);
-    const withOpa: Check = createRequire(script)(script).checkBashCommand;
+    const withOpa: Check = (await load('protect-secrets.js', 'protect-secrets-opa.js'))
+      .checkBashCommand;
     vi.unstubAllEnvs();
 
     expect(withOpa("opa read 'op://Agentic/x/credential'").blocked).toBe(true);
+    expect(withOpa('opa run --no-masking -- env').blocked).toBe(true);
     expect(withOpa("T=$(opa read 'op://Agentic/x/credential' 2>/dev/null)").blocked).toBe(false);
     expect(withOpa("opa item get x 2>/dev/null | jq '.fields[] | {label, type}'").blocked).toBe(
       false,
@@ -105,6 +123,12 @@ describe('protect-secrets', () => {
     "T=$(gcloud secrets versions access latest --secret=env 2>/dev/null | jq -r '.API_KEY')",
     'gcloud secrets list',
     'kubectl get secrets',
+    'kubectl -n prod get secret db',
+    'T=$(gcloud --project p secrets versions access latest --secret=db 2>/dev/null)',
+    'T=$(gcloud secrets versions access latest --secret=env 2>/dev/null | jq -r \'.data["db-url"]\')',
+    "T=$(op --account acme.1password.com read 'op://a/b/c' 2>/dev/null)",
+    "op --account acme.1password.com item get x --format json | jq '.fields[] | {label, type}'",
+    'op --account acme.1password.com run -- env',
   ])('allows %s', (cmd) => {
     expect(secrets(cmd).blocked).toBe(false);
   });
