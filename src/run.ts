@@ -317,7 +317,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   const machine = options.machine ?? detectMachine();
   const platform = machine.platform;
   const placement = await choosePlacement(options, env, machine);
-  const planned = placement.resolve();
+  let planned = placement.resolve();
   for (const item of placement.skippedPlatform()) {
     p.log.info(`Skipped on ${platform}: ${item.label} (${item.platforms?.join(', ')} only)`);
   }
@@ -413,9 +413,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   ) {
     await writePersonalSection(options, options.personalPath, backups);
     if (!existsSync(options.personalPath)) {
-      for (let index = planned.length - 1; index >= 0; index--) {
-        if (planned[index]?.item.id === PERSONAL_SECTION) planned.splice(index, 1);
-      }
+      planned = planned.filter(({ item }) => item.id !== PERSONAL_SECTION);
     }
   }
 

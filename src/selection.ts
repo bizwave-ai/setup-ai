@@ -370,8 +370,9 @@ export function placementChoices(
         .filter(
           (leaf) =>
             !supports(leaf.item, platform) &&
-            ((checkedFor(leaf, 'global') && agentsAt(leaf, 'global', false).length) ||
-              (checkedFor(leaf, 'project') && agentsAt(leaf, 'project', false).length)),
+            (['global', 'project'] as const).some(
+              (scope) => checkedFor(leaf, scope) && agentsAt(leaf, scope, false).length,
+            ),
         )
         .map(({ item }) => item),
     ),

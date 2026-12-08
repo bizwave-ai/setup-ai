@@ -12,7 +12,6 @@ import {
   PERSONAL_SECTION,
   PLACEMENT_IDS,
   type PlacementOptions,
-  validatePlacement,
 } from './selection.ts';
 
 function categoryList(value: string): CategoryId[] {
@@ -103,7 +102,6 @@ const program = new Command()
       globalItems: options.globalItems ?? profile?.globalItems,
       projectItems: options.projectItems ?? profile?.projectItems,
     };
-    validatePlacement(placement, profile?.items);
     await run({
       ...options,
       ...placement,
