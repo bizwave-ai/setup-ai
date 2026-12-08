@@ -6,7 +6,14 @@ import type { CategoryId } from './catalog/types.ts';
 import { personalSectionPath } from './interview.ts';
 import { loadProfile } from './profile.ts';
 import { run } from './run.ts';
-import { CATEGORY_IDS, isCategoryId } from './selection.ts';
+import {
+  CATEGORY_IDS,
+  isCategoryId,
+  PERSONAL_SECTION,
+  PLACEMENT_IDS,
+  type PlacementOptions,
+  validatePlacement,
+} from './selection.ts';
 
 function categoryList(value: string): CategoryId[] {
   const ids = value.split(',').map((id) => id.trim());
@@ -30,7 +37,10 @@ function ruleList(value: string): string[] {
   return ids;
 }
 
-interface CliOptions {
+const commaList = (value: string) =>
+  value.trim() === '' ? [] : value.split(',').map((id) => id.trim());
+
+interface CliOptions extends PlacementOptions {
   yes: boolean;
   dryRun: boolean;
   only?: CategoryId[];
@@ -47,6 +57,14 @@ const program = new Command()
   .description('Set up the harness of AI coding agents')
   .option('-y, --yes', 'accept defaults without prompting', false)
   .option('--dry-run', 'show what would change without writing anything', false)
+  .option('--agents <ids>', 'comma-separated agent IDs: claude, codex, omp', commaList)
+  .option('--scope <scope>', 'project or global-and-project (default)')
+  .option('--global-items <ids>', "comma-separated global item IDs; '' selects none", commaList)
+  .option('--project-items <ids>', "comma-separated project item IDs; '' selects none", commaList)
+  .addHelpText(
+    'after',
+    `\nItem IDs: ${[...PLACEMENT_IDS, PERSONAL_SECTION].join(', ')}, or IDs from --config (mcp-NAME, skill-NAME, plugin-PLUGIN@MARKETPLACE).`,
+  )
   .option(
     '--only <categories>',
     'comma-separated categories to set up (default: recommended categories)',
@@ -79,8 +97,16 @@ const program = new Command()
   )
   .action(async ({ config, interview, ...options }: CliOptions) => {
     const profile = config ? await loadProfile(config) : undefined;
+    const placement: PlacementOptions = {
+      agents: options.agents ?? profile?.agents,
+      scope: options.scope ?? profile?.scope,
+      globalItems: options.globalItems ?? profile?.globalItems,
+      projectItems: options.projectItems ?? profile?.projectItems,
+    };
+    validatePlacement(placement, profile?.items);
     await run({
       ...options,
+      ...placement,
       only: options.only ?? profile?.only,
       rules: options.rules ?? profile?.rules,
       global: options.global ?? profile?.global,

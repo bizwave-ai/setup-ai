@@ -2,8 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Command, PluginItem } from '../catalog/types.ts';
 import { capture, exec } from '../exec.ts';
+import { updateSettingsFile } from '../settings.ts';
 import type { Target } from '../target.ts';
 import type { Change, InstallContext, Installer } from './types.ts';
+
+export const STRICT_PROJECT_PLUGIN_HINT =
+  'Declare for Claude Code; activation is handled by Claude after workspace trust';
 
 interface InstalledPlugin {
   id: string;
@@ -90,6 +94,15 @@ async function projectDeclares(marketplace: string, target: Target): Promise<boo
 
 export class PluginInstaller implements Installer<PluginItem> {
   plan(item: PluginItem, target: Target): Change[] {
+    if (target.scope === 'project' && target.strictProject) {
+      return [
+        {
+          type: 'merge-settings',
+          path: join(target.dir, 'settings.json'),
+          entries: [`${pluginId(item)} (${STRICT_PROJECT_PLUGIN_HINT})`],
+        },
+      ];
+    }
     return [addMarketplace(item, target), installPlugin(item, target)].map((command) => ({
       type: 'run',
       ...command,
@@ -97,6 +110,16 @@ export class PluginInstaller implements Installer<PluginItem> {
   }
 
   async install(item: PluginItem, target: Target, ctx: InstallContext): Promise<void> {
+    if (target.scope === 'project' && target.strictProject) {
+      const path = join(target.dir, 'settings.json');
+      const result = await updateSettingsFile(
+        path,
+        { plugin: { id: pluginId(item), marketplace: item.marketplace } },
+        ctx.backups,
+      );
+      ctx.log(`${result} ${path}`);
+      return;
+    }
     if (target.agent === 'omp') return installOmp(item, target, ctx);
     const { log, signal } = ctx;
     const run = (command: Command) =>

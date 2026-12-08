@@ -3,6 +3,7 @@ import type { Target } from '../target.ts';
 
 export type Change =
   | { type: 'write-file'; path: string }
+  | { type: 'symlink'; path: string; to: string }
   | { type: 'merge-settings'; path: string; entries: readonly string[] }
   | { type: 'compose-claude-md'; path: string; sections: readonly string[] }
   | { type: 'run'; cmd: string; args: readonly string[]; when?: string }
@@ -28,6 +29,8 @@ export function describeChange(change: Change, shorten = (path: string) => path)
   switch (change.type) {
     case 'write-file':
       return `write ${shorten(change.path)}`;
+    case 'symlink':
+      return `link ${shorten(change.path)} → ${change.to}`;
     case 'merge-settings':
       return `merge into ${shorten(change.path)}: ${change.entries.join(', ')}`;
     case 'compose-claude-md':

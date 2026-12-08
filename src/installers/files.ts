@@ -36,6 +36,13 @@ const LAYOUT: Readonly<Record<Agent, { instructions: string; hooks: string }>> =
 const OMP_ADAPTER = { from: 'omp/claude-hooks.ts', to: 'hooks/pre/claude-hooks.ts' };
 
 function settingsPatch(item: FilesItem, target: Target): SettingsPatch | undefined {
+  if (
+    target.scope === 'project' &&
+    target.projectDocument &&
+    !target.projectDocument.nativeClaude
+  ) {
+    return undefined;
+  }
   const statusLine = target.agent === 'claude' ? item.statusLine : undefined;
   if (!item.hooks?.length && !statusLine) return undefined;
   return {
@@ -62,6 +69,15 @@ function copies(item: FilesItem, target: Target): Copy[] {
     path: join(dir, to),
     executable: isExecutable(to),
   });
+  if (target.scope === 'project' && target.projectDocument?.shared) {
+    const list = target.projectDocument.nativeClaude
+      ? item.files.map((file) => copy(file, target.dir))
+      : [];
+    list.push(
+      ...item.files.filter(isRule).map((file) => copy(file, join(target.projectDir, '.agents'))),
+    );
+    return list;
+  }
   if (target.agent === 'claude') return item.files.map((file) => copy(file, target.dir));
 
   const scripts = new Set((item.hooks ?? []).map((hook) => hook.script));
@@ -80,6 +96,9 @@ function isExecutable(file: string): boolean {
 
 /** Codex has no rules of its own, so its AGENTS.md lists them; the section is named after the item. */
 function rulesIndexId(item: FilesItem, target: Target): string | undefined {
+  if (target.scope === 'project' && target.projectDocument?.shared && item.files.some(isRule)) {
+    return 'engineering-rules-index';
+  }
   const indexed = target.agent === 'codex' && target.agentsDir && item.files.some(isRule);
   return indexed ? `${item.id}-index` : undefined;
 }
@@ -146,7 +165,7 @@ export class FileInstaller implements Installer<FilesItem> {
     if (sections.length) {
       changes.push({
         type: 'compose-claude-md',
-        path: join(target.dir, layout.instructions),
+        path: target.projectDocument?.path ?? join(target.dir, layout.instructions),
         sections,
       });
     }
@@ -183,10 +202,12 @@ export class FileInstaller implements Installer<FilesItem> {
           }),
         ),
       );
-      if (indexId && target.agentsDir) {
-        sections.push(await rulesIndex(item, target.agentsDir, indexId));
+      const indexDir =
+        target.scope === 'project' && target.projectDocument?.shared ? '.agents' : target.agentsDir;
+      if (indexId && indexDir) {
+        sections.push(await rulesIndex(item, indexDir, indexId));
       }
-      const path = join(target.dir, layout.instructions);
+      const path = target.projectDocument?.path ?? join(target.dir, layout.instructions);
       log(`${await updateClaudeMd(path, sections, backups)}: ${path}`);
     }
 

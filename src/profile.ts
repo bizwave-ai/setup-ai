@@ -10,10 +10,15 @@ import type {
   PluginItem,
   SkillItem,
 } from './catalog/types.ts';
-import { CATEGORY_IDS, isCategoryId } from './selection.ts';
+import {
+  CATEGORY_IDS,
+  isCategoryId,
+  type PlacementOptions,
+  validatePlacement,
+} from './selection.ts';
 
 /** A user's own selections and items, kept outside this repo. */
-export interface Profile {
+export interface Profile extends PlacementOptions {
   only?: CategoryId[];
   rules?: string[];
   global?: CategoryId[];
@@ -23,6 +28,10 @@ export interface Profile {
 }
 
 interface ProfileFile {
+  agents?: unknown;
+  scope?: unknown;
+  globalItems?: unknown;
+  projectItems?: unknown;
   only?: unknown;
   rules?: unknown;
   global?: unknown;
@@ -169,14 +178,23 @@ export function parseProfile(raw: string, path: string): Profile {
   if (unknown.length > 0) {
     fail(path, `unknown rules ${unknown.join(', ')}; choose from ${RULE_IDS.join(', ')}`);
   }
+  const items = [...servers, ...skills, ...plugins];
+  const placement: PlacementOptions = {
+    agents: data.agents === undefined ? undefined : agentList(path, 'profile', data.agents),
+    scope: text(path, 'scope', data.scope) as PlacementOptions['scope'],
+    globalItems: strings(path, 'globalItems', data.globalItems),
+    projectItems: strings(path, 'projectItems', data.projectItems),
+  };
+  validatePlacement(placement, items, path);
 
   return {
+    ...placement,
     only: categories(path, 'only', data.only),
     rules,
     global: categories(path, 'global', data.global),
     instances: strings(path, 'instances', data.instances),
     embedding: text(path, 'embedding', data.embedding),
-    items: [...servers, ...skills, ...plugins],
+    items,
   };
 }
 
