@@ -4,6 +4,14 @@ import { Command, InvalidArgumentError } from 'commander';
 import { answersDir, INTERVIEW_TOPICS, type InterviewTopic } from './answers.ts';
 import { ALL_AGENTS, RULE_IDS } from './catalog/catalog.ts';
 import type { CategoryId } from './catalog/types.ts';
+import {
+  EFFORT_LEVELS,
+  type EffortLevel,
+  MAIN_MODELS,
+  type MainModel,
+  MODELS,
+  type ModelAlias,
+} from './models.ts';
 import { loadProfile } from './profile.ts';
 import { run } from './run.ts';
 import {
@@ -53,6 +61,15 @@ function topicList(value: string): InterviewTopic[] {
   return topics as InterviewTopic[];
 }
 
+function oneOf<T extends string>(choices: readonly T[]) {
+  return (value: string): T => {
+    if (!(choices as readonly string[]).includes(value)) {
+      throw new InvalidArgumentError(`choose from ${choices.join(', ')}`);
+    }
+    return value as T;
+  };
+}
+
 interface CliOptions extends PlacementOptions {
   yes: boolean;
   dryRun: boolean;
@@ -63,6 +80,9 @@ interface CliOptions extends PlacementOptions {
   embedding?: string;
   config?: string;
   interview?: true | InterviewTopic[];
+  model?: MainModel;
+  subagentModel?: ModelAlias;
+  effort?: EffortLevel;
 }
 
 const program = new Command()
@@ -108,7 +128,18 @@ const program = new Command()
     `ask again even when answers are saved beside the profile; comma-separated topics (${INTERVIEW_TOPICS.join(', ')}), all when omitted`,
     topicList,
   )
-  .action(async ({ config, interview, ...options }: CliOptions) => {
+  .option('--model <alias>', 'main model for Claude Code settings', oneOf(MAIN_MODELS))
+  .option(
+    '--subagent-model <alias>',
+    'subagent model for Claude Code settings',
+    oneOf(MODELS.map(({ alias }) => alias)),
+  )
+  .option(
+    '--effort <level>',
+    'default effort for the models above, saved per model',
+    oneOf(EFFORT_LEVELS),
+  )
+  .action(async ({ config, interview, model, subagentModel, effort, ...options }: CliOptions) => {
     const profile = config ? await loadProfile(config) : undefined;
     const placement: PlacementOptions = {
       agents: options.agents ?? profile?.agents,
@@ -132,6 +163,7 @@ const program = new Command()
       personal: profile?.items,
       answersDir: answersDir(config && resolve(config)),
       reinterview: interview === true ? INTERVIEW_TOPICS : interview,
+      models: model || subagentModel || effort ? { model, subagentModel, effort } : undefined,
       interactive: !options.yes && Boolean(process.stdout.isTTY),
       projectDir: process.cwd(),
     });

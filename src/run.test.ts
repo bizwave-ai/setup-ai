@@ -21,7 +21,7 @@ import type { CategoryId } from './catalog/types.ts';
 import type * as Fs from './fs.ts';
 import { BACKUP_SUFFIX, removeInstallBackups } from './fs.ts';
 import { parseProfile } from './profile.ts';
-import { type RunOptions, run } from './run.ts';
+import { type ModelFlags, type RunOptions, run } from './run.ts';
 import { CATEGORY_IDS, type PlannedItem, resolveItems } from './selection.ts';
 import { findConfigDirs, PAYLOAD_DIR } from './target.ts';
 
@@ -439,6 +439,84 @@ describe('run with saved answers', () => {
     });
 
     expect(sectionsOf(planned, 'engineering-rules')).toEqual(['claude-md/pnpm.md']);
+  });
+
+  const settingsOf = (planned: PlannedItem[], id: string) => {
+    const item = planned.find((entry) => entry.item.id === id)?.item;
+    return item?.kind === 'files' ? item.settings : undefined;
+  };
+
+  const planModels = (models?: ModelFlags) =>
+    run({
+      interactive: false,
+      dryRun: true,
+      only: ['claude-settings'],
+      global: ['claude-settings'],
+      answersDir: dir,
+      projectDir: '/proj',
+      env,
+      models,
+    });
+
+  it('sets the saved models beside the catalog subagent limits', async () => {
+    await writeFile(
+      join(dir, 'models.json'),
+      JSON.stringify({ model: 'opus', subagentModel: 'haiku', effort: { opus: 'high' } }),
+    );
+
+    const planned = await planModels();
+
+    expect(settingsOf(planned, 'claude-models')).toEqual({
+      env: {
+        CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '40',
+        CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '5',
+        CLAUDE_CODE_SUBAGENT_MODEL: 'haiku',
+      },
+      model: 'opus',
+      modelSettings: { 'claude-opus-5-5': { effortLevel: 'high' } },
+    });
+  });
+
+  it('lets flags override the saved models and keeps the saved effort of other models', async () => {
+    await writeFile(
+      join(dir, 'models.json'),
+      JSON.stringify({ model: 'sonnet', effort: { sonnet: 'high' } }),
+    );
+
+    const planned = await planModels({ model: 'opus', effort: 'low' });
+
+    expect(settingsOf(planned, 'claude-models')).toMatchObject({
+      model: 'opus',
+      modelSettings: {
+        'claude-opus-5-5': { effortLevel: 'low' },
+        'claude-sonnet-5-5': { effortLevel: 'high' },
+      },
+    });
+  });
+
+  it('leaves the model keys out without saved models or flags', async () => {
+    const planned = await planModels();
+
+    expect(settingsOf(planned, 'claude-models')).toEqual({
+      env: {
+        CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '40',
+        CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '5',
+      },
+    });
+  });
+
+  it('offers no Claude Code settings to a project-only install', async () => {
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      scope: 'project',
+      only: ['claude-settings'],
+      answersDir: dir,
+      projectDir: '/proj',
+      env,
+    });
+
+    expect(planned.filter(({ item }) => item.category === 'claude-settings')).toEqual([]);
   });
 });
 

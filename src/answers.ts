@@ -8,10 +8,20 @@ import {
   languageName,
   parseLanguages,
 } from './languages.ts';
+import {
+  EFFORT_LEVELS,
+  type EffortLevel,
+  MAIN_MODELS,
+  type MainModel,
+  MODELS,
+  type ModelAlias,
+  type ModelAnswers,
+  modelsInUse,
+} from './models.ts';
 import { commandNameProblem, type OnePasswordAnswers, tokenVariable } from './one-password.ts';
 import { setupAiConfigDir } from './target.ts';
 
-export const INTERVIEW_TOPICS = ['personal', 'evals', 'language', '1password'] as const;
+export const INTERVIEW_TOPICS = ['personal', 'evals', 'language', '1password', 'models'] as const;
 export type InterviewTopic = (typeof INTERVIEW_TOPICS)[number];
 
 /** Where answers are kept, so later runs and other machines reuse them without asking. */
@@ -28,6 +38,7 @@ export function answerFiles(dir: string): Record<InterviewTopic, string> {
     evals: join(dir, 'evals.md'),
     language: join(dir, 'languages.json'),
     '1password': join(dir, '1password.json'),
+    models: join(dir, 'models.json'),
   };
 }
 
@@ -75,6 +86,51 @@ export async function askLanguages(): Promise<LanguageAnswers | undefined> {
           );
   }
   return { languages, uses };
+}
+
+const KEEP_DEFAULT = 'default';
+const labelOf = (alias: string) => MODELS.find((model) => model.alias === alias)?.label ?? alias;
+
+export async function askModels(): Promise<ModelAnswers> {
+  const model = answered(
+    await p.select<MainModel | typeof KEEP_DEFAULT>({
+      message: 'Main model:',
+      options: [
+        { value: KEEP_DEFAULT, label: "Your account's default" },
+        ...MAIN_MODELS.map((alias) => ({
+          value: alias,
+          label: alias === 'opusplan' ? 'Opus in plan mode, Sonnet for the rest' : labelOf(alias),
+        })),
+      ],
+    }),
+  );
+  const subagentModel = answered(
+    await p.select<ModelAlias | typeof KEEP_DEFAULT>({
+      message: 'Model for subagents:',
+      options: [
+        { value: KEEP_DEFAULT, label: 'Chosen by Claude or the agent' },
+        ...MODELS.map(({ alias, label }) => ({ value: alias, label })),
+      ],
+    }),
+  );
+  const chosen: ModelAnswers = {
+    ...(model === KEEP_DEFAULT ? {} : { model }),
+    ...(subagentModel === KEEP_DEFAULT ? {} : { subagentModel }),
+  };
+  const effort: ModelAnswers['effort'] = {};
+  for (const alias of modelsInUse(chosen)) {
+    const level = answered(
+      await p.select<EffortLevel | typeof KEEP_DEFAULT>({
+        message: `Default effort for ${labelOf(alias)}:`,
+        options: [
+          { value: KEEP_DEFAULT, label: "Claude Code's default" },
+          ...EFFORT_LEVELS.map((value) => ({ value, label: value })),
+        ],
+      }),
+    );
+    if (level !== KEEP_DEFAULT) effort[alias] = level;
+  }
+  return Object.keys(effort).length > 0 ? { ...chosen, effort } : chosen;
 }
 
 export async function askOnePassword(): Promise<OnePasswordAnswers | undefined> {
