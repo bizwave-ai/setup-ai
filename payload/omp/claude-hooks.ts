@@ -32,10 +32,13 @@ const CLAUDE_TOOLS: Readonly<Record<string, string>> = {
   read: 'Read',
   edit: 'Edit',
   write: 'Write',
+  grep: 'Grep',
 };
 
 function claudeInput(tool: string, input: Record<string, unknown>): Record<string, unknown> {
-  return tool === 'Bash' ? { command: input.command } : { ...input, file_path: input.path };
+  if (tool === 'Bash') return { command: input.command };
+  if (tool === 'Grep') return input;
+  return { ...input, file_path: input.path };
 }
 
 function matches(matcher: string | undefined, tool: string): boolean {

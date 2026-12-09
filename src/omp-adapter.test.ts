@@ -14,7 +14,12 @@ beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'setup-ai-omp-'));
   const script = join(dir, 'block-dangerous-commands.js');
   await copyFile(new URL('hooks/block-dangerous-commands.js', PAYLOAD_DIR), script);
-  groups = [{ matcher: 'Bash', hooks: [{ command: `node "${script}"` }] }];
+  const secrets = join(dir, 'protect-secrets.js');
+  await copyFile(new URL('hooks/protect-secrets.js', PAYLOAD_DIR), secrets);
+  groups = [
+    { matcher: 'Bash', hooks: [{ command: `node "${script}"` }] },
+    { matcher: 'Grep', hooks: [{ command: `node "${secrets}"` }] },
+  ];
 });
 
 afterAll(() => rm(dir, { recursive: true, force: true }));
@@ -22,6 +27,11 @@ afterAll(() => rm(dir, { recursive: true, force: true }));
 describe('oh-my-pi hook adapter', () => {
   it('blocks a command a Claude hook denies', () => {
     expect(preToolUse(groups, bash('rm -rf ~'), dir)).toMatchObject({ block: true });
+  });
+
+  it('blocks a grep through secret files a Claude hook denies', () => {
+    const grep = { toolName: 'grep', input: { pattern: 'KEY', path: '.', glob: '.env*' } };
+    expect(preToolUse(groups, grep, dir)).toMatchObject({ block: true });
   });
 
   it('lets through what the hook allows and tools no group matches', () => {

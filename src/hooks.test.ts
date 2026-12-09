@@ -10,6 +10,12 @@ type Check = (cmd: string) => { blocked: boolean };
 let dir: string;
 let dangerous: Check;
 let secrets: Check;
+let checkTool: (
+  tool: string,
+  input: { pattern: string; path?: string; glob?: string },
+) => {
+  blocked: boolean;
+};
 
 // The hooks are CommonJS, which this repo's "type": "module" would break, so they load from outside.
 async function load(name: string, as = name) {
@@ -21,7 +27,9 @@ async function load(name: string, as = name) {
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'setup-ai-hooks-'));
   dangerous = (await load('block-dangerous-commands.js')).checkCommand;
-  secrets = (await load('protect-secrets.js')).checkBashCommand;
+  const protectSecrets = await load('protect-secrets.js');
+  secrets = protectSecrets.checkBashCommand;
+  checkTool = protectSecrets.check;
 });
 
 afterAll(() => rm(dir, { recursive: true, force: true }));
@@ -131,5 +139,28 @@ describe('protect-secrets', () => {
     'op --account acme.1password.com run -- env',
   ])('allows %s', (cmd) => {
     expect(secrets(cmd).blocked).toBe(false);
+  });
+
+  it.each([
+    { pattern: 'KEY', glob: '.env*' },
+    { pattern: 'KEY', path: '/repo/.env' },
+    { pattern: 'BEGIN', glob: '**/*.pem' },
+    { pattern: 'BEGIN', glob: '*.{pem,key}' },
+    { pattern: 'KEY', glob: '{.env,.envrc}' },
+    { pattern: 'PRIVATE', path: '/home/u/.ssh' },
+    { pattern: 'aws_secret', path: '/home/u/.aws/' },
+    { pattern: 'PRIVATE', path: '/home/u/.ssh/keys' },
+    { pattern: 'PRIVATE', glob: '.ssh/**' },
+  ])('blocks a Grep search through secret files: %o', (input) => {
+    expect(checkTool('Grep', input).blocked).toBe(true);
+  });
+
+  it.each([
+    { pattern: 'TODO', path: '/repo/src' },
+    { pattern: 'KEY', glob: '**/*.ts' },
+    { pattern: 'KEY', glob: '*.{ts,tsx}' },
+    { pattern: 'KEY', glob: '!**/*.pem' },
+  ])('allows a Grep search through other files: %o', (input) => {
+    expect(checkTool('Grep', input).blocked).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Protect Secrets - PreToolUse Hook for Read|Edit|Write|Bash
+ * Protect Secrets - PreToolUse Hook for Read|Edit|Write|Bash|Grep
  * Prevents reading, modifying, or exfiltrating sensitive files.
  * Logs to: ~/.claude/hooks-logs/
  *
@@ -13,7 +13,7 @@
  * {
  *   "hooks": {
  *     "PreToolUse": [{
- *       "matcher": "Read|Edit|Write|Bash",
+ *       "matcher": "Read|Edit|Write|Bash|Grep",
  *       "hooks": [{ "type": "command", "command": "node /path/to/protect-secrets.js" }]
  *     }]
  *   }
@@ -229,6 +229,36 @@ function checkFilePath(filePath, safetyLevel = SAFETY_LEVEL) {
   return { blocked: false, pattern: null };
 }
 
+// ripgrep searches a hidden directory it is pointed at, so a Grep rooted in one reads the keys inside.
+const SECRET_DIRS = {
+  level: 'critical', id: 'secret-dir',
+  regex: /(?:^|\/)(?:\.ssh|\.aws|\.kube|\.config\/gcloud|\.azure|\.docker)(?:\/|$)/,
+  reason: 'Directory holds credentials',
+};
+
+function checkSearchTarget(searchPath, safetyLevel) {
+  if (searchPath && SECRET_DIRS.regex.test(searchPath)) return { blocked: true, pattern: SECRET_DIRS };
+  return checkFilePath(searchPath, safetyLevel);
+}
+
+// A glob such as `.env*` or `**/*.{pem,key}` names the files it will search; with braces expanded and
+// wildcards stripped, the file rules can match it. A negated glob excludes files, so it never blocks.
+function checkGrepGlob(glob, safetyLevel) {
+  if (!glob || glob.startsWith('!')) return { blocked: false, pattern: null };
+  for (const alternative of expandBraces(glob)) {
+    const result = checkSearchTarget(alternative.replace(/\*\*\/|\*/g, ''), safetyLevel);
+    if (result.blocked) return result;
+  }
+  return { blocked: false, pattern: null };
+}
+
+function expandBraces(glob) {
+  const match = glob.match(/^(.*?)\{([^{}]*)\}(.*)$/);
+  if (!match) return [glob];
+  const [, before, options, after] = match;
+  return options.split(',').flatMap((option) => expandBraces(before + option + after));
+}
+
 function checkBashCommand(cmd, safetyLevel = SAFETY_LEVEL) {
   if (!cmd) return { blocked: false, pattern: null };
   const op = checkOnePassword(cmd);
@@ -254,6 +284,11 @@ function check(toolName, toolInput, safetyLevel = SAFETY_LEVEL) {
   if (toolName === 'Bash') {
     return checkBashCommand(toolInput?.command, safetyLevel);
   }
+  if (toolName === 'Grep') {
+    const byPath = checkSearchTarget(toolInput?.path, safetyLevel);
+    if (byPath.blocked) return byPath;
+    return checkGrepGlob(toolInput?.glob, safetyLevel);
+  }
   return { blocked: false, pattern: null };
 }
 
@@ -265,7 +300,7 @@ async function main() {
     const data = JSON.parse(input);
     const { tool_name, tool_input, session_id, cwd, permission_mode } = data;
 
-    if (!['Read', 'Edit', 'Write', 'Bash'].includes(tool_name)) {
+    if (!['Read', 'Edit', 'Write', 'Bash', 'Grep'].includes(tool_name)) {
       return console.log('{}');
     }
 
@@ -273,10 +308,10 @@ async function main() {
 
     if (result.blocked) {
       const p = result.pattern;
-      const target = tool_input?.file_path || tool_input?.command?.slice(0, 100);
+      const target = tool_input?.file_path || tool_input?.command?.slice(0, 100) || tool_input?.path || tool_input?.glob;
       log({ level: 'BLOCKED', id: p.id, priority: p.level, tool: tool_name, target, session_id, cwd, permission_mode });
 
-      const action = { Read: 'read', Edit: 'modify', Write: 'write to', Bash: 'execute' }[tool_name];
+      const action = { Read: 'read', Edit: 'modify', Write: 'write to', Bash: 'execute', Grep: 'search' }[tool_name];
       return console.log(JSON.stringify({
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',

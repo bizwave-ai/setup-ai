@@ -408,6 +408,14 @@ export const ITEMS: readonly Item[] = [
         run: 'node',
         script: 'hooks/protect-secrets.js',
       },
+      // Grep is a tool only in Code Mode, a session without Bash or a subagent that lists it.
+      // Its own group leaves the one above untouched, so an earlier install gains one hook.
+      {
+        event: 'PreToolUse',
+        matcher: 'Grep',
+        run: 'node',
+        script: 'hooks/protect-secrets.js',
+      },
     ],
   },
   {
