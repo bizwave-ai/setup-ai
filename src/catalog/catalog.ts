@@ -130,6 +130,18 @@ const plannotator: PluginItem = {
   marketplace: { name: 'plannotator', source: 'backnotprop/plannotator' },
 };
 
+const aiDocs: FilesItem = {
+  kind: 'files',
+  id: 'ai-docs',
+  category: 'engineering-rules',
+  label: 'AI documentation (.ai/ directory)',
+  scopes: BOTH,
+  agents: ALL_AGENTS,
+  files: [],
+  claudeMd: ['claude-md/ai-docs.md'],
+  projectSettings: { plansDirectory: '.ai/plans' },
+};
+
 const aiSdlc: FilesItem = {
   kind: 'files',
   id: 'ai-sdlc',
@@ -243,7 +255,7 @@ export const RULE_CHOICES: readonly RuleChoice[] = [
   fragmentRule(engineeringRules, 'language', 'Language'),
   fragmentRule(engineeringRules, 'scope-discipline', 'Scope discipline'),
   fragmentRule(engineeringRules, 'commits', 'Commits'),
-  fragmentRule(engineeringRules, 'ai-docs', 'AI documentation (.ai/ directory)'),
+  standaloneRule(aiDocs, 'in a project, saves plan mode plans to .ai/plans'),
   fragmentRule(engineeringRules, 'tests', 'Tests', 'rules/tests.md'),
   fragmentRule(engineeringRules, 'evals', 'Running evals'),
   standaloneRule(gitWorktrees, 'put ~/.local/bin on PATH (macOS and Linux)'),
@@ -311,6 +323,7 @@ export const ITEMS: readonly Item[] = [
     ...engineeringRules,
     ...ruleFiles(rulesFor(engineeringRules.id)),
   },
+  aiDocs,
   aiSdlc,
   gitWorktrees,
 
