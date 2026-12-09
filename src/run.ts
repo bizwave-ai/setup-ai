@@ -295,7 +295,7 @@ async function withModelSettings(
   if (entry?.item.kind !== 'files') {
     if (options.models) {
       p.log.warn(
-        `--model, --subagent-model and --effort set the ${MODELS_ITEM} item, which is not planned; add --only claude-settings.`,
+        `--model, --subagent-model and --effort set the ${MODELS_ITEM} item, which is not planned. It installs globally only: add claude-settings to --only, or ${MODELS_ITEM} to --global-items.`,
       );
     }
     return planned;
