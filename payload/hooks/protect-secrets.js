@@ -118,14 +118,30 @@ const BASH_PATTERNS = [
   { level: 'strict', id: 'base64-secrets',       regex: /\bbase64\b[^|;]*(\.env|credentials|secrets|id_rsa|\.pem)/i,       reason: 'Base64 encoding secrets' },
 ];
 
+// setup-ai writes the user's service-account wrappers around `op` (such as `opa`) to this file.
+const OP_FUNCTIONS = path.join(process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || '', '.config'), 'setup-ai', 'op-functions.sh');
+
+function opCommandPattern() {
+  try {
+    const names = [...fs.readFileSync(OP_FUNCTIONS, 'utf8').matchAll(/^function ([a-z][a-z0-9_]*) \{$/gm)].map(m => m[1]);
+    return `(?:${['op', ...names].join('|')})`;
+  } catch {
+    return 'op';
+  }
+}
+
+const OP_COMMAND_PATTERN = opCommandPattern();
+// Global flags may sit between a CLI and its subcommand: `op --account a read`, `kubectl -n x get`.
+const GLOBAL_FLAGS = /(?:\s+--?[\w-]+(?:[=\s](?!-)[^\s;&|]+)?)*/.source;
 // A 1Password value may only land in a shell variable. Redirections are no guard:
 // zsh's MULTIOS tees `op read … 2>&1 >/dev/null | head` to both /dev/null and the
 // pipe, which printed a token on 2026-11-23.
-const OP_SECRET = /\bop\s+(?:read|inject|item\s+get|document\s+get)\b/g;
-const OP_ASSIGNED = /[A-Za-z_][A-Za-z0-9_]*=\$\(\s*$/;
+const OP_SECRET = new RegExp(`\\b${OP_COMMAND_PATTERN}${GLOBAL_FLAGS}\\s+(?:read|inject|item${GLOBAL_FLAGS}\\s+get|document${GLOBAL_FLAGS}\\s+get)\\b`, 'g');
+const CAPTURED_IN_VARIABLE = /[A-Za-z_][A-Za-z0-9_]*=\$\(\s*$/;
 // `op item get --format json` prints concealed values even without --reveal, so only a final
 // jq stage that keeps nothing but label, type and id may follow it.
-const OP_METADATA_LOOKUP = /^op\s+item\s+get\b(?:[^|;&>]|\b2>\s*\/dev\/null)*\|\s*jq\s+(?:-[a-z]+\s+)*'\.fields\[\]\s*(?:\|\s*\{\s*(?:label|type|id)(?:\s*,\s*(?:label|type|id))*\s*\}|\.(?:label|type|id))'\s*(?:$|[;&])/;
+const METADATA_ONLY_JQ = /(?:[^|;&>]|\b2>\s*\/dev\/null)*\|\s*jq\s+(?:-[a-z]+\s+)*'\.fields\[\]\s*(?:\|\s*\{\s*(?:label|type|id)(?:\s*,\s*(?:label|type|id))*\s*\}|\.(?:label|type|id))'\s*(?:$|[;&])/;
+const OP_METADATA_LOOKUP = new RegExp(`^${OP_COMMAND_PATTERN}${GLOBAL_FLAGS}\\s+item${GLOBAL_FLAGS}\\s+get\\b${METADATA_ONLY_JQ.source}`);
 
 function substitutionBody(cmd, start) {
   let depth = 1;
@@ -138,7 +154,7 @@ function substitutionBody(cmd, start) {
 
 function checkOnePassword(cmd) {
   const deny = (id, reason) => ({ blocked: true, pattern: { level: 'critical', id, reason } });
-  if (/\bop\s+run\b[^;&|]*--no-masking/.test(cmd)) {
+  if (new RegExp(`\\b${OP_COMMAND_PATTERN}${GLOBAL_FLAGS}\\s+run\\b[^;&|]*--no-masking`).test(cmd)) {
     return deny('op-run-unmasked', '`op run --no-masking` prints secrets; drop the flag');
   }
   for (const m of cmd.matchAll(OP_SECRET)) {
@@ -146,12 +162,41 @@ function checkOnePassword(cmd) {
     const after = cmd.slice(m.index);
     const isMetadataLookup = OP_METADATA_LOOKUP.test(after);
     if (isMetadataLookup) continue;
-    if (!OP_ASSIGNED.test(before)) {
+    if (!CAPTURED_IN_VARIABLE.test(before)) {
       return deny('op-output', 'A 1Password value may only be captured as VAR=$(op … 2>/dev/null); never print, pipe or redirect it');
     }
     const body = substitutionBody(cmd, before.length);
     if (/[|>]|2>&1|&>/.test(body.replace(/2>\s*\/dev\/null/g, ''))) {
       return deny('op-output', 'Inside $(op …) allow only `2>/dev/null`: pipes and other redirections can leak the value');
+    }
+  }
+  return { blocked: false, pattern: null };
+}
+
+// Secret-store reads follow the 1Password rule, except that `| jq` may pick one key out of a
+// JSON blob inside the substitution. A bare `gcloud secrets versions access` run to probe for
+// auth errors printed a whole env blob through the same MULTIOS tee.
+const STORE_SECRET = new RegExp([
+  `\\bgcloud${GLOBAL_FLAGS}\\s+secrets\\s+versions\\s+access\\b`,
+  `\\bkubectl${GLOBAL_FLAGS}\\s+get\\s+secrets?\\b[^;&|]*(?:-o|--output)[=\\s]*(?:json|ya?ml|jsonpath|go-template)`,
+  `\\baws${GLOBAL_FLAGS}\\s+secretsmanager\\s+get-secret-value\\b`,
+  `\\bvault${GLOBAL_FLAGS}\\s+(?:kv${GLOBAL_FLAGS}\\s+get|read)\\b`,
+].join('|'), 'g');
+// `jq` builtins such as `stderr` and `debug` print the whole input past the substitution.
+const KEY_PATH_JQ = /^\s*jq\s+-r\s+'\.[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\["[^"']*"\])*'\s*$/;
+
+function checkSecretStore(cmd) {
+  const deny = reason => ({ blocked: true, pattern: { level: 'critical', id: 'secret-store-output', reason } });
+  for (const m of cmd.matchAll(STORE_SECRET)) {
+    const before = cmd.slice(0, m.index);
+    if (!CAPTURED_IN_VARIABLE.test(before)) {
+      return deny('A secret-store value may only be captured as VAR=$(… 2>/dev/null [| jq -r \'.KEY\']); never print, pipe or redirect it, not even to probe for errors');
+    }
+    const body = substitutionBody(cmd, before.length).replace(/2>\s*\/dev\/null/g, '');
+    const redirectsOutput = />|\btee\b/.test(body);
+    const pipesOnlyToJq = body.split('|').slice(1).every(stage => KEY_PATH_JQ.test(stage));
+    if (redirectsOutput || !pipesOnlyToJq) {
+      return deny('Inside $(… secret read …) allow only `2>/dev/null` and one `| jq -r \'.KEY\'`');
     }
   }
   return { blocked: false, pattern: null };
@@ -188,6 +233,8 @@ function checkBashCommand(cmd, safetyLevel = SAFETY_LEVEL) {
   if (!cmd) return { blocked: false, pattern: null };
   const op = checkOnePassword(cmd);
   if (op.blocked) return op;
+  const store = checkSecretStore(cmd);
+  if (store.blocked) return store;
   for (const allow of ALLOWLIST) {
     if (allow.test(cmd)) return { blocked: false, pattern: null };
   }

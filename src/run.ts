@@ -1,12 +1,19 @@
 import { existsSync, lstatSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { sep } from 'node:path';
+import { dirname, sep } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import * as p from '@clack/prompts';
+import {
+  answered,
+  answerFiles,
+  askLanguages,
+  askOnePassword,
+  type InterviewTopic,
+} from './answers.ts';
 import { ALL_AGENTS, CATEGORIES } from './catalog/catalog.ts';
-import type { Agent, CategoryId, FilesItem, Item, Scope } from './catalog/types.ts';
-import { updateClaudeMd } from './claude-md.ts';
+import type { Agent, CategoryId, ClaudeMdSource, FilesItem, Item, Scope } from './catalog/types.ts';
+import { sectionId, updateClaudeMd } from './claude-md.ts';
 import {
   detectMachine,
   EMBEDDING_MODELS,
@@ -21,6 +28,8 @@ import { installItem, planItem } from './installers/index.ts';
 import { STRICT_PROJECT_PLUGIN_HINT } from './installers/plugin.ts';
 import { type Change, describeChange } from './installers/types.ts';
 import { claudeInterviewer, type Interviewer, type InterviewUi, interview } from './interview.ts';
+import { languageSection, parseLanguageAnswers } from './languages.ts';
+import { onePasswordSection, opFunctionsItem, parseOnePasswordAnswers } from './one-password.ts';
 import { assertProjectWrites } from './project-boundary.ts';
 import { PROJECT_IMPORT_SECTION, sharedProjectLayout } from './project-instructions.ts';
 import {
@@ -36,7 +45,7 @@ import {
   selectedAgents,
   validatePlacement,
 } from './selection.ts';
-import { isHomeDir, PAYLOAD_DIR, type Target } from './target.ts';
+import { type ConfigDir, globalTarget, isHomeDir, PAYLOAD_DIR, type Target } from './target.ts';
 
 const SCOPE_LABELS: Readonly<Record<PlacementScope, string>> = {
   project: 'This project only',
@@ -53,10 +62,11 @@ export interface RunOptions extends PlacementOptions {
   personal?: readonly Item[];
   /** zvec-grep model; recommended for this machine when omitted. */
   embedding?: string;
-  /** The personal CLAUDE.md section: written by the interview, added when it exists. */
-  personalPath?: string;
-  /** Interview again even when the personal section exists. */
-  reinterview?: boolean;
+  /** Where the interviews keep their answers (`personal.md`, `languages.json` …); none are asked or added without it. */
+  answersDir?: string;
+  /** Topics to ask about again even when their answers exist. */
+  reinterview?: readonly InterviewTopic[];
+  /** Stands in for `claude -p` in both Claude interviews. */
   interviewer?: Interviewer;
   projectDir: string;
   env?: NodeJS.ProcessEnv;
@@ -92,22 +102,163 @@ const clackUi: InterviewUi = {
   },
 };
 
+async function claudeSection(
+  options: RunOptions,
+  prompt: string,
+  label: string,
+): Promise<string | undefined> {
+  try {
+    return await interview(options.interviewer ?? claudeInterviewer(options.env, prompt), clackUi);
+  } catch (error) {
+    p.log.warn(`Skipped ${label}: ${messageOf(error)}`);
+    return undefined;
+  }
+}
+
 async function writePersonalSection(
   options: RunOptions,
   path: string,
   backups: Set<string>,
 ): Promise<void> {
-  if (existsSync(path) && !options.reinterview) return;
-  let section: string | undefined;
-  try {
-    section = await interview(options.interviewer ?? claudeInterviewer(options.env), clackUi);
-  } catch (error) {
-    p.log.warn(`Skipped the personal section: ${messageOf(error)}`);
-    return;
-  }
+  if (existsSync(path) && !options.reinterview?.includes('personal')) return;
+  const section = await claudeSection(options, 'setup-ai/interview.md', 'the personal section');
   if (!section) return;
   await writeFileAtomic(path, `${section.trim()}\n`, undefined, backups);
+  savedTo(path);
+}
+
+async function writeEvalsRules(options: RunOptions, path: string): Promise<void> {
+  const wanted = answered(
+    await p.confirm({
+      message:
+        'Write rules for running evals with Claude? For example separate accounts, which tokens to use, usage caps.',
+    }),
+  );
+  if (!wanted) return;
+  const section = await claudeSection(
+    options,
+    'setup-ai/evals-interview.md',
+    'your rules for running evals',
+  );
+  if (section) await saveAnswer(path, `${section.trim()}\n`);
+}
+
+async function saveAnswer(path: string, content: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, content);
+  savedTo(path);
+}
+
+const savedTo = (path: string) =>
   p.log.success(`Saved to ${path}; keep it next to your profile to reuse it on other machines.`);
+
+function saveJsonAnswer(path: string, value: unknown): Promise<void> {
+  return saveAnswer(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+type AnswerFiles = ReturnType<typeof answerFiles>;
+
+/** The catalog fragment the plan installs globally for this CLAUDE.md section, if any. */
+function plannedFragment(planned: readonly PlannedItem[], id: string): string | undefined {
+  for (const { item, target } of planned) {
+    if (item.kind !== 'files' || target.scope !== 'global') continue;
+    const fragment = item.claudeMd?.find((source) => sectionId(source) === id);
+    if (typeof fragment === 'string') return fragment;
+  }
+  return undefined;
+}
+
+/**
+ * Asks for the answers the planned rules need that are missing or asked for again, then puts the
+ * saved ones in place of those rules' catalog text. Answers for rules outside the plan stay unused.
+ */
+async function withAnswers(
+  planned: PlannedItem[],
+  options: RunOptions,
+  files: AnswerFiles,
+  configs: readonly ConfigDir[],
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): Promise<PlannedItem[]> {
+  const fragments = {
+    evals: plannedFragment(planned, 'evals'),
+    language: plannedFragment(planned, 'language'),
+    onePassword: plannedFragment(planned, '1password'),
+  };
+  const shouldAsk = (topic: InterviewTopic) =>
+    options.interactive &&
+    !options.dryRun &&
+    (!existsSync(files[topic]) || Boolean(options.reinterview?.includes(topic)));
+
+  if (fragments.evals && shouldAsk('evals')) await writeEvalsRules(options, files.evals);
+  if (fragments.language && shouldAsk('language')) {
+    const languages = await askLanguages();
+    if (languages) await saveJsonAnswer(files.language, languages);
+  }
+  if (fragments.onePassword && shouldAsk('1password')) {
+    const onePassword = await askOnePassword();
+    if (onePassword) await saveJsonAnswer(files['1password'], onePassword);
+  }
+
+  const sections: { id: string; text: string }[] = [];
+  const extra: PlannedItem[] = [];
+  if (fragments.evals && existsSync(files.evals)) {
+    sections.push({ id: 'evals', text: (await readFile(files.evals, 'utf8')).trim() });
+  }
+  if (fragments.language && existsSync(files.language)) {
+    const raw = await readFile(files.language, 'utf8');
+    sections.push({
+      id: 'language',
+      text: languageSection(parseLanguageAnswers(raw, files.language)),
+    });
+  }
+  if (fragments.onePassword && existsSync(files['1password'])) {
+    const path = files['1password'];
+    const answers = parseOnePasswordAnswers(await readFile(path, 'utf8'), path);
+    const base = await readFile(new URL(fragments.onePassword, PAYLOAD_DIR), 'utf8');
+    sections.push({ id: '1password', text: onePasswordSection(base, answers) });
+    const functions = opFunctionsItem(answers, env, platform);
+    const strictProject = planned.some(({ target }) => target.strictProject);
+    if (functions && configs[0] && !strictProject) {
+      extra.push({
+        item: functions,
+        target: globalTarget(configs[0], options.projectDir),
+        forced: false,
+      });
+    } else if (answers.serviceAccounts.length > 0) {
+      p.log.warn(
+        strictProject
+          ? 'A project-only install writes nothing outside the project, so it skips the 1Password commands.'
+          : 'Your shell is neither zsh nor bash, so setup-ai cannot add the 1Password commands; source them yourself.',
+      );
+    }
+  }
+  return [...withSections(planned, sections), ...extra];
+}
+
+/**
+ * Each globally planned rule with the user's own text in place of the catalog fragment with the
+ * same id. Project targets keep the catalog text: a project's CLAUDE.md is committed and shared.
+ */
+function withSections(
+  planned: readonly PlannedItem[],
+  sections: readonly { id: string; text: string }[],
+): PlannedItem[] {
+  if (sections.length === 0) return [...planned];
+  const replace = (source: ClaudeMdSource) =>
+    sections.find(({ id }) => id === sectionId(source)) ?? source;
+  // One new item per old one, since the install loop groups an item's targets by identity.
+  const replaced = new Map<Item, Item>();
+  return planned.map((entry) => {
+    const { item } = entry;
+    if (item.kind !== 'files' || !item.claudeMd || entry.target.scope !== 'global') return entry;
+    let next = replaced.get(item);
+    if (!next) {
+      next = { ...item, claudeMd: item.claudeMd.map(replace) };
+      replaced.set(item, next);
+    }
+    return { ...entry, item: next };
+  });
 }
 
 function personalSection(path: string): FilesItem {
@@ -151,14 +302,6 @@ async function chooseEmbedding(options: RunOptions, machine: Machine): Promise<E
     }),
   );
   return embeddingChoiceFor(model, machine);
-}
-
-function answered<T>(value: T): Exclude<T, symbol> {
-  if (p.isCancel(value)) {
-    p.cancel('Cancelled.');
-    process.exit(130);
-  }
-  return value as Exclude<T, symbol>;
 }
 
 const DEFAULT_CATEGORIES: readonly CategoryId[] = CATEGORIES.filter((c) => !c.optIn).map(
@@ -270,7 +413,7 @@ function plannedChanges({ item, target, commandCopy }: PlannedItem, platform: No
 }
 
 async function choosePlacement(options: RunOptions, env: NodeJS.ProcessEnv, machine: Machine) {
-  const { personalPath } = options;
+  const personalPath = options.answersDir && answerFiles(options.answersDir).personal;
   const personalExists = Boolean(personalPath && existsSync(personalPath));
   const canOfferPersonal = personalExists || (options.interactive && !options.dryRun);
   const personalDocument =
@@ -452,6 +595,10 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
       return planned;
     }
   }
+  const files = options.answersDir && answerFiles(options.answersDir);
+  if (files) {
+    planned = await withAnswers(planned, options, files, placement.configs, env, platform);
+  }
   preflightWrites(planned, options.projectDir, platform);
   await attachEmbedding(planned, options, machine);
   p.note(planSummary(planned, placement.agents, options.projectDir, platform, importPath), 'Plan');
@@ -466,13 +613,9 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   }
 
   const backups = new Set<string>();
-  if (
-    options.interactive &&
-    options.personalPath &&
-    planned.some(({ item }) => item.id === PERSONAL_SECTION)
-  ) {
-    await writePersonalSection(options, options.personalPath, backups);
-    if (!existsSync(options.personalPath)) {
+  if (options.interactive && files && planned.some(({ item }) => item.id === PERSONAL_SECTION)) {
+    await writePersonalSection(options, files.personal, backups);
+    if (!existsSync(files.personal)) {
       planned = planned.filter(({ item }) => item.id !== PERSONAL_SECTION);
     }
   }

@@ -71,6 +71,29 @@ personal section to start an interview after confirming installation. The interv
 needs a signed-in `claude` CLI and does not run in quiet mode or on a dry run.
 Use `--interview` to rewrite an existing section in an interactive install.
 
+### Rules that ask about you
+
+Three rules ask questions after you pick items, each only when the rule is planned
+globally and its answers are not saved yet:
+
+- **Running evals** (`evals.md`): Claude interviews you about where evals run, which
+  credentials they use (separate accounts, OAuth or API tokens, a 1Password item ID) and
+  the usage caps to respect, then writes the rules for you to review. The interview
+  needs a signed-in `claude` CLI.
+- **Language** (`languages.json`): list the languages you work in, separated by commas
+  (`Polish, English`, `polski`, `pl`), then pick one for the conversation, commits, PRs,
+  code, docs and generated pages.
+- **1Password** (`1password.json`): your accounts, and service-account tokens for agents.
+  For each token you name a command, such as `opa`, and the CLI writes it to
+  `~/.config/setup-ai/op-functions.sh` and sources that file from `~/.zshrc`, or for
+  bash from `~/.bashrc` (`~/.bash_profile` on macOS). You export the token yourself as
+  `OP_SERVICE_ACCOUNT_TOKEN_<NAME>`; the CLI never sees it. The protect-secrets hook
+  treats these commands like `op`. Project-only setup skips the commands.
+
+The answers sit beside `personal.md` and replace the rule's default text in global
+installs. A project install keeps the default text, since the team shares that `CLAUDE.md`. Saved answers are reused without asking. Keep the files with your
+profile, and a new machine skips the questions.
+
 ### Embedding model
 
 The CLI asks whether your repos hold non-English text, then recommends a model for your
@@ -105,20 +128,20 @@ every item succeeded; a run that fails or is interrupted leaves them for recover
 Each question has a flag. With `--yes`, or when output is not a terminal, the CLI never
 prompts.
 
-| Flag                    | Effect                                                                                          |
-| ----------------------- | ----------------------------------------------------------------------------------------------- |
-| `--agents <ids>`        | `claude`, `codex`, `omp`, comma-separated. Defaults to detected agents.                         |
-| `--scope <scope>`       | `project` or `global-and-project` (default).                                                    |
-| `--global-items <ids>`  | Replace the global selection. Use `''` for none.                                                |
-| `--project-items <ids>` | Replace the project selection. Use `''` for none (global-only setup).                           |
-| `--only <categories>`   | Derive defaults from these comma-separated categories.                                          |
-| `--rules <ids>`         | Narrow grouped rules, for example `comments,plan-first`. Use `''` for none.                     |
-| `--global <categories>` | Derive global defaults from these categories. `--global ''` does not disable global-only items. |
-| `--instances <names>`   | Filter global config dirs, for example `default,work`.                                          |
-| `--interview`           | Rewrite the selected personal section in an interactive install.                                |
-| `--embedding <model>`   | Set the global `zg` model. Quiet mode otherwise recommends a multilingual model.                |
-| `--dry-run`             | Show the plan without writing.                                                                  |
-| `--yes`                 | Run without prompts.                                                                            |
+| Flag                    | Effect                                                                                               |
+| ----------------------- | ---------------------------------------------------------------------------------------------------- |
+| `--agents <ids>`        | `claude`, `codex`, `omp`, comma-separated. Defaults to detected agents.                              |
+| `--scope <scope>`       | `project` or `global-and-project` (default).                                                         |
+| `--global-items <ids>`  | Replace the global selection. Use `''` for none.                                                     |
+| `--project-items <ids>` | Replace the project selection. Use `''` for none (global-only setup).                                |
+| `--only <categories>`   | Derive defaults from these comma-separated categories.                                               |
+| `--rules <ids>`         | Narrow grouped rules, for example `comments,plan-first`. Use `''` for none.                          |
+| `--global <categories>` | Derive global defaults from these categories. `--global ''` does not disable global-only items.      |
+| `--instances <names>`   | Filter global config dirs, for example `default,work`.                                               |
+| `--interview [topics]`  | Ask again in an interactive install: `personal`, `evals`, `language`, `1password`; all when omitted. |
+| `--embedding <model>`   | Set the global `zg` model. Quiet mode otherwise recommends a multilingual model.                     |
+| `--dry-run`             | Show the plan without writing.                                                                       |
+| `--yes`                 | Run without prompts.                                                                                 |
 
 Use `--help` for item IDs. For example, `--yes --agents codex --scope project
 --project-items tests` installs only the project testing instructions. One item ID

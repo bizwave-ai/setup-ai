@@ -36,6 +36,10 @@ export function homeOf(env: NodeJS.ProcessEnv): string {
   return env.HOME || homedir();
 }
 
+export function setupAiConfigDir(env: NodeJS.ProcessEnv): string {
+  return join(env.XDG_CONFIG_HOME || join(homeOf(env), '.config'), 'setup-ai');
+}
+
 function sameDir(a: string, b: string): boolean {
   try {
     return realpathSync(a) === realpathSync(b);

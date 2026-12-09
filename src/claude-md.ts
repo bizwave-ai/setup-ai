@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import type { ClaudeMdSource } from './catalog/types.ts';
 import { readIfExists, type WriteResult, writeFileAtomic } from './fs.ts';
 
 export interface Section {
@@ -7,8 +8,8 @@ export interface Section {
 }
 
 /** `claude-md/how-i-work.md` → `how-i-work` */
-export function sectionId(fragment: string): string {
-  return basename(fragment, '.md');
+export function sectionId(source: ClaudeMdSource): string {
+  return typeof source === 'string' ? basename(source, '.md') : source.id;
 }
 
 const begin = (id: string) => `<!-- setup-ai:${id} -->`;

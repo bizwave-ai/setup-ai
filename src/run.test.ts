@@ -45,7 +45,7 @@ vi.mock('./fs.ts', async (importOriginal) => {
 const env = { CLAUDE_CONFIG_DIR: '/cfg', HOME: '/no-home' };
 
 const small = { platform: 'linux', arch: 'x64', cpus: 2, memoryGb: 4 } as const;
-const supportsWorktrees = process.platform === 'linux' || process.platform === 'darwin';
+const isPosix = process.platform === 'linux' || process.platform === 'darwin';
 
 describe('run', () => {
   it('plans the categories that are not opt-in without prompting when not interactive', async () => {
@@ -314,7 +314,7 @@ describe('run with a personal section', () => {
       interactive: false,
       dryRun: true,
       only: ['security-hooks'],
-      personalPath,
+      answersDir: dir,
       projectDir: '/proj',
       env,
     });
@@ -323,6 +323,122 @@ describe('run with a personal section', () => {
       claudeMd: [personalPath],
     });
     await rm(dir, { recursive: true });
+  });
+});
+
+describe('run with saved answers', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'setup-ai-answers-'));
+  });
+
+  afterEach(() => rm(dir, { recursive: true, force: true }));
+
+  const sectionsOf = (planned: PlannedItem[], id: string) => {
+    const item = planned.find((entry) => entry.item.id === id)?.item;
+    return item?.kind === 'files' ? item.claudeMd : undefined;
+  };
+
+  it('writes the saved evals rules and languages in place of their catalog rules', async () => {
+    await writeFile(join(dir, 'evals.md'), '## Running evals\n\n- Run evals on acme\n');
+    const uses = { conversation: 'pl', commits: 'en', pullRequests: 'en', code: 'en' };
+    await writeFile(
+      join(dir, 'languages.json'),
+      JSON.stringify({ languages: ['pl', 'en'], uses: { ...uses, docs: 'en', pages: 'pl' } }),
+    );
+
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['engineering-rules'],
+      global: ['engineering-rules'],
+      rules: ['language', 'evals'],
+      answersDir: dir,
+      projectDir: '/proj',
+      env,
+    });
+
+    const [language, evals] = sectionsOf(planned, 'engineering-rules') ?? [];
+    expect(evals).toEqual({ id: 'evals', text: '## Running evals\n\n- Run evals on acme' });
+    expect(language).toMatchObject({ id: 'language' });
+    expect(typeof language === 'object' && language.text).toContain(
+      '| Conversation with me | Polish |',
+    );
+  });
+
+  it('keeps the catalog rules in a project install, whose CLAUDE.md the team shares', async () => {
+    await writeFile(join(dir, 'evals.md'), '## Running evals\n\n- Run evals on acme\n');
+
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['engineering-rules'],
+      rules: ['evals'],
+      answersDir: dir,
+      projectDir: '/proj',
+      env,
+    });
+
+    const rules = planned.filter(({ item }) => item.id === 'engineering-rules');
+    expect(rules.map(({ target }) => target.scope)).toEqual(['project']);
+    expect(sectionsOf(planned, 'engineering-rules')).toEqual(['claude-md/evals.md']);
+  });
+
+  it('adds the 1Password commands to the rule and to the shell when the rule is selected', async () => {
+    await writeFile(
+      join(dir, '1password.json'),
+      JSON.stringify({ accounts: [], serviceAccounts: [{ name: 'opa', vault: 'Agentic' }] }),
+    );
+    const shellEnv = { ...env, HOME: dir, SHELL: '/bin/zsh' };
+
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['security-hooks'],
+      global: ['security-hooks'],
+      answersDir: dir,
+      projectDir: '/proj',
+      env: shellEnv,
+    });
+
+    const [rule] = sectionsOf(planned, '1password-rule') ?? [];
+    expect(typeof rule === 'object' && rule.text).toContain('Reach for `opa` (vault `Agentic`)');
+    expect(planned.filter(({ item }) => item.id === 'op-functions')).toHaveLength(isPosix ? 1 : 0);
+  });
+
+  it('leaves saved answers out when their rule is not selected', async () => {
+    await writeFile(
+      join(dir, '1password.json'),
+      JSON.stringify({ accounts: [], serviceAccounts: [{ name: 'opa' }] }),
+    );
+
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['skills'],
+      answersDir: dir,
+      projectDir: '/proj',
+      env: { ...env, SHELL: '/bin/zsh' },
+    });
+
+    expect(planned.some(({ item }) => item.id === 'op-functions')).toBe(false);
+  });
+
+  it('leaves the saved evals rules out when the evals rule is not selected', async () => {
+    await writeFile(join(dir, 'evals.md'), '## Running evals\n\n- Run evals on acme\n');
+
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['engineering-rules'],
+      rules: ['pnpm'],
+      answersDir: dir,
+      projectDir: '/proj',
+      env,
+    });
+
+    expect(sectionsOf(planned, 'engineering-rules')).toEqual(['claude-md/pnpm.md']);
   });
 });
 
@@ -544,7 +660,7 @@ describe('run with backups', () => {
   });
 });
 
-describe.skipIf(!supportsWorktrees)('worktree rule installation', () => {
+describe.skipIf(!isPosix)('worktree rule installation', () => {
   let root: string;
   let home: string;
   let project: string;
@@ -1059,7 +1175,7 @@ describe('strict project setup', () => {
       projectItems: ['code-index'],
       embedding: 'invalid-model',
       personal,
-      personalPath,
+      answersDir: home,
     });
     expect(planned.map(({ item }) => item.id)).toEqual(['code-index']);
     expect(

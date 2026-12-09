@@ -145,6 +145,7 @@ function globalTargets(
     case 'mcp':
       return mine.map((config) => globalTarget(config, projectDir));
     case 'installer':
+    case 'shell-init':
       return mine.slice(0, 1).map((config) => globalTarget(config, projectDir));
     case 'skill': {
       const claude = mine.find((config) => config.agent === 'claude');

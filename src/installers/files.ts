@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { ITEMS } from '../catalog/catalog.ts';
-import type { Agent, FilesItem, HookSpec } from '../catalog/types.ts';
+import type { Agent, ClaudeMdSource, FilesItem, HookSpec } from '../catalog/types.ts';
 import { type Section, sectionId, updateClaudeMd } from '../claude-md.ts';
 import { writeFileAtomic } from '../fs.ts';
 import { type ResolvedHook, type SettingsPatch, updateSettingsFile } from '../settings.ts';
@@ -166,6 +166,12 @@ function sectionIds(item: FilesItem, target: Target): string[] {
   return [...(item.claudeMd ?? []).map(sectionId), ...(index ? [index] : [])];
 }
 
+async function sectionBody(source: ClaudeMdSource): Promise<string> {
+  if (typeof source !== 'string') return source.text;
+  // Absolute paths are the user's own sections, saved from their answers.
+  return readFile(isAbsolute(source) ? source : new URL(source, PAYLOAD_DIR), 'utf8');
+}
+
 export class FileInstaller implements Installer<FilesItem> {
   plan(item: FilesItem, target: Target): Change[] {
     const layout = LAYOUT[target.agent];
@@ -204,13 +210,9 @@ export class FileInstaller implements Installer<FilesItem> {
     if (item.claudeMd?.length || indexId) {
       const sections = await Promise.all(
         (item.claudeMd ?? []).map(
-          async (fragment): Promise<Section> => ({
-            id: sectionId(fragment),
-            // Absolute paths are the user's own fragments from a --config profile.
-            body: await readFile(
-              isAbsolute(fragment) ? fragment : new URL(fragment, PAYLOAD_DIR),
-              'utf8',
-            ),
+          async (source): Promise<Section> => ({
+            id: sectionId(source),
+            body: await sectionBody(source),
           }),
         ),
       );

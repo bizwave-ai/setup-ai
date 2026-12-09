@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { NonZeroExitError } from 'tinyexec';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { answersDir } from './answers.ts';
 import { capture } from './exec.ts';
 import {
   claudeInterviewer,
@@ -10,7 +11,6 @@ import {
   type InterviewUi,
   interview,
   MAX_QUESTIONS,
-  personalSectionPath,
   type Review,
   type Turn,
 } from './interview.ts';
@@ -90,12 +90,10 @@ describe('interview', () => {
   });
 });
 
-describe('personalSectionPath', () => {
+describe('answersDir', () => {
   it('sits beside the profile, or in the config home without one', () => {
-    expect(personalSectionPath('/dots/setup-ai.json')).toBe('/dots/personal.md');
-    expect(personalSectionPath(undefined, { XDG_CONFIG_HOME: '/xdg' })).toBe(
-      '/xdg/setup-ai/personal.md',
-    );
+    expect(answersDir('/dots/setup-ai.json')).toBe('/dots');
+    expect(answersDir(undefined, { XDG_CONFIG_HOME: '/xdg' })).toBe('/xdg/setup-ai');
   });
 });
 
