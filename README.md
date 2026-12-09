@@ -55,6 +55,7 @@ native `.claude/rules/` copies when selected.
 | Conveniences            | stop-sound (macOS only) and a status line                                                                             | The status line is global only.                                                                                                                                                      |
 | Output style            | The attention-kind output style                                                                                       | Recommended global. Claude Code only. Installing it copies the file; Claude Code keeps its current style until you select it.                                                        |
 | Event logger            | A hook event logger                                                                                                   | Recommended global. It records every hook event; leave it out unless you debug hooks.                                                                                                |
+| Claude Code settings    | Models and effort, subagent limits, compaction, WebFetch off, no attribution, transcript retention                    | Recommended global, global only, Claude Code only. Each item sets its keys over your own values in `settings.json`.                                                                  |
 
 **Git worktrees (wt)** is selected by default on Linux and macOS in mixed scope.
 It is unavailable in project-only setup because the command goes in `~/.local/bin`.
@@ -73,7 +74,7 @@ Use `--interview` to rewrite an existing section in an interactive install.
 
 ### Rules that ask about you
 
-Three rules ask questions after you pick items, each only when the rule is planned
+Four rules ask questions after you pick items, each only when the rule is planned
 globally and its answers are not saved yet:
 
 - **Running evals** (`evals.md`): Claude interviews you about where evals run, which
@@ -89,6 +90,11 @@ globally and its answers are not saved yet:
   bash from `~/.bashrc` (`~/.bash_profile` on macOS). You export the token yourself as
   `OP_SERVICE_ACCOUNT_TOKEN_<NAME>`; the CLI never sees it. The protect-secrets hook
   treats these commands like `op`. Project-only setup skips the commands.
+- **Models** (`models.json`, with the **Models, effort and subagent limits** setting): the
+  main model, the subagent model and a default effort for each model they use. Effort is
+  saved per model in `modelSettings`, since user settings ignore a top-level
+  `effortLevel` for current models. `--model`, `--subagent-model` and `--effort` set
+  them over the saved answers without asking.
 
 The answers sit beside `personal.md` and replace the rule's default text in global
 installs. A project install keeps the default text, since the team shares that `CLAUDE.md`. Saved answers are reused without asking. Keep the files with your
@@ -128,20 +134,21 @@ every item succeeded; a run that fails or is interrupted leaves them for recover
 Each question has a flag. With `--yes`, or when output is not a terminal, the CLI never
 prompts.
 
-| Flag                    | Effect                                                                                               |
-| ----------------------- | ---------------------------------------------------------------------------------------------------- |
-| `--agents <ids>`        | `claude`, `codex`, `omp`, comma-separated. Defaults to detected agents.                              |
-| `--scope <scope>`       | `project` or `global-and-project` (default).                                                         |
-| `--global-items <ids>`  | Replace the global selection. Use `''` for none.                                                     |
-| `--project-items <ids>` | Replace the project selection. Use `''` for none (global-only setup).                                |
-| `--only <categories>`   | Derive defaults from these comma-separated categories.                                               |
-| `--rules <ids>`         | Narrow grouped rules, for example `comments,plan-first`. Use `''` for none.                          |
-| `--global <categories>` | Derive global defaults from these categories. `--global ''` does not disable global-only items.      |
-| `--instances <names>`   | Filter global config dirs, for example `default,work`.                                               |
-| `--interview [topics]`  | Ask again in an interactive install: `personal`, `evals`, `language`, `1password`; all when omitted. |
-| `--embedding <model>`   | Set the global `zg` model. Quiet mode otherwise recommends a multilingual model.                     |
-| `--dry-run`             | Show the plan without writing.                                                                       |
-| `--yes`                 | Run without prompts.                                                                                 |
+| Flag                                                              | Effect                                                                                                         |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `--agents <ids>`                                                  | `claude`, `codex`, `omp`, comma-separated. Defaults to detected agents.                                        |
+| `--scope <scope>`                                                 | `project` or `global-and-project` (default).                                                                   |
+| `--global-items <ids>`                                            | Replace the global selection. Use `''` for none.                                                               |
+| `--project-items <ids>`                                           | Replace the project selection. Use `''` for none (global-only setup).                                          |
+| `--only <categories>`                                             | Derive defaults from these comma-separated categories.                                                         |
+| `--rules <ids>`                                                   | Narrow grouped rules, for example `comments,plan-first`. Use `''` for none.                                    |
+| `--global <categories>`                                           | Derive global defaults from these categories. `--global ''` does not disable global-only items.                |
+| `--instances <names>`                                             | Filter global config dirs, for example `default,work`.                                                         |
+| `--interview [topics]`                                            | Ask again in an interactive install: `personal`, `evals`, `language`, `1password`, `models`; all when omitted. |
+| `--model <alias>`, `--subagent-model <alias>`, `--effort <level>` | Set the models and effort of the Claude Code settings.                                                         |
+| `--embedding <model>`                                             | Set the global `zg` model. Quiet mode otherwise recommends a multilingual model.                               |
+| `--dry-run`                                                       | Show the plan without writing.                                                                                 |
+| `--yes`                                                           | Run without prompts.                                                                                           |
 
 Use `--help` for item IDs. For example, `--yes --agents codex --scope project
 --project-items tests` installs only the project testing instructions. One item ID
@@ -155,7 +162,7 @@ or, in the default scope without `--project-items`, send those categories global
 
 Category ids: `engineering-rules`, `engineering-plugins`, `process-flow`,
 `context-saving`, `tool-call-hygiene`, `code-search`, `mcp-servers`, `skills`,
-`security-hooks`, `conveniences`, `output-style`, `event-logger`.
+`security-hooks`, `conveniences`, `output-style`, `event-logger`, `claude-settings`.
 
 Grouping does not change category IDs or scope. For example, `--only process-flow --rules
 plan-first` installs the plan-first rule without Plannotator or engineering rules. Rules

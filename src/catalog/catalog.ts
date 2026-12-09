@@ -76,12 +76,36 @@ export const CATEGORIES: readonly Category[] = [
     optIn: true,
     recommendedScope: 'global',
   },
+  {
+    id: 'claude-settings',
+    label: 'Claude Code settings',
+    hint: 'global only: models, compaction, WebFetch, attribution, privacy; overwrites your values',
+    optIn: true,
+    recommendedScope: 'global',
+  },
 ];
 
 export const RULE_GROUPS = [
   { categories: ['engineering-rules', 'process-flow'], label: 'Engineering & planning' },
   { categories: ['context-saving', 'tool-call-hygiene'], label: 'Context & tool use' },
 ] as const satisfies readonly { categories: readonly CategoryId[]; label: string }[];
+
+/** Only global: settings a repository sets apply to everyone who opens it. */
+function claudeSettings(
+  id: string,
+  label: string,
+  settings: Readonly<Record<string, unknown>>,
+): FilesItem {
+  return {
+    kind: 'files',
+    id,
+    category: 'claude-settings',
+    label,
+    scopes: ['global'],
+    files: [],
+    settings,
+  };
+}
 
 const gitWorktrees: FilesItem = {
   kind: 'files',
@@ -470,4 +494,22 @@ export const ITEMS: readonly Item[] = [
       ] as const
     ).map((event) => ({ event, run: 'python3' as const, script: 'hooks/event-logger.py' })),
   },
+
+  claudeSettings('claude-models', 'Models, effort and subagent limits', {
+    env: { CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '40', CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '5' },
+  }),
+  claudeSettings('claude-compaction', 'Context: compact at 30%, skill list at 20%', {
+    env: { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '30', CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: '100000' },
+    skillListingBudgetFraction: 0.2,
+  }),
+  claudeSettings('claude-no-web-fetch', 'Turn off WebFetch, for use with firecrawl', {
+    env: { CLAUDE_CODE_DISABLE_WEB_FETCH: '1' },
+  }),
+  claudeSettings('claude-attribution', 'Git: no Claude attribution in commits and PRs', {
+    attribution: { commit: '', pr: '', sessionUrl: false },
+  }),
+  claudeSettings('claude-privacy', 'Keep transcripts 365 days, no feedback surveys', {
+    env: { CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1' },
+    cleanupPeriodDays: 365,
+  }),
 ];

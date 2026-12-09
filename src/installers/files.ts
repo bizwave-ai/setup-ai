@@ -52,11 +52,22 @@ function settingsPatch(item: FilesItem, target: Target): SettingsPatch | undefin
     return undefined;
   }
   const statusLine = target.agent === 'claude' ? item.statusLine : undefined;
-  if (!item.hooks?.length && !statusLine) return undefined;
+  const values = target.agent === 'claude' ? item.settings : undefined;
+  if (!item.hooks?.length && !statusLine && !values) return undefined;
   return {
     hooks: item.hooks?.map((hook) => resolveHook(hook, target)),
     statusLine: statusLine && scriptPath(statusLine.script, target),
+    values,
   };
+}
+
+/** `env.NAME` for each variable, so the plan names what changes without listing whole objects. */
+function settingKeys(settings: Readonly<Record<string, unknown>>): string[] {
+  return Object.entries(settings).flatMap(([key, value]) =>
+    key === 'env' && value && typeof value === 'object'
+      ? Object.keys(value).map((name) => `env.${name}`)
+      : [key],
+  );
 }
 
 interface Copy {
@@ -193,6 +204,7 @@ export class FileInstaller implements Installer<FilesItem> {
         (hook) => `${hook.event}${hook.matcher ? `(${hook.matcher})` : ''} → ${hook.script}`,
       );
       if (patch.statusLine) entries.push(`statusLine → ${item.statusLine?.script}`);
+      if (patch.values) entries.push(...settingKeys(patch.values));
       changes.push({ type: 'merge-settings', path: join(target.dir, layout.hooks), entries });
     }
     return changes;

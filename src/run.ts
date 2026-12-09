@@ -8,6 +8,7 @@ import {
   answered,
   answerFiles,
   askLanguages,
+  askModels,
   askOnePassword,
   type InterviewTopic,
 } from './answers.ts';
@@ -29,6 +30,15 @@ import { STRICT_PROJECT_PLUGIN_HINT } from './installers/plugin.ts';
 import { type Change, describeChange } from './installers/types.ts';
 import { claudeInterviewer, type Interviewer, type InterviewUi, interview } from './interview.ts';
 import { languageSection, parseLanguageAnswers } from './languages.ts';
+import {
+  type EffortLevel,
+  type MainModel,
+  type ModelAlias,
+  type ModelAnswers,
+  modelSettings,
+  modelsInUse,
+  parseModelAnswers,
+} from './models.ts';
 import { onePasswordSection, opFunctionsItem, parseOnePasswordAnswers } from './one-password.ts';
 import { assertProjectWrites } from './project-boundary.ts';
 import { PROJECT_IMPORT_SECTION, sharedProjectLayout } from './project-instructions.ts';
@@ -45,7 +55,17 @@ import {
   selectedAgents,
   validatePlacement,
 } from './selection.ts';
+import { mergeSettings } from './settings.ts';
 import { type ConfigDir, globalTarget, isHomeDir, PAYLOAD_DIR, type Target } from './target.ts';
+
+export interface ModelFlags {
+  model?: MainModel;
+  subagentModel?: ModelAlias;
+  /** Applies to every model the choices use. */
+  effort?: EffortLevel;
+}
+
+const MODELS_ITEM = 'claude-models';
 
 const SCOPE_LABELS: Readonly<Record<PlacementScope, string>> = {
   project: 'This project only',
@@ -68,6 +88,8 @@ export interface RunOptions extends PlacementOptions {
   reinterview?: readonly InterviewTopic[];
   /** Stands in for `claude -p` in both Claude interviews. */
   interviewer?: Interviewer;
+  /** Model choices from flags, set over the saved ones without asking. */
+  models?: ModelFlags;
   projectDir: string;
   env?: NodeJS.ProcessEnv;
   machine?: Machine;
@@ -259,6 +281,71 @@ function withSections(
     }
     return { ...entry, item: next };
   });
+}
+
+/** The planned model settings with the user's choices added, asked for when none are saved. */
+async function withModelSettings(
+  planned: PlannedItem[],
+  options: RunOptions,
+  path: string,
+): Promise<PlannedItem[]> {
+  const entry = planned.find(
+    ({ item, target }) => item.id === MODELS_ITEM && target.scope === 'global',
+  );
+  if (entry?.item.kind !== 'files') {
+    if (options.models) {
+      p.log.warn(
+        `--model, --subagent-model and --effort set the ${MODELS_ITEM} item, which is not planned. It installs globally only: add claude-settings to --only, or ${MODELS_ITEM} to --global-items.`,
+      );
+    }
+    return planned;
+  }
+  const answers = await modelAnswers(options, path);
+  const settings = answers && modelSettings(answers);
+  if (!settings || Object.keys(settings).length === 0) return planned;
+
+  const { item } = entry;
+  const next: FilesItem = {
+    ...item,
+    settings: mergeSettings({ ...item.settings }, { values: settings }),
+  };
+  return planned.map((planEntry) =>
+    planEntry.item === item ? { ...planEntry, item: next } : planEntry,
+  );
+}
+
+async function modelAnswers(options: RunOptions, path: string): Promise<ModelAnswers | undefined> {
+  const saved = existsSync(path)
+    ? parseModelAnswers(await readFile(path, 'utf8'), path)
+    : undefined;
+  if (options.models) return withModelFlags(saved ?? {}, options.models);
+
+  const ask =
+    options.interactive &&
+    !options.dryRun &&
+    (!saved || Boolean(options.reinterview?.includes('models')));
+  if (!ask) return saved;
+  const answers = await askModels();
+  await saveJsonAnswer(path, answers);
+  return answers;
+}
+
+function withModelFlags(saved: ModelAnswers, flags: ModelFlags): ModelAnswers {
+  const chosen: ModelAnswers = {
+    ...saved,
+    ...(flags.model ? { model: flags.model } : {}),
+    ...(flags.subagentModel ? { subagentModel: flags.subagentModel } : {}),
+  };
+  const { effort } = flags;
+  if (!effort) return chosen;
+  const models = modelsInUse(chosen);
+  if (models.length === 0) {
+    p.log.warn(
+      '--effort applies to the main and subagent models; choose one with --model or --subagent-model.',
+    );
+  }
+  const flagged = Object.fromEntries(models.map((alias) => [alias, effort]));
+  return { ...chosen, effort: { ...chosen.effort, ...flagged } };
 }
 
 function personalSection(path: string): FilesItem {
@@ -598,6 +685,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   const files = options.answersDir && answerFiles(options.answersDir);
   if (files) {
     planned = await withAnswers(planned, options, files, placement.configs, env, platform);
+    planned = await withModelSettings(planned, options, files.models);
   }
   preflightWrites(planned, options.projectDir, platform);
   await attachEmbedding(planned, options, machine);

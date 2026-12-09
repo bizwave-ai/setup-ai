@@ -76,6 +76,13 @@ for working on this repo.
   from a marked block in `~/.zshrc`, or for bash in `~/.bashrc` (`~/.bash_profile` on
   macOS). `protect-secrets.js` reads the command names from that file, so its path is
   fixed. Token values never pass through the CLI.
+- Claude Code settings are `files` items with a `settings` object, global only, since
+  settings a repository sets apply to everyone who opens it. Their keys overwrite the
+  user's values; objects such as `env` merge key by key. The plan lists key names, so
+  `settings` never holds a secret. `models.json` (clack prompts, or `--model`,
+  `--subagent-model`, `--effort`) adds the model keys; effort goes to `modelSettings`
+  under each model's canonical name, because user settings ignore a top-level
+  `effortLevel` for current models.
 - Catalog skills install from their source repos with the `skills` CLI; never copy a skill
   into `payload/`.
 - The zvec-grep embedding model is recommended from the machine (Apple Silicon, RAM, cores)
