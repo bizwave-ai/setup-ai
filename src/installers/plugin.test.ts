@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -22,7 +22,8 @@ const item: PluginItem = {
 };
 
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), 'setup-ai-plugin-'));
+  // writeFileAtomic tracks backups by real path, and macOS links tmpdir() to /private/var.
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'setup-ai-plugin-')));
   roots.push(root);
   const dir = join(root, '.claude');
   await mkdir(dir);
