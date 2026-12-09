@@ -145,6 +145,10 @@ describe('protect-secrets', () => {
     { pattern: 'KEY', glob: '.env*' },
     { pattern: 'KEY', path: '/repo/.env' },
     { pattern: 'BEGIN', glob: '**/*.pem' },
+    { pattern: 'BEGIN', glob: '*.{pem,key}' },
+    { pattern: 'KEY', glob: '{.env,.envrc}' },
+    { pattern: 'PRIVATE', path: '/home/u/.ssh' },
+    { pattern: 'aws_secret', path: '/home/u/.aws/' },
   ])('blocks a Grep search through secret files: %o', (input) => {
     expect(checkTool('Grep', input).blocked).toBe(true);
   });
@@ -152,6 +156,8 @@ describe('protect-secrets', () => {
   it.each([
     { pattern: 'TODO', path: '/repo/src' },
     { pattern: 'KEY', glob: '**/*.ts' },
+    { pattern: 'KEY', glob: '*.{ts,tsx}' },
+    { pattern: 'KEY', glob: '!**/*.pem' },
   ])('allows a Grep search through other files: %o', (input) => {
     expect(checkTool('Grep', input).blocked).toBe(false);
   });

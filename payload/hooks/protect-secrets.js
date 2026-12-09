@@ -229,6 +229,36 @@ function checkFilePath(filePath, safetyLevel = SAFETY_LEVEL) {
   return { blocked: false, pattern: null };
 }
 
+// ripgrep searches a hidden directory it is pointed at, so a Grep rooted in one reads the keys inside.
+const SECRET_DIRS = {
+  level: 'critical', id: 'secret-dir',
+  regex: /(?:^|\/)(?:\.ssh|\.aws|\.kube|\.config\/gcloud|\.azure|\.docker)\/?$/,
+  reason: 'Directory holds credentials',
+};
+
+function checkGrepPath(searchPath, safetyLevel) {
+  if (searchPath && SECRET_DIRS.regex.test(searchPath)) return { blocked: true, pattern: SECRET_DIRS };
+  return checkFilePath(searchPath, safetyLevel);
+}
+
+// A glob such as `.env*` or `**/*.{pem,key}` names the files it will search; with braces expanded and
+// wildcards stripped, the file rules can match it. A negated glob excludes files, so it never blocks.
+function checkGrepGlob(glob, safetyLevel) {
+  if (!glob || glob.startsWith('!')) return { blocked: false, pattern: null };
+  for (const alternative of expandBraces(glob)) {
+    const result = checkFilePath(alternative.replace(/\*\*\/|\*/g, ''), safetyLevel);
+    if (result.blocked) return result;
+  }
+  return { blocked: false, pattern: null };
+}
+
+function expandBraces(glob) {
+  const match = glob.match(/^(.*?)\{([^{}]*)\}(.*)$/);
+  if (!match) return [glob];
+  const [, before, options, after] = match;
+  return options.split(',').flatMap((option) => expandBraces(before + option + after));
+}
+
 function checkBashCommand(cmd, safetyLevel = SAFETY_LEVEL) {
   if (!cmd) return { blocked: false, pattern: null };
   const op = checkOnePassword(cmd);
@@ -255,11 +285,9 @@ function check(toolName, toolInput, safetyLevel = SAFETY_LEVEL) {
     return checkBashCommand(toolInput?.command, safetyLevel);
   }
   if (toolName === 'Grep') {
-    const byPath = checkFilePath(toolInput?.path, safetyLevel);
+    const byPath = checkGrepPath(toolInput?.path, safetyLevel);
     if (byPath.blocked) return byPath;
-    // A glob such as `.env*` or `**/*.pem` names the files it will search; strip the wildcards so the file rules can match it.
-    const glob = toolInput?.glob?.replace(/\*\*\/|\*/g, '');
-    return checkFilePath(glob, safetyLevel);
+    return checkGrepGlob(toolInput?.glob, safetyLevel);
   }
   return { blocked: false, pattern: null };
 }
