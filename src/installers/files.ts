@@ -35,7 +35,22 @@ const LAYOUT: Readonly<Record<Agent, { instructions: string; hooks: string }>> =
 
 const OMP_ADAPTER = { from: 'omp/claude-hooks.ts', to: 'hooks/pre/claude-hooks.ts' };
 
+type SharedProjectTarget = Target & { projectDocument: NonNullable<Target['projectDocument']> };
+
+const sharesProjectDocument = (target: Target): target is SharedProjectTarget =>
+  target.scope === 'project' && Boolean(target.projectDocument?.shared);
+
+const instructionsPath = (target: Target): string =>
+  target.projectDocument?.path ?? join(target.dir, LAYOUT[target.agent].instructions);
+
 function settingsPatch(item: FilesItem, target: Target): SettingsPatch | undefined {
+  if (
+    target.scope === 'project' &&
+    target.projectDocument &&
+    !target.projectDocument.nativeClaude
+  ) {
+    return undefined;
+  }
   const statusLine = target.agent === 'claude' ? item.statusLine : undefined;
   if (!item.hooks?.length && !statusLine) return undefined;
   return {
@@ -54,7 +69,8 @@ const isRule = (file: string) => file.startsWith('rules/');
 
 /**
  * Other agents have no use for Claude's styles or status line. They get hook scripts in their
- * own dir and rules in `~/.agents/rules`, which oh-my-pi loads and Codex is pointed to.
+ * own dir and rules in `~/.agents/rules`, or `<project>/.agents/rules` for a shared project
+ * document, which oh-my-pi loads and Codex is pointed to.
  */
 function copies(item: FilesItem, target: Target): Copy[] {
   const copy = (from: string, dir: string, to = from): Copy => ({
@@ -62,6 +78,15 @@ function copies(item: FilesItem, target: Target): Copy[] {
     path: join(dir, to),
     executable: isExecutable(to),
   });
+  if (sharesProjectDocument(target)) {
+    const list = target.projectDocument.nativeClaude
+      ? item.files.map((file) => copy(file, target.dir))
+      : [];
+    list.push(
+      ...item.files.filter(isRule).map((file) => copy(file, join(target.projectDir, '.agents'))),
+    );
+    return list;
+  }
   if (target.agent === 'claude') return item.files.map((file) => copy(file, target.dir));
 
   const scripts = new Set((item.hooks ?? []).map((hook) => hook.script));
@@ -78,8 +103,14 @@ function isExecutable(file: string): boolean {
   return file.startsWith('hooks/') || file.endsWith('.sh');
 }
 
-/** Codex has no rules of its own, so its AGENTS.md lists them; the section is named after the item. */
+/**
+ * Codex has no rules of its own, so AGENTS.md lists them: a shared project document under one
+ * fixed section, a Codex dir under a section named after the item.
+ */
 function rulesIndexId(item: FilesItem, target: Target): string | undefined {
+  if (sharesProjectDocument(target) && item.files.some(isRule)) {
+    return 'engineering-rules-index';
+  }
   const indexed = target.agent === 'codex' && target.agentsDir && item.files.some(isRule);
   return indexed ? `${item.id}-index` : undefined;
 }
@@ -146,7 +177,7 @@ export class FileInstaller implements Installer<FilesItem> {
     if (sections.length) {
       changes.push({
         type: 'compose-claude-md',
-        path: join(target.dir, layout.instructions),
+        path: instructionsPath(target),
         sections,
       });
     }
@@ -183,10 +214,11 @@ export class FileInstaller implements Installer<FilesItem> {
           }),
         ),
       );
-      if (indexId && target.agentsDir) {
-        sections.push(await rulesIndex(item, target.agentsDir, indexId));
+      const indexDir = sharesProjectDocument(target) ? '.agents' : target.agentsDir;
+      if (indexId && indexDir) {
+        sections.push(await rulesIndex(item, indexDir, indexId));
       }
-      const path = join(target.dir, layout.instructions);
+      const path = instructionsPath(target);
       log(`${await updateClaudeMd(path, sections, backups)}: ${path}`);
     }
 

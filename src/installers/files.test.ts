@@ -206,6 +206,42 @@ describe('FileInstaller', () => {
     );
   });
 
+  it('composes shared project instructions once and indexes project-local rules', async () => {
+    const target = {
+      ...resolveTarget('project', root),
+      projectDocument: { path: join(root, 'AGENTS.md'), shared: true, nativeClaude: false },
+    };
+    const backups = new Set<string>();
+    const changes = installer.plan(item, target);
+    expect(changes).toContainEqual({
+      type: 'write-file',
+      path: join(root, '.agents/rules/comments.md'),
+    });
+    expect(changes).toContainEqual({
+      type: 'compose-claude-md',
+      path: join(root, 'AGENTS.md'),
+      sections: ['1password', 'engineering-rules-index'],
+    });
+    await installer.install(item, target, { log, backups });
+    expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toContain(
+      '`.agents/rules/comments.md`',
+    );
+    expect(await readFile(join(root, '.agents/rules/comments.md'), 'utf8')).toContain(
+      'description:',
+    );
+    expect(existsSync(join(root, '.claude'))).toBe(false);
+  });
+
+  it('also copies native Claude rules when the shared project has Claude', async () => {
+    const target = {
+      ...resolveTarget('project', root),
+      projectDocument: { path: join(root, 'AGENTS.md'), shared: true, nativeClaude: true },
+    };
+    await installer.install(item, target, { log });
+    expect(existsSync(join(root, '.claude/rules/comments.md'))).toBe(true);
+    expect(existsSync(join(root, '.agents/rules/comments.md'))).toBe(true);
+  });
+
   it('backs up a file with other content before replacing it', async () => {
     const target = resolveTarget('project', root);
     await installer.install(item, target, { log });

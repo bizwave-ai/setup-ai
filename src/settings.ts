@@ -30,6 +30,7 @@ export interface ResolvedHook {
 export interface SettingsPatch {
   hooks?: readonly ResolvedHook[];
   statusLine?: string;
+  plugin?: { id: string; marketplace: { name: string; source: string } };
 }
 
 function invocation(entry: HookEntry): string {
@@ -73,6 +74,23 @@ export function mergeSettings(settings: Settings, patch: SettingsPatch): Setting
 
   if (patch.statusLine !== undefined) {
     next.statusLine = { type: 'command', command: patch.statusLine };
+  }
+  if (patch.plugin) {
+    const { id, marketplace } = patch.plugin;
+    const marketplaces = (next.extraKnownMarketplaces ?? {}) as Record<
+      string,
+      { source?: unknown }
+    >;
+    const source = { source: 'github', repo: marketplace.source };
+    const existing = marketplaces[marketplace.name];
+    if (existing && !isDeepStrictEqual(existing.source, source)) {
+      throw new Error(`Marketplace ${marketplace.name} already has a different source`);
+    }
+    marketplaces[marketplace.name] = existing ?? { source };
+    next.extraKnownMarketplaces = marketplaces;
+    const enabled = (next.enabledPlugins ?? {}) as Record<string, boolean>;
+    enabled[id] = true;
+    next.enabledPlugins = enabled;
   }
   return next;
 }

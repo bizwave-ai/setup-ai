@@ -1,6 +1,14 @@
 import { basename, join } from 'node:path';
-import { CATEGORIES, ITEMS, narrowRuleItem } from './catalog/catalog.ts';
-import type { Agent, CategoryId, Command, Item, Scope } from './catalog/types.ts';
+import {
+  ALL_AGENTS,
+  CATEGORIES,
+  ITEMS,
+  narrowRuleItem,
+  RULE_CHOICES,
+  RULE_GROUPS,
+} from './catalog/catalog.ts';
+import type { Agent, CategoryId, Item, Scope } from './catalog/types.ts';
+import { PROJECT_DOCUMENT } from './project-instructions.ts';
 import {
   type ConfigDir,
   filesDir,
@@ -12,17 +20,23 @@ import {
   type Target,
 } from './target.ts';
 
-export interface Selection {
+/** The last scope is the default. */
+export const PLACEMENT_SCOPES = ['project', 'global-and-project'] as const;
+export type PlacementScope = (typeof PLACEMENT_SCOPES)[number];
+
+export interface PlacementOptions {
+  agents?: readonly Agent[];
+  scope?: PlacementScope;
+  globalItems?: readonly string[];
+  projectItems?: readonly string[];
+}
+
+export interface Selection extends PlacementOptions {
   categories: readonly CategoryId[];
   rules?: readonly string[];
-  /** Categories to install globally; the rest go to the project. */
   global: readonly CategoryId[];
-  /** Names of the config dirs global items go to; all of them when omitted. */
   instances?: readonly string[];
-  /** Items from a --config profile, installed whatever the categories. */
   personal?: readonly Item[];
-  /** Extra commands an installer item runs after its install, by item id. */
-  postInstall?: Readonly<Record<string, readonly Command[]>>;
 }
 
 export interface PlannedItem {
@@ -39,37 +53,70 @@ export function isCategoryId(value: string): value is CategoryId {
   return (CATEGORY_IDS as readonly string[]).includes(value);
 }
 
-type CatalogSelection = Pick<Selection, 'categories' | 'rules'>;
-
-function selectedCatalog({ categories, rules }: CatalogSelection): Item[] {
-  const allowed = rules && new Set(rules);
-  const items: Item[] = [];
-  for (const item of ITEMS) {
-    if (!categories.includes(item.category)) continue;
-    const selected = allowed ? narrowRuleItem(item, allowed) : item;
-    if (selected) items.push(selected);
-  }
-  return items;
+interface Leaf {
+  id: string;
+  item: Item;
+  label: string;
+  hint?: string;
+  rule?: boolean;
 }
 
-/** Categories where the project/global choice changes anything. */
-export function scopeChoices(
-  selection: CatalogSelection,
-  platform: NodeJS.Platform = process.platform,
-): CategoryId[] {
-  const items = selectedCatalog(selection);
-  return selection.categories.filter((id) =>
-    items.some(
-      (item) => item.category === id && item.scopes.length > 1 && supports(item, platform),
-    ),
-  );
+const catalogLeaves: readonly Leaf[] = ITEMS.flatMap((item): Leaf[] => {
+  const choices = RULE_CHOICES.filter(({ itemId }) => itemId === item.id);
+  return choices.length
+    ? choices.map(({ id, label, hint }) => ({ id, item, label, hint, rule: true }))
+    : [{ id: item.id, item, label: item.label }];
+});
+
+/** Catalog hint parts the placement pickers replace with their own agent and scope hints. */
+const PLACEMENT_HINT_PARTS = new Set(['Claude only', 'global only']);
+
+export const PLACEMENT_IDS: readonly string[] = catalogLeaves.map(({ id }) => id);
+export const PERSONAL_SECTION = 'personal-section';
+export const AGENT_LABELS: Readonly<Record<Agent, string>> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  omp: 'oh-my-pi',
+};
+
+export function validatePlacement(
+  options: PlacementOptions,
+  personal: readonly Item[] = [],
+  path?: string,
+): void {
+  const fail = (message: string): never => {
+    throw new Error(path ? `${path}: ${message}` : message);
+  };
+  const { agents, scope, globalItems, projectItems } = options;
+  if (agents && !agents.length) fail('agents must select at least one agent');
+  const unknownAgents = agents?.filter((agent) => !ALL_AGENTS.includes(agent));
+  if (unknownAgents?.length)
+    fail(`unknown agents: ${unknownAgents.join(', ')}; choose ${ALL_AGENTS.join(', ')}`);
+  if (scope !== undefined && !(PLACEMENT_SCOPES as readonly string[]).includes(scope)) {
+    fail(`unknown scope ${scope}; choose ${PLACEMENT_SCOPES.join(' or ')}`);
+  }
+  const catalogIds = new Set([...ITEMS.map(({ id }) => id), ...PLACEMENT_IDS]);
+  const ids = new Set([...PLACEMENT_IDS, PERSONAL_SECTION]);
+  for (const { id } of personal) {
+    if (catalogIds.has(id) || ids.has(id)) fail(`duplicate item ID: ${id}`);
+    ids.add(id);
+  }
+  for (const id of [...(globalItems ?? []), ...(projectItems ?? [])]) {
+    if (!ids.has(id)) fail(`unknown item ID: ${id}`);
+  }
+  const duplicate = globalItems?.find((id) => projectItems?.includes(id));
+  if (duplicate) fail(`item ${duplicate} is in both globalItems and projectItems`);
+  if (scope === 'project' && globalItems?.length) {
+    fail('globalItems must be empty with project-only scope');
+  }
 }
 
 export function chosenConfigDirs(
   instances: readonly string[] | undefined,
   env: NodeJS.ProcessEnv = process.env,
+  explicitAgents?: readonly Agent[],
 ): ConfigDir[] {
-  const all = findConfigDirs(env);
+  const all = findConfigDirs(env, explicitAgents);
   if (!instances) return all;
   const unknown = instances.filter((name) => !all.some((config) => config.name === name));
   if (unknown.length > 0) {
@@ -130,17 +177,222 @@ function globalTargets(
 const supports = (item: Item, platform: NodeJS.Platform) =>
   !item.platforms || item.platforms.includes(platform);
 
-/** Items of the chosen categories that an agent does not get. */
-export function itemsNotFor(agent: Agent, selection: CatalogSelection): Item[] {
-  return selectedCatalog(selection).filter((item) => !agentsOf(item).includes(agent));
+function availableProjectAgents(item: Item): readonly Agent[] {
+  if (item.kind === 'files') return item.claudeMd?.length ? agentsOf(item) : ['claude'];
+  return item.kind === 'plugin' ? ['claude'] : [];
 }
 
-/** Items of the chosen categories that this OS skips. */
-export function unsupportedItems(
-  selection: CatalogSelection,
-  platform: NodeJS.Platform = process.platform,
-): Item[] {
-  return selectedCatalog(selection).filter((item) => !supports(item, platform));
+const desiredScope = (leaf: Leaf, selection: Selection): Scope =>
+  leaf.item.category === 'personal' ||
+  (selection.scope !== 'project' && selection.global.includes(leaf.item.category))
+    ? 'global'
+    : 'project';
+
+function defaultScope(leaf: Leaf, selection: Selection): Scope | undefined {
+  const { item } = leaf;
+  const unselected =
+    item.category !== 'personal' &&
+    (!selection.categories.includes(item.category) ||
+      (leaf.rule && selection.rules && !selection.rules.includes(leaf.id)));
+  if (unselected) return undefined;
+  const wanted = desiredScope(leaf, selection);
+  if (item.scopes.includes(wanted)) return wanted;
+  if (wanted === 'project' && selection.scope !== 'project' && item.scopes.includes('global')) {
+    return 'global';
+  }
+  return undefined;
+}
+
+export function selectedAgents(selection: Selection, env: NodeJS.ProcessEnv): readonly Agent[] {
+  const configs = chosenConfigDirs(selection.instances, env, selection.agents);
+  const detected = [...new Set(configs.map(({ agent }) => agent))];
+  return selection.agents ?? (detected.length ? detected : ['claude']);
+}
+
+export function placementChoices(
+  selection: Selection,
+  projectDir: string,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  personalDocument?: Item,
+) {
+  const agents = selectedAgents(selection, env);
+  const configs = chosenConfigDirs(selection.instances, env, selection.agents).filter(({ agent }) =>
+    agents.includes(agent),
+  );
+  const strictProject = selection.scope === 'project';
+  const nativeClaude = agents.includes('claude');
+  const sharedAgent = agents.find((agent) => agent !== 'claude');
+  const project = { ...resolveTarget('project', projectDir, env), strictProject };
+  const leaves: Leaf[] = [
+    ...catalogLeaves,
+    ...(selection.personal ?? []).map((item) => ({ id: item.id, item, label: item.label })),
+    ...(personalDocument
+      ? [{ id: PERSONAL_SECTION, item: personalDocument, label: personalDocument.label }]
+      : []),
+  ];
+
+  const globalAgents = [...new Set(configs.map(({ agent }) => agent))];
+  const exact = { global: selection.globalItems, project: selection.projectItems };
+  const otherScope = { global: 'project', project: 'global' } as const;
+
+  function agentsAt({ item }: Leaf, scope: Scope, checkPlatform = true): readonly Agent[] {
+    if ((checkPlatform && !supports(item, platform)) || !item.scopes.includes(scope)) return [];
+    if (scope === 'global') {
+      return strictProject ? [] : globalAgents.filter((agent) => agentsOf(item).includes(agent));
+    }
+    if (strictProject && item.kind === 'files' && item.bundledCommand) return [];
+    return agents.filter((agent) => availableProjectAgents(item).includes(agent));
+  }
+
+  function checkedFor(leaf: Leaf, scope: Scope): boolean {
+    return (
+      exact[scope]?.includes(leaf.id) ??
+      (!exact[otherScope[scope]]?.includes(leaf.id) && defaultScope(leaf, selection) === scope)
+    );
+  }
+
+  function rows(scope: Scope) {
+    const exclude = scope === 'project' ? exact.global : undefined;
+    return leaves.flatMap((leaf) => {
+      const consumers = agentsAt(leaf, scope);
+      if (!consumers.length || exclude?.includes(leaf.id)) return [];
+      const group = RULE_GROUPS.find(({ categories }) =>
+        (categories as readonly CategoryId[]).includes(leaf.item.category),
+      );
+      const prefix =
+        group?.label ?? CATEGORIES.find(({ id }) => id === leaf.item.category)?.label ?? 'Personal';
+      const hint = [
+        leaf.hint
+          ?.split(', ')
+          .filter((part) => !PLACEMENT_HINT_PARTS.has(part))
+          .join(', '),
+        consumers.length < agents.length &&
+          `${consumers.map((agent) => AGENT_LABELS[agent]).join(', ')} only`,
+      ]
+        .filter(Boolean)
+        .join('; ');
+      return [
+        {
+          value: leaf.id,
+          label: `${prefix}: ${leaf.label}`,
+          hint: hint || undefined,
+          item: leaf.item,
+          checked: checkedFor(leaf, scope),
+        },
+      ];
+    });
+  }
+
+  function assertExactAvailable(): void {
+    for (const scope of ['global', 'project'] as const) {
+      for (const id of exact[scope] ?? []) {
+        const leaf = leaves.find((leaf) => leaf.id === id);
+        if (!leaf || !agentsAt(leaf, scope, false).length) {
+          const reason =
+            strictProject && id === 'git-worktrees' ? ' (wt writes to ~/.local/bin)' : '';
+          throw new Error(`Item ${id} is not available for ${scope} placement${reason}`);
+        }
+      }
+    }
+  }
+
+  function checkedLeaves(): Record<Scope, Set<string>> {
+    const checked = { global: new Set<string>(), project: new Set<string>() };
+    for (const scope of ['global', 'project'] as const) {
+      for (const leaf of leaves) {
+        if (checkedFor(leaf, scope) && agentsAt(leaf, scope).length) checked[scope].add(leaf.id);
+      }
+    }
+    return checked;
+  }
+
+  function groupByItem(): Map<Item, Leaf[]> {
+    const groups = new Map<Item, Leaf[]>();
+    for (const leaf of leaves) {
+      const group = groups.get(leaf.item);
+      if (group) group.push(leaf);
+      else groups.set(leaf.item, [leaf]);
+    }
+    return groups;
+  }
+
+  function projectTargetFor(item: Item): Target {
+    if (item.kind !== 'files' || !item.claudeMd?.length) return project;
+    const sharedConsumer = agents.find(
+      (agent) => agent !== 'claude' && agentsOf(item).includes(agent),
+    );
+    const shared = sharedConsumer !== undefined;
+    let path = join(project.dir, 'CLAUDE.md');
+    if (shared) path = join(projectDir, PROJECT_DOCUMENT);
+    else if (sharedAgent && item.id === 'tool-call-hygiene') {
+      path = join(project.dir, 'rules', 'tool-call-hygiene.md');
+    }
+    return {
+      ...project,
+      agent: nativeClaude ? 'claude' : (sharedConsumer ?? 'claude'),
+      projectDocument: { path, shared, nativeClaude },
+    };
+  }
+
+  function resolve(): PlannedItem[] {
+    assertExactAvailable();
+    const checked = checkedLeaves();
+    const catalogSkills = new Set(
+      catalogLeaves.flatMap(({ id, item }) =>
+        item.kind === 'skill' && checked.global.has(id) ? [item.skill] : [],
+      ),
+    );
+    const planned: PlannedItem[] = [];
+    for (const [parent, group] of groupByItem()) {
+      if (
+        parent.category === 'personal' &&
+        parent.kind === 'skill' &&
+        catalogSkills.has(parent.skill)
+      )
+        continue;
+      for (const scope of ['global', 'project'] as const) {
+        const first = group.find(({ id }) => checked[scope].has(id));
+        if (!first) continue;
+        const item = narrowRuleItem(parent, checked[scope]) ?? parent;
+        const targets =
+          scope === 'global'
+            ? globalTargets(item, configs, projectDir, env)
+            : [projectTargetFor(item)];
+        const from = item.kind === 'files' ? item.bundledCommand : undefined;
+        for (const [index, target] of targets.entries()) {
+          planned.push({
+            item,
+            target,
+            forced:
+              scope === 'global' &&
+              exact.global === undefined &&
+              desiredScope(first, selection) !== scope,
+            ...(index === 0 && from
+              ? { commandCopy: { from, path: join(homeOf(env), '.local', 'bin', basename(from)) } }
+              : {}),
+          });
+        }
+      }
+    }
+    return planned;
+  }
+
+  const skippedPlatform = () => [
+    ...new Set(
+      leaves
+        .filter(
+          (leaf) =>
+            !supports(leaf.item, platform) &&
+            (['global', 'project'] as const).some(
+              (scope) => checkedFor(leaf, scope) && agentsAt(leaf, scope, false).length,
+            ),
+        )
+        .map(({ item }) => item),
+    ),
+  ];
+
+  return { agents, configs, rows, resolve, skippedPlatform };
 }
 
 export function resolveItems(
@@ -149,40 +401,10 @@ export function resolveItems(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): PlannedItem[] {
-  const configs = chosenConfigDirs(selection.instances, env);
-  const catalog = selectedCatalog(selection);
-  const skills = new Set(catalog.flatMap((item) => (item.kind === 'skill' ? [item.skill] : [])));
-  // A profile may list a skill the catalog also offers; one install is enough.
-  const personal = (selection.personal ?? []).filter(
-    (item) => item.kind !== 'skill' || !skills.has(item.skill),
-  );
-  const chosen = [...catalog, ...personal]
-    .filter((item) => supports(item, platform))
-    .map((item) => {
-      const extra = selection.postInstall?.[item.id];
-      return item.kind === 'installer' && extra
-        ? { ...item, postInstall: [...(item.postInstall ?? []), ...extra] }
-        : item;
-    });
-  return chosen.flatMap((item) => {
-    const wanted: Scope =
-      item.category === 'personal' || selection.global.includes(item.category)
-        ? 'global'
-        : 'project';
-    const scope = item.scopes.includes(wanted) ? wanted : (item.scopes[0] ?? wanted);
-    const forced = scope !== wanted;
-    const targets =
-      scope === 'global'
-        ? globalTargets(item, configs, projectDir, env)
-        : [resolveTarget('project', projectDir, env)];
-    const from = item.kind === 'files' ? item.bundledCommand : undefined;
-    return targets.map((target, index) => ({
-      item,
-      target,
-      forced,
-      ...(index === 0 && from
-        ? { commandCopy: { from, path: join(homeOf(env), '.local', 'bin', basename(from)) } }
-        : {}),
-    }));
-  });
+  validatePlacement(selection, selection.personal);
+  return placementChoices(selection, projectDir, env, platform).resolve();
+}
+
+export function consumersOf(item: Item, scope: Scope): readonly Agent[] {
+  return scope === 'global' ? agentsOf(item) : availableProjectAgents(item);
 }

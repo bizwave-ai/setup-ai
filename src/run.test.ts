@@ -4,7 +4,9 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
+  readlink,
   realpath,
   rm,
   symlink,
@@ -20,7 +22,7 @@ import type * as Fs from './fs.ts';
 import { BACKUP_SUFFIX, removeInstallBackups } from './fs.ts';
 import { parseProfile } from './profile.ts';
 import { type RunOptions, run } from './run.ts';
-import { CATEGORY_IDS, type PlannedItem, resolveItems, scopeChoices } from './selection.ts';
+import { CATEGORY_IDS, type PlannedItem, resolveItems } from './selection.ts';
 import { findConfigDirs, PAYLOAD_DIR } from './target.ts';
 
 vi.mock('@clack/prompts', () => ({
@@ -30,6 +32,7 @@ vi.mock('@clack/prompts', () => ({
   cancel: vi.fn(),
   isCancel: vi.fn(() => false),
   multiselect: vi.fn(),
+  select: vi.fn(),
   confirm: vi.fn(),
   log: { info: vi.fn(), step: vi.fn(), message: vi.fn(), error: vi.fn() },
 }));
@@ -154,7 +157,6 @@ describe('run', () => {
       ['context-rules', 'global'],
       ['fast-jev-compaction', 'global'],
     ]);
-    expect(scopeChoices({ categories: ['context-saving'] })).toEqual([]);
   });
 
   it('narrows grouped rules without changing unrelated categories', async () => {
@@ -206,46 +208,60 @@ describe('run', () => {
     expect(p.log.info).toHaveBeenCalledWith(expect.stringContaining('Git worktrees (wt)'));
   });
 
-  it('does not ask for a scope when the only selected rule is unsupported', async () => {
-    const prompts = vi.mocked(p.multiselect);
-    prompts.mockClear();
-    prompts.mockResolvedValueOnce(['engineering-rules']).mockResolvedValueOnce(['git-worktrees']);
-
+  it('skips an exact item this platform does not support instead of failing', async () => {
     const planned = await run({
-      interactive: true,
+      interactive: false,
       dryRun: true,
-      only: ['engineering-rules'],
-      rules: ['git-worktrees'],
+      globalItems: ['git-worktrees'],
+      projectItems: [],
       projectDir: '/proj',
       env,
       machine: { ...small, platform: 'win32' },
     });
-
-    expect(prompts).toHaveBeenCalledTimes(2);
     expect(planned).toEqual([]);
-    expect(p.log.info).toHaveBeenCalledWith(expect.stringContaining('Skipped on win32'));
+    expect(p.log.info).toHaveBeenCalledWith(expect.stringContaining('Git worktrees (wt)'));
   });
 
-  it('lets a grouped child selection enable a sibling category', async () => {
+  it('lets the wizard split rule siblings and remove only the globally checked leaves', async () => {
+    vi.mocked(p.select).mockResolvedValueOnce('global-and-project');
     vi.mocked(p.multiselect)
-      .mockResolvedValueOnce(['engineering-rules'])
-      .mockResolvedValueOnce(['comments', 'plan-first'])
-      .mockResolvedValueOnce([]);
+      .mockResolvedValueOnce(['claude', 'codex'])
+      .mockResolvedValueOnce(['context7', 'comments'])
+      .mockResolvedValueOnce(['web-search-rule', 'tests']);
+
+    const projectDir = await mkdtemp(join(tmpdir(), 'setup-ai-wizard-'));
     const planned = await run({
       interactive: true,
       dryRun: true,
-      only: ['engineering-rules'],
-      rules: ['comments'],
-      projectDir: '/proj',
+      projectDir,
       env,
       machine: small,
-    });
-    expect(planned.map(({ item }) => item.id)).toEqual(['engineering-rules', 'plan-first']);
-    const calls = vi.mocked(p.multiselect).mock.calls;
-    expect(calls.at(-3)?.[0].options).toHaveLength(10);
-    const child = calls.at(-2)?.[0];
-    expect(child?.initialValues).toEqual(['comments']);
-    expect(child?.options).toContainEqual(expect.objectContaining({ value: 'plan-first' }));
+    }).finally(() => rm(projectDir, { recursive: true, force: true }));
+
+    expect(planned.map(({ item, target }) => [item.id, target.scope])).toEqual([
+      ['engineering-rules', 'global'],
+      ['engineering-rules', 'global'],
+      ['engineering-rules', 'project'],
+      ['context7', 'global'],
+      ['context7', 'global'],
+      ['web-search-rule', 'project'],
+    ]);
+    expect(planned.map(({ forced }) => forced)).toEqual([false, false, false, false, false, false]);
+    expect(planned[0]?.item).toMatchObject({ files: ['rules/comments.md'] });
+    expect(planned[2]?.item).toMatchObject({ files: ['rules/tests.md'] });
+    expect(planned[2]?.target.projectDocument?.path).toBe(join(projectDir, 'AGENTS.md'));
+    expect(p.note).toHaveBeenCalledWith(
+      expect.stringContaining('add to ./CLAUDE.md: @AGENTS.md'),
+      'Plan',
+    );
+    const projectRows = vi
+      .mocked(p.multiselect)
+      .mock.lastCall?.[0].options.map(({ value }) => value);
+    expect(projectRows).toContain('tests');
+    expect(projectRows).not.toContain('comments');
+    expect(projectRows).not.toContain('context7');
+    expect(projectRows).not.toContain('zvec-grep');
+    expect(projectRows).not.toContain('stop-sound');
   });
 });
 
@@ -383,11 +399,11 @@ describe('run with backups', () => {
         await mkdir(dirname(join(home, file)), { recursive: true });
       }
       if (interactive) {
+        vi.mocked(p.select).mockResolvedValueOnce('global-and-project');
         vi.mocked(p.multiselect)
-          .mockResolvedValueOnce(['engineering-rules'])
+          .mockResolvedValueOnce(['claude', 'codex', 'omp'])
           .mockResolvedValueOnce(['how-i-work'])
-          .mockResolvedValueOnce(['engineering-rules'])
-          .mockResolvedValueOnce(['default', 'codex', 'omp']);
+          .mockResolvedValueOnce([]);
         vi.mocked(p.confirm).mockResolvedValueOnce(true);
       }
 
@@ -603,9 +619,8 @@ describe.skipIf(!supportsWorktrees)('worktree rule installation', () => {
 
   it('installs a project instruction but still places the command in the home', async () => {
     await install({ global: [] });
-    expect(await readFile(join(project, '.claude/CLAUDE.md'), 'utf8')).toContain(
-      'setup-ai:git-worktrees',
-    );
+    expect(await readFile(join(project, 'AGENTS.md'), 'utf8')).toContain('setup-ai:git-worktrees');
+    expect(await readFile(join(project, 'CLAUDE.md'), 'utf8')).toContain('\n@AGENTS.md\n');
     expect(existsSync(command)).toBe(true);
     expect(existsSync(join(home, '.codex/AGENTS.md'))).toBe(false);
   });
@@ -959,20 +974,214 @@ describe('resolveItems', () => {
   });
 });
 
-describe('scopeChoices', () => {
-  it('offers categories with an item that supports both scopes on the selected platform', () => {
-    const selection = { categories: ['code-search', 'conveniences'] as const };
-    expect(scopeChoices(selection, 'linux')).toEqual(['code-search']);
-    expect(scopeChoices(selection, 'darwin')).toEqual(['code-search', 'conveniences']);
+describe('strict project setup', () => {
+  let home: string;
+  let project: string;
+
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), 'setup-ai-project-only-'));
+    project = join(home, 'project');
+    await mkdir(project);
   });
 
-  it('uses the selected leaves to decide whether scope matters', () => {
-    const categories: CategoryId[] = ['context-saving', 'tool-call-hygiene', 'process-flow'];
-    expect(scopeChoices({ categories, rules: ['save-context'] })).toEqual([]);
-    expect(scopeChoices({ categories, rules: ['tool-call-hygiene'] })).toEqual([
-      'tool-call-hygiene',
-    ]);
-    expect(scopeChoices({ categories, rules: ['plan-first'] })).toEqual(['process-flow']);
-    expect(scopeChoices({ categories, rules: [] })).toEqual([]);
+  afterEach(() => rm(home, { recursive: true, force: true }));
+
+  const setup = (options: Partial<RunOptions> = {}) =>
+    run({
+      interactive: false,
+      dryRun: false,
+      scope: 'project',
+      agents: ['codex'],
+      projectItems: ['tests'],
+      projectDir: project,
+      env: { HOME: home },
+      machine: small,
+      ...options,
+    });
+
+  it.each(['codex', 'omp'] as const)(
+    'sets up scoped rules on a fresh machine for %s',
+    async (agent) => {
+      const preview = await setup({ agents: [agent], dryRun: true });
+      expect(await readdir(project)).toEqual([]);
+      expect(await setup({ agents: [agent] })).toEqual(preview);
+
+      const doc = await readFile(join(project, 'AGENTS.md'), 'utf8');
+      expect(doc).toContain('<!-- setup-ai:tests -->');
+      expect(doc).toContain('`.agents/rules/tests.md`');
+      expect(await readFile(join(project, '.agents/rules/tests.md'), 'utf8')).toContain(
+        'description:',
+      );
+      const claude = join(project, 'CLAUDE.md');
+      const importDoc = await readFile(claude, 'utf8');
+      expect((await lstat(claude)).isFile()).toBe(true);
+      expect(importDoc).toContain('\n@AGENTS.md\n');
+
+      await setup({ agents: [agent] });
+      expect(await readFile(join(project, 'AGENTS.md'), 'utf8')).toBe(doc);
+      expect(await readFile(claude, 'utf8')).toBe(importDoc);
+      expect(await readdir(project)).toEqual(['.agents', 'AGENTS.md', 'CLAUDE.md']);
+      expect(await readdir(home)).toEqual(['project']);
+    },
+  );
+
+  it('keeps native hooks and tool hygiene out of the shared doc', async () => {
+    await setup({
+      agents: ['claude', 'omp'],
+      projectItems: ['tests', 'tool-call-hygiene', 'security-hooks'],
+    });
+    expect(await readFile(join(project, 'AGENTS.md'), 'utf8')).not.toContain(
+      'setup-ai:tool-hygiene',
+    );
+    expect(await readFile(join(project, '.claude/rules/tool-call-hygiene.md'), 'utf8')).toContain(
+      'setup-ai:tool-hygiene',
+    );
+    expect(await readFile(join(project, '.claude/settings.json'), 'utf8')).toContain(
+      'protect-secrets.js',
+    );
+    expect(existsSync(join(project, '.claude/rules/tests.md'))).toBe(true);
+    expect(existsSync(join(project, '.claude/CLAUDE.md'))).toBe(false);
+    expect(await readdir(home)).toEqual(['project']);
+  });
+
+  it('declares a Claude plugin without triggering global code search or personal installs', async () => {
+    const personalPath = join(home, 'personal.md');
+    await writeFile(personalPath, 'personal');
+    const personal = parseProfile(
+      JSON.stringify({
+        mcpServers: [{ name: 'custom', url: 'https://example.com' }],
+        skills: [{ name: 'custom', source: 'owner/repo' }],
+      }),
+      '/profile.json',
+    ).items;
+    const planned = await setup({
+      agents: ['claude'],
+      projectItems: ['code-index'],
+      embedding: 'invalid-model',
+      personal,
+      personalPath,
+    });
+    expect(planned.map(({ item }) => item.id)).toEqual(['code-index']);
+    expect(
+      JSON.parse(await readFile(join(project, '.claude/settings.json'), 'utf8')),
+    ).toMatchObject({
+      extraKnownMarketplaces: {
+        'cc-toolkit': { source: { source: 'github', repo: 'grixu/cc-toolkit' } },
+      },
+      enabledPlugins: { 'code-index@cc-toolkit': true },
+    });
+    expect(await readdir(project)).toEqual(['.claude']);
+    expect(await readdir(home)).toEqual(['personal.md', 'project']);
+    expect(await readFile(personalPath, 'utf8')).toBe('personal');
+  });
+
+  it('rejects explicit unsupported placements instead of moving them', async () => {
+    await expect(setup({ projectItems: ['git-worktrees'] })).rejects.toThrow(
+      'wt writes to ~/.local/bin',
+    );
+    await expect(setup({ projectItems: ['security-hooks'] })).rejects.toThrow(
+      'not available for project',
+    );
+    await expect(
+      setup({ scope: 'global-and-project', globalItems: [], projectItems: ['context7'] }),
+    ).rejects.toThrow('not available for project');
+    expect(await readdir(project)).toEqual([]);
+  });
+
+  it('preflights all write destinations before creating any files', async () => {
+    const outside = join(home, 'outside');
+    await mkdir(outside);
+    await symlink(outside, join(project, '.claude'));
+    await expect(
+      setup({ agents: ['claude', 'omp'], projectItems: ['tests', 'security-hooks'] }),
+    ).rejects.toThrow('Project write escapes');
+    expect(await readdir(project)).toEqual(['.claude']);
+    expect(await readdir(outside)).toEqual([]);
+  });
+
+  it('keeps Claude-only tests in their native document and never creates one for hooks alone', async () => {
+    await setup({ agents: ['claude', 'omp'], projectItems: ['security-hooks'] });
+    expect(await readdir(project)).toEqual(['.claude']);
+    expect(existsSync(join(project, '.claude/CLAUDE.md'))).toBe(false);
+    await setup({ agents: ['claude'] });
+    expect(await readFile(join(project, '.claude/CLAUDE.md'), 'utf8')).toContain('setup-ai:tests');
+    expect(existsSync(join(project, 'CLAUDE.md'))).toBe(false);
+  });
+
+  it('adds one import without replacing either existing document or mistaking a code sample for an import', async () => {
+    const claude = join(project, 'CLAUDE.md');
+    const agents = join(project, 'AGENTS.md');
+    const original = 'Claude-specific notes\n\n```markdown\n@AGENTS.md\n```\n';
+    await writeFile(claude, original);
+    await writeFile(agents, 'Shared notes\n');
+
+    await setup({ dryRun: true });
+    expect(await readFile(claude, 'utf8')).toBe(original);
+    expect(await readFile(agents, 'utf8')).toBe('Shared notes\n');
+
+    await setup();
+    const updated = await readFile(claude, 'utf8');
+    expect(updated).toBe(
+      `${original}\n<!-- setup-ai:shared-project-instructions -->\n@AGENTS.md\n<!-- /setup-ai:shared-project-instructions -->\n`,
+    );
+    expect(await readFile(agents, 'utf8')).toMatch(/^Shared notes\n[\s\S]+setup-ai:tests/);
+    await writeFile(claude + BACKUP_SUFFIX, original);
+    await setup();
+    expect(await readFile(claude, 'utf8')).toBe(updated);
+    expect(existsSync(claude + BACKUP_SUFFIX)).toBe(false);
+  });
+
+  it('leaves an existing import and Claude-specific text untouched', async () => {
+    const claude = join(project, 'CLAUDE.md');
+    const original = '@./AGENTS.md\r\n\r\nClaude-specific notes\r\n';
+    await writeFile(claude, original);
+    await setup();
+    expect(await readFile(claude, 'utf8')).toBe(original);
+    expect(await readFile(join(project, 'AGENTS.md'), 'utf8')).toContain('setup-ai:tests');
+  });
+
+  it.each([
+    ['CLAUDE.md', './AGENTS.md', 'AGENTS.md'],
+    ['AGENTS.md', 'CLAUDE.md', 'CLAUDE.md'],
+  ])('keeps the existing %s link to %s', async (linkName, to, destination) => {
+    const link = join(project, linkName);
+    await symlink(to, link);
+    await setup({ dryRun: true });
+    expect(existsSync(join(project, destination))).toBe(false);
+    await setup();
+    expect(await readlink(link)).toBe(to);
+    expect(await readFile(link, 'utf8')).toContain('setup-ai:tests');
+    expect(await readFile(link, 'utf8')).not.toContain('@AGENTS.md');
+  });
+
+  it('refuses an unsafe root path before any project-only writes', async () => {
+    const outside = join(home, 'outside.md');
+    await writeFile(outside, 'outside');
+    await symlink(outside, join(project, 'CLAUDE.md'));
+    for (const dryRun of [true, false]) {
+      await expect(
+        setup({
+          dryRun,
+          agents: ['claude', 'omp'],
+          projectItems: ['code-index', 'web-search-rule'],
+        }),
+      ).rejects.toThrow(/CLAUDE\.md/);
+    }
+    expect(await readdir(project)).toEqual(['CLAUDE.md']);
+    expect(await readFile(outside, 'utf8')).toBe('outside');
+  });
+
+  it('continues with global installs when a root document cannot be used in mixed scope', async () => {
+    await mkdir(join(project, 'AGENTS.md'));
+    const planned = await setup({
+      scope: 'global-and-project',
+      globalItems: ['comments'],
+    });
+    expect(planned.map(({ target }) => target.scope)).toEqual(['global']);
+    expect(await readFile(join(home, '.codex', 'AGENTS.md'), 'utf8')).toContain(
+      'setup-ai:comments',
+    );
+    expect(await readdir(project)).toEqual(['AGENTS.md']);
+    expect(p.log.info).toHaveBeenCalledWith(expect.stringContaining('Skipping shared project'));
   });
 });
