@@ -158,10 +158,10 @@ function saveJsonAnswer(path: string, value: unknown): Promise<void> {
 
 type AnswerFiles = ReturnType<typeof answerFiles>;
 
-/** The catalog fragment the plan installs for this CLAUDE.md section, if any. */
+/** The catalog fragment the plan installs globally for this CLAUDE.md section, if any. */
 function plannedFragment(planned: readonly PlannedItem[], id: string): string | undefined {
-  for (const { item } of planned) {
-    if (item.kind !== 'files') continue;
+  for (const { item, target } of planned) {
+    if (item.kind !== 'files' || target.scope !== 'global') continue;
     const fragment = item.claudeMd?.find((source) => sectionId(source) === id);
     if (typeof fragment === 'string') return fragment;
   }
@@ -236,7 +236,10 @@ async function withAnswers(
   return [...withSections(planned, sections), ...extra];
 }
 
-/** Each planned rule with the user's own text in place of the catalog fragment with the same id. */
+/**
+ * Each globally planned rule with the user's own text in place of the catalog fragment with the
+ * same id. Project targets keep the catalog text: a project's CLAUDE.md is committed and shared.
+ */
 function withSections(
   planned: readonly PlannedItem[],
   sections: readonly { id: string; text: string }[],
@@ -248,7 +251,7 @@ function withSections(
   const replaced = new Map<Item, Item>();
   return planned.map((entry) => {
     const { item } = entry;
-    if (item.kind !== 'files' || !item.claudeMd) return entry;
+    if (item.kind !== 'files' || !item.claudeMd || entry.target.scope !== 'global') return entry;
     let next = replaced.get(item);
     if (!next) {
       next = { ...item, claudeMd: item.claudeMd.map(replace) };

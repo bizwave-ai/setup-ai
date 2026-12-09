@@ -73,8 +73,8 @@ Use `--interview` to rewrite an existing section in an interactive install.
 
 ### Rules that ask about you
 
-Three rules ask questions after you pick items, each only when the rule is in the plan
-and its answers are not saved yet:
+Three rules ask questions after you pick items, each only when the rule is planned
+globally and its answers are not saved yet:
 
 - **Running evals** (`evals.md`): Claude interviews you about where evals run, which
   credentials they use (separate accounts, OAuth or API tokens, a 1Password item ID) and
@@ -90,8 +90,8 @@ and its answers are not saved yet:
   `OP_SERVICE_ACCOUNT_TOKEN_<NAME>`; the CLI never sees it. The protect-secrets hook
   treats these commands like `op`. Project-only setup skips the commands.
 
-The answers sit beside `personal.md` and replace the rule's default text wherever the
-rule is installed. Saved answers are reused without asking. Keep the files with your
+The answers sit beside `personal.md` and replace the rule's default text in global
+installs. A project install keeps the default text, since the team shares that `CLAUDE.md`. Saved answers are reused without asking. Keep the files with your
 profile, and a new machine skips the questions.
 
 ### Embedding model

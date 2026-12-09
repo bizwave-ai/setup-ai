@@ -69,7 +69,8 @@ for working on this repo.
   `--json-schema` for each turn, continued with `--resume`. `evals.md` comes from the same
   loop with `payload/setup-ai/evals-interview.md`, `languages.json` and `1password.json`
   from clack prompts. Each of the three replaces the catalog fragment with the same id,
-  and is asked for and installed only while that rule is selected. Every saved answer is reused without asking;
+  and is asked for and installed only while that rule is planned globally; project targets
+  keep the catalog fragment, since their `CLAUDE.md` is shared. Every saved answer is reused without asking;
   `--interview [topics]` asks again.
 - 1Password service-account commands go to `~/.config/setup-ai/op-functions.sh`, sourced
   from a marked block in `~/.zshrc`, or for bash in `~/.bashrc` (`~/.bash_profile` on

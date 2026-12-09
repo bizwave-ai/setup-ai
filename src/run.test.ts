@@ -352,6 +352,7 @@ describe('run with saved answers', () => {
       interactive: false,
       dryRun: true,
       only: ['engineering-rules'],
+      global: ['engineering-rules'],
       rules: ['language', 'evals'],
       answersDir: dir,
       projectDir: '/proj',
@@ -364,6 +365,24 @@ describe('run with saved answers', () => {
     expect(typeof language === 'object' && language.text).toContain(
       '| Conversation with me | Polish |',
     );
+  });
+
+  it('keeps the catalog rules in a project install, whose CLAUDE.md the team shares', async () => {
+    await writeFile(join(dir, 'evals.md'), '## Running evals\n\n- Run evals on acme\n');
+
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['engineering-rules'],
+      rules: ['evals'],
+      answersDir: dir,
+      projectDir: '/proj',
+      env,
+    });
+
+    const rules = planned.filter(({ item }) => item.id === 'engineering-rules');
+    expect(rules.map(({ target }) => target.scope)).toEqual(['project']);
+    expect(sectionsOf(planned, 'engineering-rules')).toEqual(['claude-md/evals.md']);
   });
 
   it('adds the 1Password commands to the rule and to the shell when the rule is selected', async () => {
