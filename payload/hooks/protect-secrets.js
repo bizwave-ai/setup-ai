@@ -232,11 +232,11 @@ function checkFilePath(filePath, safetyLevel = SAFETY_LEVEL) {
 // ripgrep searches a hidden directory it is pointed at, so a Grep rooted in one reads the keys inside.
 const SECRET_DIRS = {
   level: 'critical', id: 'secret-dir',
-  regex: /(?:^|\/)(?:\.ssh|\.aws|\.kube|\.config\/gcloud|\.azure|\.docker)\/?$/,
+  regex: /(?:^|\/)(?:\.ssh|\.aws|\.kube|\.config\/gcloud|\.azure|\.docker)(?:\/|$)/,
   reason: 'Directory holds credentials',
 };
 
-function checkGrepPath(searchPath, safetyLevel) {
+function checkSearchTarget(searchPath, safetyLevel) {
   if (searchPath && SECRET_DIRS.regex.test(searchPath)) return { blocked: true, pattern: SECRET_DIRS };
   return checkFilePath(searchPath, safetyLevel);
 }
@@ -246,7 +246,7 @@ function checkGrepPath(searchPath, safetyLevel) {
 function checkGrepGlob(glob, safetyLevel) {
   if (!glob || glob.startsWith('!')) return { blocked: false, pattern: null };
   for (const alternative of expandBraces(glob)) {
-    const result = checkFilePath(alternative.replace(/\*\*\/|\*/g, ''), safetyLevel);
+    const result = checkSearchTarget(alternative.replace(/\*\*\/|\*/g, ''), safetyLevel);
     if (result.blocked) return result;
   }
   return { blocked: false, pattern: null };
@@ -285,7 +285,7 @@ function check(toolName, toolInput, safetyLevel = SAFETY_LEVEL) {
     return checkBashCommand(toolInput?.command, safetyLevel);
   }
   if (toolName === 'Grep') {
-    const byPath = checkGrepPath(toolInput?.path, safetyLevel);
+    const byPath = checkSearchTarget(toolInput?.path, safetyLevel);
     if (byPath.blocked) return byPath;
     return checkGrepGlob(toolInput?.glob, safetyLevel);
   }

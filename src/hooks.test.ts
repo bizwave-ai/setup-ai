@@ -149,6 +149,8 @@ describe('protect-secrets', () => {
     { pattern: 'KEY', glob: '{.env,.envrc}' },
     { pattern: 'PRIVATE', path: '/home/u/.ssh' },
     { pattern: 'aws_secret', path: '/home/u/.aws/' },
+    { pattern: 'PRIVATE', path: '/home/u/.ssh/keys' },
+    { pattern: 'PRIVATE', glob: '.ssh/**' },
   ])('blocks a Grep search through secret files: %o', (input) => {
     expect(checkTool('Grep', input).blocked).toBe(true);
   });
