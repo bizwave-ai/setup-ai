@@ -16,8 +16,7 @@ are committed, so the record of what was planned and built travels with the code
   under that spec. Run state written beside them stays in the spec's directory too.
 - Git-ignore a spec's working state, such as its session folder (`*.session/`); commit the
   spec, its reports and its tasks.
-- Save plans to `.ai/plans/<slug>.md`, named for what they deliver. For plan mode, set
-  `plansDirectory` to `.ai/plans` in the project's `.claude/settings.json`.
+- Save plans to `.ai/plans/<slug>.md`, named for what they deliver.
 - Write each step of a plan as a checkbox, `- [ ]`. Tick a step, `- [x]`, in the same turn
   its change lands, and add a one-line reason beside any step you skipped or changed, so the
   file holds the plan's progress across sessions and compactions.
