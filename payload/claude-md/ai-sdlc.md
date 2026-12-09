@@ -1,7 +1,8 @@
 ## AI SDLC
 
-Every task runs these phases in order, each through its plugin skill. A phase is done
-when its skill finishes and its findings are dealt with; only then start the next.
+Every task beyond a trivial fix runs these phases in order, each through its plugin
+skill. A phase is done when its skill finishes and its findings are dealt with; only then
+start the next.
 
 1. **Plan.** A large task, one that spans more than one pull request or repository or
    leaves design decisions open, gets a spec from `fd3:build-spec`. Any other task is
