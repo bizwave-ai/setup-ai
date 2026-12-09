@@ -292,7 +292,14 @@ async function withModelSettings(
   const entry = planned.find(
     ({ item, target }) => item.id === MODELS_ITEM && target.scope === 'global',
   );
-  if (entry?.item.kind !== 'files') return planned;
+  if (entry?.item.kind !== 'files') {
+    if (options.models) {
+      p.log.warn(
+        `--model, --subagent-model and --effort set the ${MODELS_ITEM} item, which is not planned; add --only claude-settings.`,
+      );
+    }
+    return planned;
+  }
   const answers = await modelAnswers(options, path);
   const settings = answers && modelSettings(answers);
   if (!settings || Object.keys(settings).length === 0) return planned;
@@ -331,7 +338,13 @@ function withModelFlags(saved: ModelAnswers, flags: ModelFlags): ModelAnswers {
   };
   const { effort } = flags;
   if (!effort) return chosen;
-  const flagged = Object.fromEntries(modelsInUse(chosen).map((alias) => [alias, effort]));
+  const models = modelsInUse(chosen);
+  if (models.length === 0) {
+    p.log.warn(
+      '--effort applies to the main and subagent models; choose one with --model or --subagent-model.',
+    );
+  }
+  const flagged = Object.fromEntries(models.map((alias) => [alias, effort]));
   return { ...chosen, effort: { ...chosen.effort, ...flagged } };
 }
 
