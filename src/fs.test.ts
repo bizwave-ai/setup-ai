@@ -1,5 +1,14 @@
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,7 +17,8 @@ import { BACKUP_SUFFIX, removeInstallBackups, writeFileAtomic } from './fs.ts';
 let root: string;
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'setup-ai-fs-'));
+  // writeFileAtomic tracks backups by real path, and macOS links tmpdir() to /private/var.
+  root = await realpath(await mkdtemp(join(tmpdir(), 'setup-ai-fs-')));
 });
 
 afterEach(async () => {
