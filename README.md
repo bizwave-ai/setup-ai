@@ -128,20 +128,20 @@ every item succeeded; a run that fails or is interrupted leaves them for recover
 Each question has a flag. With `--yes`, or when output is not a terminal, the CLI never
 prompts.
 
-| Flag                    | Effect                                                                                          |
-| ----------------------- | ----------------------------------------------------------------------------------------------- |
-| `--agents <ids>`        | `claude`, `codex`, `omp`, comma-separated. Defaults to detected agents.                         |
-| `--scope <scope>`       | `project` or `global-and-project` (default).                                                    |
-| `--global-items <ids>`  | Replace the global selection. Use `''` for none.                                                |
-| `--project-items <ids>` | Replace the project selection. Use `''` for none (global-only setup).                           |
-| `--only <categories>`   | Derive defaults from these comma-separated categories.                                          |
-| `--rules <ids>`         | Narrow grouped rules, for example `comments,plan-first`. Use `''` for none.                     |
-| `--global <categories>` | Derive global defaults from these categories. `--global ''` does not disable global-only items. |
-| `--instances <names>`   | Filter global config dirs, for example `default,work`.                                          |
+| Flag                    | Effect                                                                                               |
+| ----------------------- | ---------------------------------------------------------------------------------------------------- |
+| `--agents <ids>`        | `claude`, `codex`, `omp`, comma-separated. Defaults to detected agents.                              |
+| `--scope <scope>`       | `project` or `global-and-project` (default).                                                         |
+| `--global-items <ids>`  | Replace the global selection. Use `''` for none.                                                     |
+| `--project-items <ids>` | Replace the project selection. Use `''` for none (global-only setup).                                |
+| `--only <categories>`   | Derive defaults from these comma-separated categories.                                               |
+| `--rules <ids>`         | Narrow grouped rules, for example `comments,plan-first`. Use `''` for none.                          |
+| `--global <categories>` | Derive global defaults from these categories. `--global ''` does not disable global-only items.      |
+| `--instances <names>`   | Filter global config dirs, for example `default,work`.                                               |
 | `--interview [topics]`  | Ask again in an interactive install: `personal`, `evals`, `language`, `1password`; all when omitted. |
-| `--embedding <model>`   | Set the global `zg` model. Quiet mode otherwise recommends a multilingual model.                |
-| `--dry-run`             | Show the plan without writing.                                                                  |
-| `--yes`                 | Run without prompts.                                                                            |
+| `--embedding <model>`   | Set the global `zg` model. Quiet mode otherwise recommends a multilingual model.                     |
+| `--dry-run`             | Show the plan without writing.                                                                       |
+| `--yes`                 | Run without prompts.                                                                                 |
 
 Use `--help` for item IDs. For example, `--yes --agents codex --scope project
 --project-items tests` installs only the project testing instructions. One item ID
