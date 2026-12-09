@@ -7,8 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 An interactive CLI that sets up the harness of AI coding agents: it installs hooks, rules,
 skills, settings and MCP config. Targets: Claude Code (`~/.claude`, `.claude/`, and
 multiple config dirs through `CLAUDE_CONFIG_DIR` and ccs instances), Codex (`~/.codex` or
-`$CODEX_HOME`) and oh-my-pi (`~/.omp/agent` or `$PI_CODING_AGENT_DIR`), the last two
-globally only.
+`$CODEX_HOME`) and oh-my-pi (`~/.omp/agent` or `$PI_CODING_AGENT_DIR`). Codex and oh-my-pi
+support shared instructions and scoped engineering rules in projects.
 
 Files in `payload/` are **content the CLI installs** into a user's harness, not instructions
 for working on this repo.
@@ -84,6 +84,10 @@ for working on this repo.
   default global selection, preselected in the prompt, and never overrides a flag, a profile
   or an unchecked box. Installation is additive: nothing uninstalls or migrates what an
   earlier run left in a project.
+- Shared project instructions go to root `AGENTS.md` with a managed `@AGENTS.md` import
+  in root `CLAUDE.md`. Keep existing imports and direct links between the two files.
+  Store shared scoped rules under `.agents/rules/` and index them in `AGENTS.md`.
+  Claude-only projects use `.claude/`.
 - Items reach Codex and oh-my-pi only when their `agents` names them; the plan lists what
   each agent skips. oh-my-pi installs Claude-format marketplace plugins, but the catalog's
   plugins rely on tools it lacks, so only profile plugins go there. Their `CLAUDE.md` sections

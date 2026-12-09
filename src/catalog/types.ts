@@ -15,7 +15,7 @@ export type CategoryId =
   | 'conveniences'
   | 'output-style'
   | 'event-logger'
-  /** Items from the user's --config profile; always installed, never offered as a choice. */
+  /** User-provided items eligible for global setup. */
   | 'personal';
 
 export interface Category {
@@ -60,11 +60,11 @@ interface ItemBase {
   id: string;
   category: CategoryId;
   label: string;
-  /** Scopes the item can be installed in; the first one is used when the chosen scope is missing. */
+  /** Scopes that support installing this item. */
   scopes: readonly Scope[];
   /** Operating systems the item works on; all when omitted. */
   platforms?: readonly NodeJS.Platform[];
-  /** Agents the item is set up for globally; Claude only when omitted. Project items go to `.claude/`. */
+  /** Supported agents for global setup and portable project instructions; defaults to Claude. */
   agents?: readonly Agent[];
 }
 

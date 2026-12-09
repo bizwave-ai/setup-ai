@@ -18,22 +18,37 @@ You need Node 22.18 or newer and pnpm.
 pnpm dlx @bizwave/setup-ai
 ```
 
-Run it from the project you want to set up. Items you do not install globally go to
-that project's `.claude/`.
+Run it from the project you want to set up.
 
 ## What it asks
 
-### 1. What to set up
+### Agents, scope and items
 
-Pick categories, then choose individual rules and plugins within Engineering & planning
-and Context & tool use. Context & tool use, Output style and Event logger start unchecked.
+Choose Claude Code, Codex or oh-my-pi, then choose **This project only** or
+**Global settings and this project**. Mixed scope lets you refine the Claude global
+config dirs when several are available, then pick global items and project items
+separately. Either list can be empty. An item checked globally is not offered again
+for this project; previously installed files are left alone.
+
+Project-only setup writes only inside the project. Claude plugins are declared in
+`.claude/settings.json`; Claude handles activation after workspace trust. Other
+project hooks, plugins and styles are Claude-only.
+
+Claude-only projects keep instructions in `.claude/CLAUDE.md`. With Codex or
+oh-my-pi, shared instructions go into `AGENTS.md` and root `CLAUDE.md` imports them.
+Setup keeps existing imports and direct symlinks between those files. If either root
+path cannot be used, project-only setup stops before writing. Mixed setup skips the
+shared instructions and continues with the remaining items.
+
+Scoped rules go to `.agents/rules/`, with an index in `AGENTS.md`. Claude also gets
+native `.claude/rules/` copies when selected.
 
 | Category                | You get                                                                                                               | Keep in mind                                                                                                                                                                         |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Engineering & planning  | Engineering rules, the plan-first rule, Plannotator, and `wt` with its worktree rule                                  | Plannotator is Claude Code only. Codex and oh-my-pi get global instructions in `AGENTS.md` and scoped rules in `~/.agents/rules`. Codex reads those rules via its `AGENTS.md` index. |
 | Context & tool use      | Context-saving and after-compaction rules, fast-jev-compaction, and tool-call hygiene                                 | Claude Code only. Tool-call hygiene can go into a project (global recommended); the other choices are global only.                                                                   |
 | Engineering plugins     | fd3, code-review, dev-kit, pr-proof, tester, code-story and anti-slop from `grixu/cc-toolkit`                         | Claude Code only.                                                                                                                                                                    |
-| Code search (zvec-grep) | The `zg` CLI, installed with `pnpm add -g`, and the code-index plugin                                                 | Index each repo later with `/code-index:setup`. Choosing this adds step 5.                                                                                                           |
+| Code search (zvec-grep) | The `zg` CLI and the code-index plugin                                                                                | Index each repo later with `/code-index:setup`. Setup asks about the model only when installing `zg` globally.                                                                       |
 | MCP servers             | context7, firecrawl, and a rule to search the web with firecrawl                                                      | Set `$FIRECRAWL_API_KEY` before you run the CLI, or firecrawl fails to install. context7 works without `$CONTEXT7_API_KEY`, at a lower rate limit.                                   |
 | Skills                  | writing-for-agents, retro, teach, wait-what, humanizer, agent-browser, fireworks-tech-graph and three Obsidian skills | Always global, for every agent. Sets up the Agent Browser CLI and Chromium; on Linux, missing system libraries may require sudo.                                                     |
 | Security hooks          | Hooks that block dangerous commands and protect secrets, and a 1Password rule                                         | The hooks run before every Bash, Read, Edit and Write. Codex runs them only after you trust them in `/hooks`.                                                                        |
@@ -41,69 +56,45 @@ and Context & tool use. Context & tool use, Output style and Event logger start 
 | Output style            | The attention-kind output style                                                                                       | Recommended global. Claude Code only. Installing it copies the file; Claude Code keeps its current style until you select it.                                                        |
 | Event logger            | A hook event logger                                                                                                   | Recommended global. It records every hook event; leave it out unless you debug hooks.                                                                                                |
 
-**Git worktrees (wt)** is selected by default on Linux and macOS. The command goes in
-`~/.local/bin` even when its rule is project-scoped. To invoke it as `wt`, put
-`~/.local/bin` on `PATH`; setup does not change your shell settings.
+**Git worktrees (wt)** is selected by default on Linux and macOS in mixed scope.
+It is unavailable in project-only setup because the command goes in `~/.local/bin`.
+Put that directory on `PATH` to invoke `wt`; setup does not change your shell settings.
 New branches start from the default branch on `origin`; set `WT_BASE` to override it.
 Use `WT_INSTALL=1 wt <name> [branch-name]` to install dependencies on a trusted branch
 with a `package.json`. By default, creating a worktree does not run `pnpm install`.
 
-### 2. What goes global
+### Your personal instructions
 
-The CLI lists the categories where you have a choice. Context saving and Skills are always
-global, so they are not listed; of MCP servers, only the web-search rule has a choice. Tool
-call hygiene, Output style and Event logger start selected, because they work the same in
-every project; the rest starts unselected.
+The global picker offers your existing `personal.md`, kept beside the profile or in
+`~/.config/setup-ai/`. Uncheck it to leave it out. If the file is missing, check the
+personal section to start an interview after confirming installation. The interview
+needs a signed-in `claude` CLI and does not run in quiet mode or on a dry run.
+Use `--interview` to rewrite an existing section in an interactive install.
 
-- **Global** items go to `~/.claude` and every other config dir from step 3, and apply
-  to all your projects.
-- **Project** items go to `./.claude`. You can commit them for your team, but only
-  Claude Code reads them; Codex and oh-my-pi get global items only.
+### Rules that ask about you
 
-An item that supports one scope goes there whatever you pick. The plan marks it with
-"the only scope it supports".
+Three rules ask questions after you pick items, each only when the rule is in the plan
+and its answers are not saved yet:
 
-### 3. Which config dirs
+- **Running evals** (`evals.md`): Claude interviews you about where evals run, which
+  credentials they use (separate accounts, OAuth or API tokens, a 1Password item ID) and
+  the usage caps to respect, then writes the rules for you to review. The interview
+  needs a signed-in `claude` CLI.
+- **Language** (`languages.json`): list the languages you work in, separated by commas
+  (`Polish, English`, `polski`, `pl`), then pick one for the conversation, commits, PRs,
+  code, docs and generated pages.
+- **1Password** (`1password.json`): your accounts, and service-account tokens for agents.
+  For each token you name a command, such as `opa`, and the CLI writes it to
+  `~/.config/setup-ai/op-functions.sh` and sources that file from `~/.zshrc`, or for
+  bash from `~/.bashrc` (`~/.bash_profile` on macOS). You export the token yourself as
+  `OP_SERVICE_ACCOUNT_TOKEN_<NAME>`; the CLI never sees it. The protect-secrets hook
+  treats these commands like `op`. Project-only setup skips the commands.
 
-The CLI asks this when you install something globally and it finds more than one config
-dir: `~/.claude` (or `$CLAUDE_CONFIG_DIR`), each `~/.ccs/instances/*`, `~/.codex` and
-`~/.omp/agent`. All start selected.
+The answers sit beside `personal.md` and replace the rule's default text wherever the
+rule is installed. Saved answers are reused without asking. Keep the files with your
+profile, and a new machine skips the questions.
 
-If you leave out a ccs instance, it gets no plugins or MCP servers. Files that instances
-share through symlinks still go once to the shared dir. If you leave out `codex` or
-`omp`, that agent gets nothing.
-
-### 4. Your personal CLAUDE.md section
-
-If you have no `personal.md` yet, the CLI offers to write one with Claude. Claude asks
-a few questions about you and shows the section it wrote. You can save it, ask for
-changes, or skip it. The interview needs a signed-in `claude` CLI.
-
-The CLI then asks about three more rules, each only while its answers are not saved:
-
-- **Running evals** (`evals.md`), when the Running evals rule is selected: Claude
-  interviews you about where evals run, which credentials they use (separate accounts,
-  OAuth or API tokens, a 1Password item ID) and the usage caps to respect, then writes
-  the rules for you to review. They replace the default Running evals rule.
-- **Language** (`languages.json`), when the Language rule is selected: list the
-  languages you work in, separated by commas (`Polish, English`, `polski`, `pl`), then
-  pick one for the conversation, commits, PRs, code, docs and generated pages. The
-  table replaces the default Language rule.
-- **1Password** (`1password.json`), when the 1Password rule is selected: your accounts,
-  and service-account tokens for agents. For each token you name a command, such as
-  `opa`, and the CLI writes it to `~/.config/setup-ai/op-functions.sh` and sources that
-  file from `~/.zshrc`, or for bash from `~/.bashrc` (`~/.bash_profile` on macOS). You
-  export the token yourself as `OP_SERVICE_ACCOUNT_TOKEN_<NAME>`; the CLI never sees it.
-  The protect-secrets hook treats these commands like `op`.
-
-The CLI keeps the answers next to your `--config` profile, or in `~/.config/setup-ai/`
-without one, and reuses every saved file without asking. `personal.md` goes to your
-global `CLAUDE.md` and `AGENTS.md`; the evals, language and 1Password answers replace
-their rule's text wherever that rule is installed. Pass `--interview` to ask everything
-again, or `--interview evals,language` for some topics. Keep the files with your profile,
-and a new machine skips the questions.
-
-### 5. Embedding model
+### Embedding model
 
 The CLI asks whether your repos hold non-English text, then recommends a model for your
 machine:
@@ -118,7 +109,7 @@ machine:
 Your pick becomes the default `zg` model on this machine. It sets the search quality and
 indexing time for every repo.
 
-### 6. Plan and install
+### Plan and install
 
 The CLI shows the plan. For each item it lists the target (`global: default`,
 `global: work`, `project`) and each change, such as
@@ -137,27 +128,30 @@ every item succeeded; a run that fails or is interrupted leaves them for recover
 Each question has a flag. With `--yes`, or when output is not a terminal, the CLI never
 prompts.
 
-| Flag                    | Replaces                                                                                       |
-| ----------------------- | ---------------------------------------------------------------------------------------------- |
-| `--only <categories>`   | Step 1. Comma-separated, for example `engineering-rules,skills`.                               |
-| `--rules <ids>`         | Narrow the two groups in step 1, for example `comments,plan-first`. `--rules ''` selects none. |
-| `--global <categories>` | Step 2. `--global ''` opts out of the recommendations; global-only items stay global.          |
-| `--instances <names>`   | Step 3, for example `default,work`                                                             |
-| `--interview [topics]`  | Asks step 4 again: `personal`, `evals`, `language`, `1password`; all when omitted              |
-| `--embedding <model>`   | Step 5                                                                                         |
-| `--dry-run`             | Shows the plan and writes nothing                                                              |
-| `--yes`                 | Accepts the defaults                                                                           |
+| Flag                    | Effect                                                                                          |
+| ----------------------- | ----------------------------------------------------------------------------------------------- |
+| `--agents <ids>`        | `claude`, `codex`, `omp`, comma-separated. Defaults to detected agents.                         |
+| `--scope <scope>`       | `project` or `global-and-project` (default).                                                    |
+| `--global-items <ids>`  | Replace the global selection. Use `''` for none.                                                |
+| `--project-items <ids>` | Replace the project selection. Use `''` for none (global-only setup).                           |
+| `--only <categories>`   | Derive defaults from these comma-separated categories.                                          |
+| `--rules <ids>`         | Narrow grouped rules, for example `comments,plan-first`. Use `''` for none.                     |
+| `--global <categories>` | Derive global defaults from these categories. `--global ''` does not disable global-only items. |
+| `--instances <names>`   | Filter global config dirs, for example `default,work`.                                          |
+| `--interview [topics]`  | Ask again in an interactive install: `personal`, `evals`, `language`, `1password`; all when omitted. |
+| `--embedding <model>`   | Set the global `zg` model. Quiet mode otherwise recommends a multilingual model.                |
+| `--dry-run`             | Show the plan without writing.                                                                  |
+| `--yes`                 | Run without prompts.                                                                            |
 
-The defaults are every category that is not opt-in, the three global recommendations,
-every config dir and no interview. A `--yes` run therefore installs every default item
-that supports the project scope into the current directory. When you add Tool call
-hygiene, Output style or Event logger with `--only`, they go global unless you pass
-`--global`. Without `--embedding`, it assumes non-English text when it recommends a
-model.
+Use `--help` for item IDs. For example, `--yes --agents codex --scope project
+--project-items tests` installs only the project testing instructions. One item ID
+cannot go in both exact lists. Without exact lists, non-opt-in categories and their
+recommended placements supply the defaults.
 
 The CLI refuses project items in your home directory, where `./.claude` is your global
 config and their hook paths would break in every other project. Run it from a project,
-or send those categories global with `--global`; the error names them.
+or, in the default scope without `--project-items`, send those categories global with
+`--global`; the error names them.
 
 Category ids: `engineering-rules`, `engineering-plugins`, `process-flow`,
 `context-saving`, `tool-call-hygiene`, `code-search`, `mcp-servers`, `skills`,
@@ -169,17 +163,20 @@ from disabled categories do not enable them, and `--rules` does not filter other
 
 ## Keep your choices in a profile
 
-Pass `--config profile.json` to reuse your answers and to add your own MCP servers,
-skills and plugins. Flags override the profile; `--global ''` and `--rules ''` clear their
-respective profile lists. Omit `"rules"` to install all rules in the chosen categories.
+Pass `--config profile.json` to reuse your choices and add your own MCP servers,
+skills and plugins. Flags override profile fields individually. Use `agents`, `scope`,
+`globalItems` and `projectItems` for exact choices. Use `only`, `rules` and `global`
+to change the defaults for an omitted list; an empty exact list selects none.
+To use `--scope project` with a profile that selects `globalItems`, also pass
+`--global-items ''`.
 
 ```json
 {
-  "only": ["engineering-rules", "skills", "mcp-servers"],
-  "rules": ["comments", "tests", "git-worktrees"],
-  "global": ["engineering-rules"],
-  "instances": ["default", "work"],
-  "embedding": "local/embeddinggemma-300m",
+  "agents": ["claude", "codex"],
+  "scope": "global-and-project",
+  "globalItems": ["context7", "comments", "mcp-my-server", "skill-my-skill"],
+  "projectItems": ["tests", "web-search-rule"],
+  "instances": ["default", "work", "codex"],
   "mcpServers": [
     {
       "name": "my-server",
@@ -194,8 +191,9 @@ respective profile lists. Omit `"rules"` to install all rules in the chosen cate
 }
 ```
 
-Your own items always install globally. Each goes to every agent that supports its kind;
-add `"agents": ["claude"]` to limit it. Plugins go to Claude Code and oh-my-pi, never
+Your own items are eligible only for global installation. Each goes to every selected
+agent that supports its kind; add `"agents": ["claude"]` to an entry to limit it.
+Plugins go to Claude Code and oh-my-pi, never
 Codex. Header values come from the named environment variables at install time, so the
 profile never holds a key.
 

@@ -119,6 +119,49 @@ describe('parseProfile', () => {
     expect(() => parseProfile('{"only":["nope"]}', path)).toThrow(`${path}: unknown only nope`);
   });
 
+  it('keeps exact selections and recognizes profile item IDs', () => {
+    const profile = parseProfile(
+      JSON.stringify({
+        agents: ['omp'],
+        scope: 'global-and-project',
+        globalItems: ['mcp-custom'],
+        projectItems: [],
+        mcpServers: [{ name: 'custom', url: 'https://example.com' }],
+      }),
+      path,
+    );
+    expect(profile).toMatchObject({
+      agents: ['omp'],
+      scope: 'global-and-project',
+      globalItems: ['mcp-custom'],
+      projectItems: [],
+    });
+    expect(
+      resolveItems({ ...profile, categories: [], global: [], personal: profile.items }, '/proj', {
+        HOME: '/no-home',
+      }).map(({ item, target }) => [item.id, target.agent]),
+    ).toEqual([['mcp-custom', 'omp']]);
+  });
+
+  it.each([
+    [{ agents: [] }, 'at least one agent'],
+    [{ scope: 'local' }, 'unknown scope'],
+    [{ projectItems: ['unknown'] }, 'unknown item ID: unknown'],
+    [{ projectItems: ['tests'], globalItems: ['tests'] }, 'both globalItems and projectItems'],
+    [{ scope: 'project', globalItems: ['context7'] }, 'globalItems must be empty'],
+    [
+      {
+        skills: [
+          { name: 'same', source: 'a/b' },
+          { name: 'same', source: 'c/d' },
+        ],
+      },
+      'duplicate item ID: skill-same',
+    ],
+  ])('rejects invalid exact selections (%j)', (data, error) => {
+    expect(() => parseProfile(JSON.stringify(data), path)).toThrow(error);
+  });
+
   it('keeps an omitted rule filter distinct from an explicitly empty one', () => {
     expect(parseProfile('{}', path).rules).toBeUndefined();
     expect(parseProfile('{"rules":[]}', path).rules).toEqual([]);

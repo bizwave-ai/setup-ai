@@ -11,8 +11,9 @@ import {
   askOnePassword,
   type InterviewTopic,
 } from './answers.ts';
-import { ALL_AGENTS, CATEGORIES, RULE_CHOICES, RULE_GROUPS } from './catalog/catalog.ts';
-import type { CategoryId, FilesItem, Item } from './catalog/types.ts';
+import { ALL_AGENTS, CATEGORIES } from './catalog/catalog.ts';
+import type { Agent, CategoryId, ClaudeMdSource, FilesItem, Item, Scope } from './catalog/types.ts';
+import { sectionId, updateClaudeMd } from './claude-md.ts';
 import {
   detectMachine,
   EMBEDDING_MODELS,
@@ -24,24 +25,34 @@ import {
 } from './embedding.ts';
 import { removeInstallBackups, writeFileAtomic } from './fs.ts';
 import { installItem, planItem } from './installers/index.ts';
-import { describeChange } from './installers/types.ts';
+import { STRICT_PROJECT_PLUGIN_HINT } from './installers/plugin.ts';
+import { type Change, describeChange } from './installers/types.ts';
 import { claudeInterviewer, type Interviewer, type InterviewUi, interview } from './interview.ts';
 import { languageSection, parseLanguageAnswers } from './languages.ts';
 import { onePasswordSection, opFunctionsItem, parseOnePasswordAnswers } from './one-password.ts';
+import { assertProjectWrites } from './project-boundary.ts';
+import { PROJECT_IMPORT_SECTION, sharedProjectLayout } from './project-instructions.ts';
 import {
-  chosenConfigDirs,
-  itemsNotFor,
+  AGENT_LABELS,
+  consumersOf,
+  PERSONAL_SECTION,
+  PLACEMENT_SCOPES,
+  type PlacementOptions,
+  type PlacementScope,
   type PlannedItem,
-  resolveItems,
+  placementChoices,
   type Selection,
-  scopeChoices,
-  selectedFragment,
-  selectsSection,
-  unsupportedItems,
+  selectedAgents,
+  validatePlacement,
 } from './selection.ts';
-import { findConfigDirs, isHomeDir, PAYLOAD_DIR, type Target } from './target.ts';
+import { type ConfigDir, globalTarget, isHomeDir, PAYLOAD_DIR, type Target } from './target.ts';
 
-export interface RunOptions {
+const SCOPE_LABELS: Readonly<Record<PlacementScope, string>> = {
+  project: 'This project only',
+  'global-and-project': 'Global settings and this project',
+};
+
+export interface RunOptions extends PlacementOptions {
   interactive: boolean;
   dryRun: boolean;
   only?: readonly CategoryId[];
@@ -91,159 +102,173 @@ const clackUi: InterviewUi = {
   },
 };
 
-/** The sections Claude writes with the user, from a prompt in `payload/setup-ai/`. */
-const CLAUDE_INTERVIEWS = {
-  personal: {
-    id: 'personal-section',
-    label: 'Your personal CLAUDE.md section',
-    question: 'Write a personal CLAUDE.md section with Claude? It asks a few questions about you.',
-    prompt: 'setup-ai/interview.md',
-  },
-  evals: {
-    label: 'Your rules for running evals',
-    question:
-      'Write rules for running evals with Claude? For example separate accounts, which tokens to use, usage caps.',
-    prompt: 'setup-ai/evals-interview.md',
-  },
-} as const;
+async function claudeSection(
+  options: RunOptions,
+  prompt: string,
+  label: string,
+): Promise<string | undefined> {
+  try {
+    return await interview(options.interviewer ?? claudeInterviewer(options.env, prompt), clackUi);
+  } catch (error) {
+    p.log.warn(`Skipped ${label}: ${messageOf(error)}`);
+    return undefined;
+  }
+}
 
-async function offerInterview(
+async function writePersonalSection(
   options: RunOptions,
   path: string,
-  { label, question, prompt }: (typeof CLAUDE_INTERVIEWS)[keyof typeof CLAUDE_INTERVIEWS],
+  backups: Set<string>,
 ): Promise<void> {
-  if (!answered(await p.confirm({ message: question }))) return;
-  let section: string | undefined;
-  try {
-    section = await interview(
-      options.interviewer ?? claudeInterviewer(options.env, prompt),
-      clackUi,
-    );
-  } catch (error) {
-    p.log.warn(`Skipped ${label.toLowerCase()}: ${messageOf(error)}`);
-    return;
-  }
+  if (existsSync(path) && !options.reinterview?.includes('personal')) return;
+  const section = await claudeSection(options, 'setup-ai/interview.md', 'the personal section');
+  if (!section) return;
+  await writeFileAtomic(path, `${section.trim()}\n`, undefined, backups);
+  savedTo(path);
+}
+
+async function writeEvalsRules(options: RunOptions, path: string): Promise<void> {
+  const wanted = answered(
+    await p.confirm({
+      message:
+        'Write rules for running evals with Claude? For example separate accounts, which tokens to use, usage caps.',
+    }),
+  );
+  if (!wanted) return;
+  const section = await claudeSection(
+    options,
+    'setup-ai/evals-interview.md',
+    'your rules for running evals',
+  );
   if (section) await saveAnswer(path, `${section.trim()}\n`);
 }
 
 async function saveAnswer(path: string, content: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, content);
-  p.log.success(`Saved to ${path}; keep it next to your profile to reuse it on other machines.`);
+  savedTo(path);
 }
+
+const savedTo = (path: string) =>
+  p.log.success(`Saved to ${path}; keep it next to your profile to reuse it on other machines.`);
 
 function saveJsonAnswer(path: string, value: unknown): Promise<void> {
   return saveAnswer(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-function sectionItem(id: string, label: string, path: string): FilesItem {
-  return {
-    kind: 'files',
-    id,
-    category: 'personal',
-    label,
-    scopes: ['global'],
-    agents: ALL_AGENTS,
-    files: [],
-    claudeMd: [path],
-  };
+type AnswerFiles = ReturnType<typeof answerFiles>;
+
+/** The catalog fragment the plan installs for this CLAUDE.md section, if any. */
+function plannedFragment(planned: readonly PlannedItem[], id: string): string | undefined {
+  for (const { item } of planned) {
+    if (item.kind !== 'files') continue;
+    const fragment = item.claudeMd?.find((source) => sectionId(source) === id);
+    if (typeof fragment === 'string') return fragment;
+  }
+  return undefined;
 }
 
 /**
- * Asks for the answers the selection needs that are missing or asked for again, then adds the
- * saved ones: personal always, evals, language and 1Password only when their rule is selected.
+ * Asks for the answers the planned rules need that are missing or asked for again, then puts the
+ * saved ones in place of those rules' catalog text. Answers for rules outside the plan stay unused.
  */
 async function withAnswers(
-  options: RunOptions,
-  dir: string,
-  selection: Selection,
-  env: NodeJS.ProcessEnv,
-): Promise<Selection> {
-  const files = answerFiles(dir);
-  const wanted: WantedAnswers = {
-    evals: selectsSection(selection, 'evals'),
-    language: selectsSection(selection, 'language'),
-    onePasswordFragment: selectedFragment(selection, '1password'),
-  };
-  await askMissingAnswers(options, files, wanted);
-  return withSavedAnswers(selection, files, wanted, env);
-}
-
-type AnswerFiles = ReturnType<typeof answerFiles>;
-
-interface WantedAnswers {
-  evals: boolean;
-  language: boolean;
-  onePasswordFragment: string | undefined;
-}
-
-async function askMissingAnswers(
+  planned: PlannedItem[],
   options: RunOptions,
   files: AnswerFiles,
-  wanted: WantedAnswers,
-): Promise<void> {
+  configs: readonly ConfigDir[],
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): Promise<PlannedItem[]> {
+  const fragments = {
+    evals: plannedFragment(planned, 'evals'),
+    language: plannedFragment(planned, 'language'),
+    onePassword: plannedFragment(planned, '1password'),
+  };
   const shouldAsk = (topic: InterviewTopic) =>
     options.interactive &&
     !options.dryRun &&
     (!existsSync(files[topic]) || Boolean(options.reinterview?.includes(topic)));
 
-  if (shouldAsk('personal')) {
-    await offerInterview(options, files.personal, CLAUDE_INTERVIEWS.personal);
-  }
-  if (wanted.evals && shouldAsk('evals')) {
-    await offerInterview(options, files.evals, CLAUDE_INTERVIEWS.evals);
-  }
-  if (wanted.language && shouldAsk('language')) {
+  if (fragments.evals && shouldAsk('evals')) await writeEvalsRules(options, files.evals);
+  if (fragments.language && shouldAsk('language')) {
     const languages = await askLanguages();
     if (languages) await saveJsonAnswer(files.language, languages);
   }
-  if (wanted.onePasswordFragment && shouldAsk('1password')) {
+  if (fragments.onePassword && shouldAsk('1password')) {
     const onePassword = await askOnePassword();
     if (onePassword) await saveJsonAnswer(files['1password'], onePassword);
   }
-}
 
-async function withSavedAnswers(
-  selection: Selection,
-  files: AnswerFiles,
-  wanted: WantedAnswers,
-  env: NodeJS.ProcessEnv,
-): Promise<Selection> {
-  const personal = [...(selection.personal ?? [])];
-  const sections = [...(selection.sections ?? [])];
-  if (existsSync(files.personal)) {
-    const { id, label } = CLAUDE_INTERVIEWS.personal;
-    personal.push(sectionItem(id, label, files.personal));
-  }
-  if (wanted.evals && existsSync(files.evals)) {
+  const sections: { id: string; text: string }[] = [];
+  const extra: PlannedItem[] = [];
+  if (fragments.evals && existsSync(files.evals)) {
     sections.push({ id: 'evals', text: (await readFile(files.evals, 'utf8')).trim() });
   }
-  if (wanted.language && existsSync(files.language)) {
+  if (fragments.language && existsSync(files.language)) {
     const raw = await readFile(files.language, 'utf8');
     sections.push({
       id: 'language',
       text: languageSection(parseLanguageAnswers(raw, files.language)),
     });
   }
-  if (wanted.onePasswordFragment && existsSync(files['1password'])) {
-    const saved = await savedOnePassword(files['1password'], wanted.onePasswordFragment, env);
-    sections.push(saved.section);
-    if (saved.functions) personal.push(saved.functions);
+  if (fragments.onePassword && existsSync(files['1password'])) {
+    const path = files['1password'];
+    const answers = parseOnePasswordAnswers(await readFile(path, 'utf8'), path);
+    const base = await readFile(new URL(fragments.onePassword, PAYLOAD_DIR), 'utf8');
+    sections.push({ id: '1password', text: onePasswordSection(base, answers) });
+    const functions = opFunctionsItem(answers, env, platform);
+    const strictProject = planned.some(({ target }) => target.strictProject);
+    if (functions && configs[0] && !strictProject) {
+      extra.push({
+        item: functions,
+        target: globalTarget(configs[0], options.projectDir),
+        forced: false,
+      });
+    } else if (answers.serviceAccounts.length > 0) {
+      p.log.warn(
+        strictProject
+          ? 'A project-only install writes nothing outside the project, so it skips the 1Password commands.'
+          : 'Your shell is neither zsh nor bash, so setup-ai cannot add the 1Password commands; source them yourself.',
+      );
+    }
   }
-  return { ...selection, personal, sections };
+  return [...withSections(planned, sections), ...extra];
 }
 
-/** The 1Password rule with the saved accounts and commands, and the item that installs them. */
-async function savedOnePassword(path: string, fragment: string, env: NodeJS.ProcessEnv) {
-  const answers = parseOnePasswordAnswers(await readFile(path, 'utf8'), path);
-  const base = await readFile(new URL(fragment, PAYLOAD_DIR), 'utf8');
-  const functions = opFunctionsItem(answers, env);
-  if (!functions && answers.serviceAccounts.length > 0) {
-    p.log.warn(
-      'Your shell is neither zsh nor bash, so setup-ai cannot add the 1Password commands; source them yourself.',
-    );
-  }
-  return { section: { id: '1password', text: onePasswordSection(base, answers) }, functions };
+/** Each planned rule with the user's own text in place of the catalog fragment with the same id. */
+function withSections(
+  planned: readonly PlannedItem[],
+  sections: readonly { id: string; text: string }[],
+): PlannedItem[] {
+  if (sections.length === 0) return [...planned];
+  const replace = (source: ClaudeMdSource) =>
+    sections.find(({ id }) => id === sectionId(source)) ?? source;
+  // One new item per old one, since the install loop groups an item's targets by identity.
+  const replaced = new Map<Item, Item>();
+  return planned.map((entry) => {
+    const { item } = entry;
+    if (item.kind !== 'files' || !item.claudeMd) return entry;
+    let next = replaced.get(item);
+    if (!next) {
+      next = { ...item, claudeMd: item.claudeMd.map(replace) };
+      replaced.set(item, next);
+    }
+    return { ...entry, item: next };
+  });
+}
+
+function personalSection(path: string): FilesItem {
+  return {
+    kind: 'files',
+    id: PERSONAL_SECTION,
+    category: 'personal',
+    label: 'Your personal CLAUDE.md section',
+    scopes: ['global'],
+    agents: ALL_AGENTS,
+    files: [],
+    claudeMd: [path],
+  };
 }
 
 async function chooseEmbedding(options: RunOptions, machine: Machine): Promise<EmbeddingChoice> {
@@ -283,110 +308,87 @@ const RECOMMENDED_GLOBAL: readonly CategoryId[] = CATEGORIES.filter(
   (c) => c.recommendedScope === 'global',
 ).map((c) => c.id);
 
-const GROUP_BY_CATEGORY = new Map<CategoryId, (typeof RULE_GROUPS)[number]>();
-for (const group of RULE_GROUPS) {
-  for (const id of group.categories) GROUP_BY_CATEGORY.set(id, group);
-}
-
-const labelOf = (id: CategoryId) => CATEGORIES.find((c) => c.id === id)?.label ?? id;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-async function askRuleSelection({
-  categories: initialCategories,
-  rules: initialRules,
-}: Selection): Promise<Pick<Selection, 'categories' | 'rules'>> {
-  const top = CATEGORIES.flatMap<{ value: CategoryId; label: string; hint?: string }>(
-    ({ id, label, hint }) => {
-      const group = GROUP_BY_CATEGORY.get(id);
-      if (!group) return [{ value: id, label, hint }];
-      return group.categories[0] === id ? [{ value: id, label: group.label }] : [];
-    },
-  );
-  const initialGroupKeys = new Set(
-    initialCategories.map((id) => GROUP_BY_CATEGORY.get(id)?.categories[0] ?? id),
-  );
-  const selectedGroupKeys = answered(
-    await p.multiselect<CategoryId>({
-      message: 'What should be set up? Unchecked categories are not installed.',
-      options: top,
-      initialValues: [...initialGroupKeys],
-      required: true,
-    }),
-  );
-
-  const categories = new Set<CategoryId>();
-  const rules: string[] = [];
-  for (const id of selectedGroupKeys) {
-    const group = GROUP_BY_CATEGORY.get(id);
-    if (!group) {
-      categories.add(id);
-      continue;
-    }
-    const leaves = RULE_CHOICES.filter((rule) => GROUP_BY_CATEGORY.get(rule.category) === group);
-    const checked = answered(
-      await p.multiselect<string>({
-        message: `Which rules and plugins for ${group.label}?`,
-        options: leaves.map(({ id, label, hint }) => ({ value: id, label, hint })),
-        initialValues: leaves
-          .filter(
-            (rule) =>
-              (!initialGroupKeys.has(id) || initialCategories.includes(rule.category)) &&
-              (initialRules?.includes(rule.id) ?? true),
-          )
-          .map((rule) => rule.id),
-        required: false,
-      }),
-    );
-    for (const rule of leaves) {
-      if (!checked.includes(rule.id)) continue;
-      categories.add(rule.category);
-      rules.push(rule.id);
-    }
-  }
-
-  return { categories: [...categories], rules };
-}
 
 async function ask(
   selection: Selection,
+  options: RunOptions,
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
+  personalDocument: Item | undefined,
+  personalExists: boolean,
 ): Promise<Selection> {
-  const narrowed = { ...selection, ...(await askRuleSelection(selection)) };
-  const choices = scopeChoices(narrowed, platform);
-  const globally =
-    choices.length === 0
-      ? []
-      : answered(
-          await p.multiselect<CategoryId>({
-            message:
-              'Which selected categories should be installed globally? Unchecked categories go to this project, except global-only items.',
-            options: choices.map((id) => ({
-              value: id,
-              label: RECOMMENDED_GLOBAL.includes(id)
-                ? `${labelOf(id)} (global recommended)`
-                : labelOf(id),
-            })),
-            initialValues: selection.global.filter((id) => choices.includes(id)),
-            required: false,
-          }),
-        );
-
-  const answers = { ...narrowed, global: globally };
-  const configs = findConfigDirs(env);
-  const anyGlobal = resolveItems(answers, '', env, platform).some(
-    ({ target }) => target.scope === 'global',
-  );
-  if (!anyGlobal || configs.length < 2) return answers;
-  const instances = answered(
-    await p.multiselect<string>({
-      message: 'Which agents and config dirs should get the global items?',
-      options: configs.map((c) => ({ value: c.name, label: c.name, hint: c.dir })),
-      initialValues: chosenConfigDirs(selection.instances, env).map((c) => c.name),
+  const agents = answered(
+    await p.multiselect<Agent>({
+      message: 'Which agents are you setting up?',
+      options: ALL_AGENTS.map((value) => ({ value, label: AGENT_LABELS[value] })),
+      initialValues: [...selectedAgents(selection, env)],
       required: true,
     }),
   );
-  return { ...answers, instances };
+  const scope = answered(
+    await p.select<PlacementScope>({
+      message: 'Where should Setup AI install?',
+      options: PLACEMENT_SCOPES.map((value) => ({ value, label: SCOPE_LABELS[value] })),
+      initialValue: selection.scope ?? 'global-and-project',
+    }),
+  );
+
+  let answers: Selection = { ...selection, agents, scope };
+  const choices = () =>
+    placementChoices(answers, options.projectDir, env, platform, personalDocument);
+  if (scope === 'global-and-project') {
+    const { configs } = choices();
+    const claude = configs.filter(({ agent }) => agent === 'claude');
+    if (claude.length > 1) {
+      const instances = answered(
+        await p.multiselect<string>({
+          message: 'Which Claude Code config dirs should get the global items?',
+          options: claude.map(({ name, dir }) => ({ value: name, label: name, hint: dir })),
+          initialValues: claude.map(({ name }) => name),
+          required: false,
+        }),
+      );
+      answers = {
+        ...answers,
+        instances: [
+          ...instances,
+          ...configs.filter(({ agent }) => agent !== 'claude').map(({ name }) => name),
+        ],
+      };
+    }
+  }
+
+  async function pick(scope: Scope): Promise<string[]> {
+    const rows = choices().rows(scope);
+    if (!rows.length) return [];
+    const strictPluginHint = (item: Item) =>
+      scope === 'project' &&
+      answers.scope === 'project' &&
+      item.kind === 'plugin' &&
+      STRICT_PROJECT_PLUGIN_HINT;
+    const preselected = ({ checked, value }: (typeof rows)[number]) =>
+      checked &&
+      (value !== PERSONAL_SECTION || personalExists || selection.globalItems?.includes(value));
+    return answered(
+      await p.multiselect<string>({
+        message:
+          scope === 'global'
+            ? 'What should be installed globally?'
+            : 'What should be set up in this project?',
+        options: rows.map(({ value, label, hint, item }) => ({
+          value,
+          label,
+          hint: [hint, strictPluginHint(item)].filter(Boolean).join('; ') || undefined,
+        })),
+        initialValues: rows.filter(preselected).map(({ value }) => value),
+        required: false,
+      }),
+    );
+  }
+
+  answers = { ...answers, globalItems: scope === 'project' ? [] : await pick('global') };
+  return { ...answers, projectItems: await pick('project') };
 }
 
 function shortener(projectDir: string): (path: string) => string {
@@ -401,45 +403,35 @@ function shortener(projectDir: string): (path: string) => string {
 const targetLabel = (target: Target) =>
   target.name ? `${target.scope}: ${target.name}` : target.scope;
 
-function summary(
-  planned: readonly PlannedItem[],
-  projectDir: string,
-  platform: NodeJS.Platform,
-): string {
-  const shorten = shortener(projectDir);
-  return planned
-    .map(({ item, target, forced, commandCopy }) => {
-      const scope = `${targetLabel(target)}${forced ? ', the only scope it supports' : ''}`;
-      const changes = planItem(item, target, platform);
-      if (commandCopy) changes.unshift({ type: 'write-file', path: commandCopy.path });
-      const lines = changes.map((change) => `    ${describeChange(change, shorten)}`);
-      return [`${item.label} (${scope})`, ...lines].join('\n');
-    })
-    .join('\n');
+function plannedChanges({ item, target, commandCopy }: PlannedItem, platform: NodeJS.Platform) {
+  const changes = planItem(item, target, platform);
+  if (commandCopy) changes.unshift({ type: 'write-file', path: commandCopy.path });
+  return changes;
 }
 
-async function finalSelection(
-  options: RunOptions,
-  env: NodeJS.ProcessEnv,
-  machine: Machine,
-): Promise<Selection> {
+async function choosePlacement(options: RunOptions, env: NodeJS.ProcessEnv, machine: Machine) {
+  const personalPath = options.answersDir && answerFiles(options.answersDir).personal;
+  const personalExists = Boolean(personalPath && existsSync(personalPath));
+  const canOfferPersonal = personalExists || (options.interactive && !options.dryRun);
+  const personalDocument =
+    personalPath && canOfferPersonal ? personalSection(personalPath) : undefined;
   let selection: Selection = {
+    ...options,
     categories: options.only ?? DEFAULT_CATEGORIES,
-    rules: options.rules,
     global: options.global ?? RECOMMENDED_GLOBAL,
-    instances: options.instances,
-    personal: options.personal,
   };
-  if (options.interactive) selection = await ask(selection, env, machine.platform);
-  if (options.answersDir) {
-    selection = await withAnswers(options, options.answersDir, selection, env);
+  validatePlacement(selection, selection.personal);
+  if (options.interactive) {
+    selection = await ask(
+      selection,
+      options,
+      env,
+      machine.platform,
+      personalDocument,
+      personalExists,
+    );
   }
-
-  if (selection.categories.includes('code-search')) {
-    const embedding = await chooseEmbedding(options, machine);
-    selection = { ...selection, postInstall: { 'zvec-grep': [setModelCommand(embedding)] } };
-  }
-  return selection;
+  return placementChoices(selection, options.projectDir, env, machine.platform, personalDocument);
 }
 
 async function installBundledWt(
@@ -459,15 +451,112 @@ async function installBundledWt(
   p.log.message(`${result}: ${path}`);
 }
 
+function prepareSharedProject(planned: PlannedItem[]): string | undefined {
+  const first = planned.find(({ target }) => target.projectDocument?.shared);
+  if (!first?.target.projectDocument) return undefined;
+  const { document, importPath } = sharedProjectLayout(first.target.projectDocument.path);
+  for (const { target } of planned) {
+    if (target.projectDocument?.shared) target.projectDocument.path = document;
+  }
+  return importPath;
+}
+
+function preflightWrites(
+  planned: readonly PlannedItem[],
+  projectDir: string,
+  platform: NodeJS.Platform,
+): void {
+  if (!planned.some(({ target }) => target.strictProject)) return;
+  const paths = planned.flatMap((entry) =>
+    plannedChanges(entry, platform).map((change) => {
+      if ('path' in change) return change.path;
+      throw new Error(`Not a project-local write: ${describeChange(change)}`);
+    }),
+  );
+  assertProjectWrites(projectDir, paths);
+}
+
+async function attachEmbedding(
+  planned: PlannedItem[],
+  options: RunOptions,
+  machine: Machine,
+): Promise<void> {
+  for (const entry of planned) {
+    if (
+      entry.item.id === 'zvec-grep' &&
+      entry.item.kind === 'installer' &&
+      entry.target.scope === 'global'
+    ) {
+      const embedding = await chooseEmbedding(options, machine);
+      entry.item = {
+        ...entry.item,
+        postInstall: [...(entry.item.postInstall ?? []), setModelCommand(embedding)],
+      };
+    }
+  }
+}
+
+function planSummary(
+  planned: readonly PlannedItem[],
+  agents: readonly Agent[],
+  projectDir: string,
+  platform: NodeJS.Platform,
+  importPath?: string,
+): string {
+  const shorten = shortener(projectDir);
+  let showImport = importPath !== undefined;
+  return planned
+    .map((entry) => {
+      const { item, target, forced } = entry;
+      const claudeOnly =
+        target.scope === 'project' &&
+        agents.length > 1 &&
+        consumersOf(item, 'project').length === 1;
+      const scope = [
+        targetLabel(target),
+        forced && 'the only scope it supports',
+        claudeOnly && 'Claude Code only',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      const changes = plannedChanges(entry, platform);
+      if (showImport && importPath && target.projectDocument?.shared) {
+        const change: Change = {
+          type: 'compose-claude-md',
+          path: importPath,
+          sections: [PROJECT_IMPORT_SECTION.body],
+        };
+        changes.splice(entry.commandCopy ? 1 : 0, 0, change);
+        showImport = false;
+      }
+      const lines = changes.map((change) => `    ${describeChange(change, shorten)}`);
+      return [`${item.label} (${scope})`, ...lines].join('\n');
+    })
+    .join('\n');
+}
+
+function logAgentSkips(planned: readonly PlannedItem[], agents: readonly Agent[]): void {
+  for (const agent of agents) {
+    const skipped = [
+      ...new Set(
+        planned
+          .filter(({ item, target }) => !consumersOf(item, target.scope).includes(agent))
+          .map(({ item }) => item.id),
+      ),
+    ];
+    if (skipped.length) p.log.info(`Not set up for ${agent}: ${skipped.join(', ')}`);
+  }
+}
+
 export async function run(options: RunOptions): Promise<PlannedItem[]> {
   p.intro('setup-ai');
 
   const env = options.env ?? process.env;
   const machine = options.machine ?? detectMachine();
   const platform = machine.platform;
-  const selection = await finalSelection(options, env, machine);
-  const planned = resolveItems(selection, options.projectDir, env, platform);
-  for (const item of unsupportedItems(selection, platform)) {
+  const placement = await choosePlacement(options, env, machine);
+  let planned = placement.resolve();
+  for (const item of placement.skippedPlatform()) {
     p.log.info(`Skipped on ${platform}: ${item.label} (${item.platforms?.join(', ')} only)`);
   }
   if (planned.length === 0) {
@@ -481,20 +570,36 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
     ),
   ];
   if (projectCategories.length > 0 && isHomeDir(options.projectDir, env)) {
+    const globalAdvice =
+      options.scope === 'project' || options.projectItems
+        ? ''
+        : `, or install them globally: --global ${projectCategories.join(',')}`;
     p.cancel(
-      `Project items cannot go to your home directory. Run setup-ai from a project, or install them globally: --global ${projectCategories.join(',')}`,
+      `Project items cannot go to your home directory. Run setup-ai from a project${globalAdvice}`,
     );
     process.exitCode = 1;
     return [];
   }
-  p.note(summary(planned, options.projectDir, platform), 'Plan');
-  const agents = new Set(planned.map(({ target }) => target.agent));
-  for (const agent of agents) {
-    if (agent === 'claude') continue;
-    const claudeOnly = itemsNotFor(agent, selection).map((item) => item.id);
-    if (claudeOnly.length > 0) p.log.info(`Not set up for ${agent}: ${claudeOnly.join(', ')}`);
+  let importPath: string | undefined;
+  try {
+    importPath = prepareSharedProject(planned);
+  } catch (error) {
+    if (planned.some(({ target }) => target.strictProject)) throw error;
+    p.log.info(`Skipping shared project instructions: ${messageOf(error)}`);
+    planned = planned.filter(({ target }) => !target.projectDocument?.shared);
+    if (!planned.length) {
+      p.outro('Nothing else to set up.');
+      return planned;
+    }
   }
-
+  const files = options.answersDir && answerFiles(options.answersDir);
+  if (files) {
+    planned = await withAnswers(planned, options, files, placement.configs, env, platform);
+  }
+  preflightWrites(planned, options.projectDir, platform);
+  await attachEmbedding(planned, options, machine);
+  p.note(planSummary(planned, placement.agents, options.projectDir, platform, importPath), 'Plan');
+  logAgentSkips(planned, placement.agents);
   if (options.dryRun) {
     p.outro('Dry run: nothing was written.');
     return planned;
@@ -504,11 +609,18 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
     return planned;
   }
 
+  const backups = new Set<string>();
+  if (options.interactive && files && planned.some(({ item }) => item.id === PERSONAL_SECTION)) {
+    await writePersonalSection(options, files.personal, backups);
+    if (!existsSync(files.personal)) {
+      planned = planned.filter(({ item }) => item.id !== PERSONAL_SECTION);
+    }
+  }
+
   const abort = new AbortController();
   const onSigint = () => abort.abort();
   process.once('SIGINT', onSigint);
 
-  const backups = new Set<string>();
   const failed: string[] = [];
   let blockedByCommand: Item | undefined;
   for (const [index, { item, target, commandCopy }] of planned.entries()) {
@@ -530,6 +642,10 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
       }
     }
     try {
+      if (importPath && target.projectDocument?.shared) {
+        await updateClaudeMd(importPath, [PROJECT_IMPORT_SECTION], backups);
+        importPath = undefined;
+      }
       await installItem(
         item,
         target,

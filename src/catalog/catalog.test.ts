@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { itemsNotFor, resolveItems, scopeChoices, unsupportedItems } from '../selection.ts';
+import { placementChoices, resolveItems } from '../selection.ts';
 import { PAYLOAD_DIR } from '../target.ts';
 import { CATEGORIES, ITEMS, RULE_IDS } from './catalog.ts';
 import type { CategoryId } from './types.ts';
@@ -175,11 +175,6 @@ describe('rule selection', () => {
     expect(select(['process-flow'], ['comments', 'plan-first']).map((item) => item.id)).toEqual([
       'plan-first',
     ]);
-    expect(scopeChoices({ categories: ['context-saving'], rules: ['save-context'] })).toEqual([]);
-    expect(
-      scopeChoices({ categories: ['tool-call-hygiene'], rules: ['tool-call-hygiene'] }),
-    ).toEqual(['tool-call-hygiene']);
-    expect(scopeChoices({ categories: ['engineering-rules'], rules: [] })).toEqual([]);
     const planned = resolveItems(
       {
         categories: ['engineering-rules', 'process-flow'],
@@ -196,19 +191,24 @@ describe('rule selection', () => {
     ]);
   });
 
-  it('limits agent and platform skips to selected rules', () => {
-    expect(itemsNotFor('codex', { categories: ['context-saving'], rules: [] })).toEqual([]);
-    expect(
-      itemsNotFor('codex', { categories: ['context-saving'], rules: ['save-context'] }).map(
-        (item) => item.id,
-      ),
-    ).toEqual(['context-rules']);
-    expect(unsupportedItems({ categories: ['engineering-rules'], rules: [] }, 'win32')).toEqual([]);
-    expect(
-      unsupportedItems(
-        { categories: ['engineering-rules'], rules: ['git-worktrees'] },
+  it('distinguishes unsupported rows from disabled default rules', () => {
+    const choose = (rules: string[]) =>
+      placementChoices(
+        { categories: ['engineering-rules'], global: [], rules },
+        '/project',
+        env,
         'win32',
-      ).map((item) => item.id),
+      );
+    expect(choose([]).skippedPlatform()).toEqual([]);
+    expect(
+      choose(['git-worktrees'])
+        .skippedPlatform()
+        .map((item) => item.id),
     ).toEqual(['git-worktrees']);
+    expect(
+      choose(['git-worktrees'])
+        .rows('project')
+        .map(({ value }) => value),
+    ).not.toContain('git-worktrees');
   });
 });

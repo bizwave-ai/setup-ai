@@ -20,6 +20,8 @@ export interface Target {
   name?: string;
   /** `~/.agents`, where Codex and oh-my-pi get the rules they cannot load from `dir`. */
   agentsDir?: string;
+  strictProject?: boolean;
+  projectDocument?: { path: string; shared: boolean; nativeClaude: boolean };
 }
 
 export interface ConfigDir {
@@ -53,9 +55,12 @@ export function isHomeDir(dir: string, env: NodeJS.ProcessEnv = process.env): bo
 /**
  * Every agent config dir on this machine. Claude's come first: the default one (or
  * `$CLAUDE_CONFIG_DIR`) and each ccs instance, since ccs keeps plugins and MCP servers per
- * instance. Codex and oh-my-pi follow when their dir exists.
+ * instance. Codex and oh-my-pi follow when their dir exists or `explicitAgents` names them.
  */
-export function findConfigDirs(env: NodeJS.ProcessEnv = process.env): ConfigDir[] {
+export function findConfigDirs(
+  env: NodeJS.ProcessEnv = process.env,
+  explicitAgents: readonly Agent[] = [],
+): ConfigDir[] {
   const home = homeOf(env);
   const dirs: ConfigDir[] = [];
   if (env.CLAUDE_CONFIG_DIR) {
@@ -81,7 +86,7 @@ export function findConfigDirs(env: NodeJS.ProcessEnv = process.env): ConfigDir[
   }
 
   const codex = env.CODEX_HOME || join(home, '.codex');
-  if (existsSync(codex)) {
+  if (explicitAgents.includes('codex') || existsSync(codex)) {
     dirs.push({
       agent: 'codex',
       name: 'codex',
@@ -91,7 +96,7 @@ export function findConfigDirs(env: NodeJS.ProcessEnv = process.env): ConfigDir[
     });
   }
   const omp = env.PI_CODING_AGENT_DIR || join(home, '.omp', 'agent');
-  if (existsSync(omp)) {
+  if (explicitAgents.includes('omp') || existsSync(omp)) {
     dirs.push({ agent: 'omp', name: 'omp', dir: omp, env: {}, mcpConfig: join(omp, 'mcp.json') });
   }
   return dirs;
