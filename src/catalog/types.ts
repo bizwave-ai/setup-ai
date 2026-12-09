@@ -15,6 +15,7 @@ export type CategoryId =
   | 'conveniences'
   | 'output-style'
   | 'event-logger'
+  | 'claude-settings'
   /** User-provided items eligible for global setup. */
   | 'personal';
 
@@ -84,6 +85,8 @@ export interface FilesItem extends ItemBase {
   bundledCommand?: string;
   hooks?: readonly HookSpec[];
   statusLine?: { script: string };
+  /** Keys set in Claude's global `settings.json`, `env` included; never secrets, since the plan shows them. */
+  settings?: Readonly<Record<string, unknown>>;
 }
 
 export type ClaudeMdSource = string | { id: string; text: string };

@@ -31,6 +31,8 @@ export interface SettingsPatch {
   hooks?: readonly ResolvedHook[];
   statusLine?: string;
   plugin?: { id: string; marketplace: { name: string; source: string } };
+  /** Values set over the user's own; objects such as `env` merge key by key. */
+  values?: Readonly<Record<string, unknown>>;
 }
 
 function invocation(entry: HookEntry): string {
@@ -92,7 +94,20 @@ export function mergeSettings(settings: Settings, patch: SettingsPatch): Setting
     enabled[id] = true;
     next.enabledPlugins = enabled;
   }
+  for (const [key, value] of Object.entries(patch.values ?? {})) {
+    next[key] = mergeValue(next[key], value);
+  }
   return next;
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function mergeValue(current: unknown, value: unknown): unknown {
+  if (!isPlainObject(current) || !isPlainObject(value)) return structuredClone(value);
+  const merged = { ...current };
+  for (const [key, inner] of Object.entries(value)) merged[key] = mergeValue(current[key], inner);
+  return merged;
 }
 
 export async function updateSettingsFile(

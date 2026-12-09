@@ -109,4 +109,42 @@ describe('mergeSettings', () => {
       ),
     ).toThrow('Marketplace market already has a different source');
   });
+
+  it('sets values over the user’s own and keeps their other env variables', () => {
+    const merged = mergeSettings(
+      { cleanupPeriodDays: 30, env: { MY_VAR: 'keep' }, attribution: { commit: 'x' } },
+      {
+        values: {
+          cleanupPeriodDays: 365,
+          env: { CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1' },
+          attribution: { commit: '', pr: '' },
+        },
+      },
+    );
+
+    expect(merged).toEqual({
+      cleanupPeriodDays: 365,
+      env: { MY_VAR: 'keep', CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1' },
+      attribution: { commit: '', pr: '' },
+    });
+  });
+
+  it('keeps the saved effort of models a values patch does not name', () => {
+    const merged = mergeSettings(
+      { modelSettings: { 'claude-sonnet-5-5': { effortLevel: 'high' } } },
+      { values: { modelSettings: { 'claude-opus-5-5': { effortLevel: 'low' } } } },
+    );
+
+    expect(merged.modelSettings).toEqual({
+      'claude-sonnet-5-5': { effortLevel: 'high' },
+      'claude-opus-5-5': { effortLevel: 'low' },
+    });
+  });
+
+  it('changes nothing when the same values are merged twice', () => {
+    const patch: SettingsPatch = { values: { env: { A: '1' }, cleanupPeriodDays: 365 } };
+    const once = mergeSettings({}, patch);
+
+    expect(mergeSettings(once, patch)).toEqual(once);
+  });
 });
