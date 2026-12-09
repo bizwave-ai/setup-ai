@@ -1,0 +1,19 @@
+## AI SDLC
+
+Every task runs these phases in order, each through its plugin skill. A phase is done
+when its skill finishes and its findings are dealt with; only then start the next.
+
+1. **Plan.** A large task, one that spans more than one pull request or repository or
+   leaves design decisions open, gets a spec from `fd3:build-spec`. Any other task is
+   planned in plan mode.
+2. **Implement.** A spec is split with `fd3:split-to-tasks`, and its tasks are built with
+   `fd3:implement`. A task planned in plan mode is implemented directly.
+3. **Review.** Every implemented task goes through `code-review:start-cr --base <ref>`, where
+   `<ref>` is the branch the task's branch forks from: `main`, or the branch below it in a
+   stack. Fix what the review confirms. Tasks built with `fd3:implement` skip this phase:
+   it reviews each batch itself.
+4. **Test.** In a repo whose app runs locally on a dev server, test the change with
+   `tester:run` and fix every failure it finds; rerun until it comes back green.
+5. **Prove.** Produce the pull request's proof with `pr-proof:prepare-proof`.
+6. **Open.** Open the pull request with `dev-kit:pr-open`.
+7. **Shepherd.** Watch the open pull request with `dev-kit:pr-shepherd`.

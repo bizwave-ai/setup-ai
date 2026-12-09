@@ -64,6 +64,8 @@ describe('catalog', () => {
         'language',
         'scope-discipline',
         'commits',
+        'ai-docs',
+        'ai-sdlc',
         'comments',
         'readability',
         'tests',
@@ -77,7 +79,7 @@ describe('catalog', () => {
         'tool-call-hygiene',
       ]),
     );
-    expect(RULE_IDS).toHaveLength(17);
+    expect(RULE_IDS).toHaveLength(19);
   });
 
   it('ships the worktree command and instruction as one choice', () => {

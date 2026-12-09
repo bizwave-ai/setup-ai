@@ -130,6 +130,16 @@ const plannotator: PluginItem = {
   marketplace: { name: 'plannotator', source: 'backnotprop/plannotator' },
 };
 
+const aiSdlc: FilesItem = {
+  kind: 'files',
+  id: 'ai-sdlc',
+  category: 'engineering-rules',
+  label: 'AI SDLC',
+  scopes: BOTH,
+  files: [],
+  claudeMd: ['claude-md/ai-sdlc.md'],
+};
+
 const planFirst: FilesItem = {
   kind: 'files',
   id: 'plan-first',
@@ -233,9 +243,11 @@ export const RULE_CHOICES: readonly RuleChoice[] = [
   fragmentRule(engineeringRules, 'language', 'Language'),
   fragmentRule(engineeringRules, 'scope-discipline', 'Scope discipline'),
   fragmentRule(engineeringRules, 'commits', 'Commits'),
+  fragmentRule(engineeringRules, 'ai-docs', 'AI documentation (.ai/ directory)'),
   fragmentRule(engineeringRules, 'tests', 'Tests', 'rules/tests.md'),
   fragmentRule(engineeringRules, 'evals', 'Running evals'),
   standaloneRule(gitWorktrees, 'put ~/.local/bin on PATH (macOS and Linux)'),
+  standaloneRule(aiSdlc, 'uses the cc-toolkit plugins'),
   standaloneRule(planFirst),
   standaloneRule(plannotator),
   fragmentRule(contextRules, 'save-context', 'Save context'),
@@ -299,6 +311,7 @@ export const ITEMS: readonly Item[] = [
     ...engineeringRules,
     ...ruleFiles(rulesFor(engineeringRules.id)),
   },
+  aiSdlc,
   gitWorktrees,
 
   ccToolkit('fd3', 'engineering-plugins', 'fd3: spec-driven delivery pipeline'),
