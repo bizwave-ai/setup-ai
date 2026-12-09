@@ -10,8 +10,9 @@ when its skill finishes and its findings are dealt with; only then start the nex
    `fd3:implement`. A task planned in plan mode is implemented directly.
 3. **Review.** Every implemented task goes through `code-review:start-cr --base <ref>`, where
    `<ref>` is the branch the task's branch forks from: `main`, or the branch below it in a
-   stack. Fix what the review confirms. Tasks built with `fd3:implement` skip this phase:
-   it reviews each batch itself.
+   stack. Fix what the review confirms. Tasks built with `fd3:implement` skip this phase
+   when its review question was answered `yes` or `gated`: it then reviews each branch
+   itself.
 4. **Test.** In a repo whose app runs locally on a dev server, test the change with
    `tester:run` and fix every failure it finds; rerun until it comes back green.
 5. **Prove.** Produce the pull request's proof with `pr-proof:prepare-proof`.
