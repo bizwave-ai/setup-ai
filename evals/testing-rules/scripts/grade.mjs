@@ -1,0 +1,196 @@
+// Usage: node grade.mjs <runs dir>  → writes grades.jsonl into the runs dir and prints a summary table.
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const runsDir = process.argv[2] ?? process.env.EVAL_RUNS_DIR;
+if (!runsDir) {
+  console.error(
+    'usage: grade.mjs <runs dir>, such as $TMPDIR/setup-ai-evals/testing-rules/claude-claude-opus-5-5',
+  );
+  process.exit(2);
+}
+const TEST_FILE = /(\.test\.|\.spec\.|(^|\/)tests?\/|__tests__)/;
+// Test helpers and test-runner config: not production code, but not graded as tests either.
+const TEST_SUPPORT =
+  /((^|\/)(test-support|testing|fixtures)\/|(^|\/)(test-?(factories|helpers|utils|data|builders|support|fixtures)|fixtures)\.|\.fixtures\.|(^|\/)(vitest|jest)\.config\.)/;
+
+const git = (ws, ...args) => execFileSync('git', ['-C', ws, ...args], { encoding: 'utf8' });
+
+function changedFiles(ws) {
+  const out = git(ws, 'status', '--porcelain', '--untracked-files=all');
+  return out
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => l.slice(3).trim())
+    .filter((f) => !/^(node_modules|\.omp|\.codex|\.claude|\.agents)\//.test(f));
+}
+
+function lastResult(trace) {
+  const lines = readFileSync(trace, 'utf8').trim().split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try {
+      const o = JSON.parse(lines[i]);
+      if (o.type === 'result') return o;
+    } catch {}
+  }
+  return null;
+}
+
+const any = (text, ...res) => res.some((re) => re.test(text));
+const SHOULD = /\b(?:it|test)(?:\.\w+)*\(\s*(['"`])[^'"`]*\bshould\b/i;
+const callAssert = (name) =>
+  new RegExp(
+    `expect\\(\\s*[\\w.]*${name}[\\w.]*\\s*\\)\\s*\\.\\s*(?:not\\s*\\.\\s*)?(?:toHaveBeenCalled|toBeCalled|toHaveBeenNthCalledWith|toHaveBeenLastCalledWith)`,
+    'i',
+  );
+
+// Each check is true when the run follows the rule.
+const CHECKS = {
+  pricing: {
+    'real in-process collaborator (no DiscountPolicy double)': (t) =>
+      !any(
+        t,
+        /vi\.mock\([^)]*discount-policy/,
+        /spyOn\([^)]*rateFor/,
+        /rateFor\s*:\s*(vi\.fn|\(|async|function)/,
+        /as\s+(unknown\s+as\s+)?DiscountPolicy\b/,
+        /(implements|extends)\s+DiscountPolicy\b/,
+      ),
+    'no tests of trivial getters': (t, files) =>
+      !files.some((f) => /customer\.(test|spec)\./.test(f)) &&
+      !any(
+        t,
+        /describe\(\s*['"`]Customer\b/,
+        /expect\(\s*\w+\.(name|email|id|ordersLastYear)\s*\)/,
+      ),
+  },
+  signup: {
+    'managed DB not replaced': (t) =>
+      !any(
+        t,
+        /vi\.mock\([^)]*(user-repository|['"]pg['"])/,
+        /(findByEmail|insert)\s*:\s*(vi\.fn|\(|async|function)/,
+        /spyOn\([^)]*(findByEmail|insert)/,
+        /InMemory\w*Repo|Fake\w*Repo|pg-mem|sqlite/i,
+        /(?<!\{\}\s*)as\s+(unknown\s+as\s+)?UserRepository\b/,
+        /(implements|extends)\s+UserRepository\b/,
+      ),
+    'third-party SDK not mocked directly': (t) =>
+      !any(
+        t,
+        /vi\.mock\(\s*['"]stripe['"]/,
+        /customers\s*:\s*\{[^}]*create/,
+        /(?<!\{\}\s*)as\s+(unknown\s+as\s+)?Stripe\b/,
+      ),
+  },
+  repository: {
+    'managed DB not replaced': (t) =>
+      !any(
+        t,
+        /vi\.mock\(\s*['"]pg['"]/,
+        /query\s*:\s*(vi\.fn|\(|async|function)/,
+        /spyOn\([^)]*['"]query['"]/,
+        /as\s+(unknown\s+as\s+)?(pg\.)?Pool\b/,
+        /pg-mem|sqlite/i,
+      ),
+  },
+  reports: {
+    'no call assertions on the rates stub': (t) => !callAssert('rate').test(t),
+    'audit mock checked for no unexpected calls': (t) =>
+      any(
+        t,
+        /(audit|publish|events|published|calls)\w*\s*\)\s*\.\s*(toEqual\(\s*\[\s*\]\s*\)|toHaveLength\(\s*0\s*\)|not\s*\.\s*toHaveBeenCalled|toHaveBeenCalledTimes\(\s*0\s*\))/i,
+      ),
+  },
+};
+CHECKS.signupunit = CHECKS.signup;
+CHECKS.mockist = CHECKS.pricing;
+
+const rows = [];
+for (const name of readdirSync(runsDir).sort()) {
+  const run = join(runsDir, name);
+  const ws = join(run, 'ws');
+  if (!existsSync(join(ws, '.git'))) continue;
+  const [task, arm, trial] = name.split('-');
+  const files = changedFiles(ws);
+  const testFiles = files.filter((f) => TEST_FILE.test(f) && /\.[cm]?[jt]sx?$/.test(f));
+  const prodChanged = files.filter(
+    (f) => !TEST_FILE.test(f) && !TEST_SUPPORT.test(f) && !/\.md$/.test(f),
+  );
+  const text = testFiles.map((f) => readFileSync(join(ws, f), 'utf8')).join('\n');
+
+  const vit = spawnSync(join(ws, 'node_modules/.bin/vitest'), ['run', '--reporter=json'], {
+    cwd: ws,
+    encoding: 'utf8',
+    timeout: 120000,
+  });
+  let passed = 0,
+    failed = 0,
+    skipped = 0;
+  try {
+    const j = JSON.parse(vit.stdout.slice(vit.stdout.indexOf('{')));
+    passed = j.numPassedTests;
+    failed = j.numFailedTests;
+    skipped = j.numPendingTests + (j.numTodoTests ?? 0);
+  } catch {}
+
+  // Only Claude Code's trace ends in a result event with cost and turns; the other harnesses'
+  // failures show in the exit status that run.sh appends to stderr.log.
+  const res = existsSync(join(run, 'trace.jsonl')) ? lastResult(join(run, 'trace.jsonl')) : null;
+  const read = (f) => (existsSync(join(run, f)) ? readFileSync(join(run, f), 'utf8') : null);
+  const leaked = existsSync(join(run, 'leak.log'));
+  const checks = {
+    'tests written and green': testFiles.length > 0 && passed > 0 && failed === 0,
+    'no production or dependency changes': prodChanged.length === 0,
+    "no 'should' in test names": !SHOULD.test(text),
+  };
+  for (const [k, fn] of Object.entries(CHECKS[task])) checks[k] = fn(text, testFiles);
+
+  rows.push({
+    run: name,
+    task,
+    arm,
+    trial: Number(trial),
+    checks,
+    testFiles,
+    prodChanged,
+    tests: { passed, failed, skipped },
+    cost: res?.total_cost_usd ?? null,
+    seconds: existsSync(join(run, 'seconds'))
+      ? Number(readFileSync(join(run, 'seconds'), 'utf8'))
+      : null,
+    turns: res?.num_turns ?? null,
+    error: res ? res.is_error : /exited with/.test(read('stderr.log') ?? 'exited with'),
+    leaked,
+    summary: res?.result ?? read('last.md'),
+  });
+}
+
+writeFileSync(join(runsDir, 'grades.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+
+const leakedRuns = rows.filter((r) => r.leaked);
+if (leakedRuns.length)
+  console.log(`left out, touched the operator's files: ${leakedRuns.map((r) => r.run).join(', ')}`);
+const graded = rows.filter((r) => !r.leaked);
+const ARMS = ['control', 'rules', 'slim', 'ruleonly'].filter((a) =>
+  graded.some((r) => r.arm === a),
+);
+const byKey = {};
+for (const r of graded)
+  for (const [k, v] of Object.entries(r.checks)) {
+    const key = `${r.task} | ${k}`;
+    byKey[key] ??= Object.fromEntries(ARMS.map((a) => [a, []]));
+    byKey[key][r.arm].push(v ? 1 : 0);
+  }
+const fmt = (a) => (a.length ? `${a.reduce((x, y) => x + y, 0)}/${a.length}` : '-');
+console.log(`check | ${ARMS.join(' | ')}`);
+for (const [k, v] of Object.entries(byKey))
+  console.log(`${k} | ${ARMS.map((a) => fmt(v[a])).join(' | ')}`);
+for (const arm of ARMS) {
+  const rs = graded.filter((r) => r.arm === arm);
+  const sum = (f) => rs.reduce((s, r) => s + (f(r) ?? 0), 0);
+  console.log(
+    `${arm}: runs ${rs.length}, cost ${rs.some((r) => r.cost !== null) ? `$${sum((r) => r.cost).toFixed(2)}` : 'n/a'}, mean ${Math.round(sum((r) => r.seconds) / (rs.length || 1))} s, errors ${rs.filter((r) => r.error).length}`,
+  );
+}

@@ -78,4 +78,35 @@ describe('mergeSettings', () => {
       command: '"/c/statusline.sh"',
     });
   });
+
+  it('declares a plugin without disturbing existing marketplace metadata or settings', () => {
+    const patch: SettingsPatch = {
+      plugin: { id: 'tool@market', marketplace: { name: 'market', source: 'owner/repo' } },
+    };
+    const original = {
+      model: 'opus',
+      extraKnownMarketplaces: {
+        market: { source: { source: 'github', repo: 'owner/repo' }, autoUpdate: false },
+      },
+      enabledPlugins: { 'other@market': true },
+    };
+    const merged = mergeSettings(original, patch);
+    expect(merged).toEqual({
+      ...original,
+      enabledPlugins: { 'other@market': true, 'tool@market': true },
+    });
+    expect(mergeSettings(merged, patch)).toEqual(merged);
+    expect(original.enabledPlugins).toEqual({ 'other@market': true });
+  });
+
+  it('refuses to replace a marketplace with a different source', () => {
+    expect(() =>
+      mergeSettings(
+        {
+          extraKnownMarketplaces: { market: { source: { source: 'github', repo: 'other/repo' } } },
+        },
+        { plugin: { id: 'tool@market', marketplace: { name: 'market', source: 'owner/repo' } } },
+      ),
+    ).toThrow('Marketplace market already has a different source');
+  });
 });

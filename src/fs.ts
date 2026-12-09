@@ -1,15 +1,16 @@
+import { randomUUID } from 'node:crypto';
 import {
   chmod,
   constants,
   copyFile,
   lstat,
   mkdir,
+  open,
   readFile,
   realpath,
   rename,
   stat,
   unlink,
-  writeFile,
 } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
@@ -62,10 +63,15 @@ export async function writeFileAtomic(
   await mkdir(dirname(path), { recursive: true });
   if (current) await copyBackup(path, backupPath);
 
-  const tmp = `${path}.${process.pid}.tmp`;
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  const file = await open(tmp, 'wx', mode);
   try {
-    await writeFile(tmp, next, mode === undefined ? undefined : { mode });
-    if (mode !== undefined) await chmod(tmp, mode);
+    try {
+      await file.writeFile(next);
+      if (mode !== undefined) await file.chmod(mode);
+    } finally {
+      await file.close();
+    }
     await rename(tmp, path);
   } catch (error) {
     await unlink(tmp).catch(() => {});
@@ -75,7 +81,7 @@ export async function writeFileAtomic(
 }
 
 /** The copy of the first overwrite stays: it holds the contents from before this run. */
-async function copyBackup(path: string, backupPath: string): Promise<void> {
+export async function copyBackup(path: string, backupPath: string): Promise<void> {
   try {
     await copyFile(path, backupPath, constants.COPYFILE_EXCL);
   } catch (error) {

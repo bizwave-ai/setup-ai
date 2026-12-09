@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!payload", "!CHANGELOG.md"]
+    "includes": ["**", "!payload", "!CHANGELOG.md", "!evals/testing-rules/template"]
   },
   "formatter": {
     "indentStyle": "space",
