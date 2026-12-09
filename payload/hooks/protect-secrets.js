@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Protect Secrets - PreToolUse Hook for Read|Edit|Write|Bash
+ * Protect Secrets - PreToolUse Hook for Read|Edit|Write|Bash|Grep
  * Prevents reading, modifying, or exfiltrating sensitive files.
  * Logs to: ~/.claude/hooks-logs/
  *
@@ -13,7 +13,7 @@
  * {
  *   "hooks": {
  *     "PreToolUse": [{
- *       "matcher": "Read|Edit|Write|Bash",
+ *       "matcher": "Read|Edit|Write|Bash|Grep",
  *       "hooks": [{ "type": "command", "command": "node /path/to/protect-secrets.js" }]
  *     }]
  *   }
@@ -254,6 +254,13 @@ function check(toolName, toolInput, safetyLevel = SAFETY_LEVEL) {
   if (toolName === 'Bash') {
     return checkBashCommand(toolInput?.command, safetyLevel);
   }
+  if (toolName === 'Grep') {
+    const byPath = checkFilePath(toolInput?.path, safetyLevel);
+    if (byPath.blocked) return byPath;
+    // A glob such as `.env*` or `**/*.pem` names the files it will search; strip the wildcards so the file rules can match it.
+    const glob = toolInput?.glob?.replace(/\*\*\/|\*/g, '');
+    return checkFilePath(glob, safetyLevel);
+  }
   return { blocked: false, pattern: null };
 }
 
@@ -265,7 +272,7 @@ async function main() {
     const data = JSON.parse(input);
     const { tool_name, tool_input, session_id, cwd, permission_mode } = data;
 
-    if (!['Read', 'Edit', 'Write', 'Bash'].includes(tool_name)) {
+    if (!['Read', 'Edit', 'Write', 'Bash', 'Grep'].includes(tool_name)) {
       return console.log('{}');
     }
 
@@ -273,10 +280,10 @@ async function main() {
 
     if (result.blocked) {
       const p = result.pattern;
-      const target = tool_input?.file_path || tool_input?.command?.slice(0, 100);
+      const target = tool_input?.file_path || tool_input?.command?.slice(0, 100) || tool_input?.path || tool_input?.glob;
       log({ level: 'BLOCKED', id: p.id, priority: p.level, tool: tool_name, target, session_id, cwd, permission_mode });
 
-      const action = { Read: 'read', Edit: 'modify', Write: 'write to', Bash: 'execute' }[tool_name];
+      const action = { Read: 'read', Edit: 'modify', Write: 'write to', Bash: 'execute', Grep: 'search' }[tool_name];
       return console.log(JSON.stringify({
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
