@@ -85,10 +85,8 @@ export interface FilesItem extends ItemBase {
   bundledCommand?: string;
   hooks?: readonly HookSpec[];
   statusLine?: { script: string };
-  /** Keys set in Claude's global `settings.json`, `env` included; never secrets, since the plan shows them. */
+  /** Keys set in Claude's `settings.json` where the item installs, `env` included; never secrets, since the plan shows them. */
   settings?: Readonly<Record<string, unknown>>;
-  /** Keys set in a project's `.claude/settings.json` when the item installs there. */
-  projectSettings?: Readonly<Record<string, unknown>>;
 }
 
 export type ClaudeMdSource = string | { id: string; text: string };

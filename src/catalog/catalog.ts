@@ -135,11 +135,11 @@ const aiDocs: FilesItem = {
   id: 'ai-docs',
   category: 'engineering-rules',
   label: 'AI documentation (.ai/ directory)',
-  scopes: BOTH,
+  scopes: ['project'],
   agents: ALL_AGENTS,
   files: [],
   claudeMd: ['claude-md/ai-docs.md'],
-  projectSettings: { plansDirectory: '.ai/plans' },
+  settings: { plansDirectory: '.ai/plans' },
 };
 
 const aiSdlc: FilesItem = {
@@ -230,6 +230,7 @@ function fragmentRule(
 function ruleHint({ scopes, agents }: Pick<Item, 'scopes' | 'agents'>, hint?: string) {
   const restrictions = [
     !scopes.includes('project') && 'global only',
+    !scopes.includes('global') && 'project only',
     !agents && 'Claude only',
     hint,
   ].filter(Boolean);
@@ -255,7 +256,7 @@ export const RULE_CHOICES: readonly RuleChoice[] = [
   fragmentRule(engineeringRules, 'language', 'Language'),
   fragmentRule(engineeringRules, 'scope-discipline', 'Scope discipline'),
   fragmentRule(engineeringRules, 'commits', 'Commits'),
-  standaloneRule(aiDocs, 'in a project, saves plan mode plans to .ai/plans'),
+  standaloneRule(aiDocs, 'saves plan mode plans to .ai/plans'),
   fragmentRule(engineeringRules, 'tests', 'Tests', 'rules/tests.md'),
   fragmentRule(engineeringRules, 'evals', 'Running evals'),
   standaloneRule(gitWorktrees, 'put ~/.local/bin on PATH (macOS and Linux)'),

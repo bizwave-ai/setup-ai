@@ -25,14 +25,14 @@ const item: FilesItem = {
   ],
 };
 
-const withProjectSettings: FilesItem = {
+const projectItemWithSettings: FilesItem = {
   kind: 'files',
   id: 'ai-docs',
   category: 'engineering-rules',
   label: 'AI documentation',
-  scopes: ['project', 'global'],
+  scopes: ['project'],
   files: [],
-  projectSettings: { plansDirectory: '.ai/plans' },
+  settings: { plansDirectory: '.ai/plans' },
 };
 
 const installer = new FileInstaller();
@@ -252,21 +252,13 @@ describe('FileInstaller', () => {
     expect(existsSync(join(root, '.agents/rules/comments.md'))).toBe(true);
   });
 
-  it('sets project-only settings in the project settings.json', async () => {
+  it("writes a project item's settings to the project settings.json", async () => {
     const target = resolveTarget('project', root);
 
-    await installer.install(withProjectSettings, target, { log });
+    await installer.install(projectItemWithSettings, target, { log });
 
     const settings = JSON.parse(await readFile(join(root, '.claude/settings.json'), 'utf8'));
     expect(settings.plansDirectory).toBe('.ai/plans');
-  });
-
-  it('leaves project-only settings out of the global settings.json', () => {
-    const target = resolveTarget('global', root, { CLAUDE_CONFIG_DIR: join(root, 'cfg') });
-
-    expect(installer.plan(withProjectSettings, target)).not.toContainEqual(
-      expect.objectContaining({ type: 'merge-settings' }),
-    );
   });
 
   it('backs up a file with other content before replacing it', async () => {

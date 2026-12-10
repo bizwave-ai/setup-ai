@@ -52,7 +52,7 @@ function settingsPatch(item: FilesItem, target: Target): SettingsPatch | undefin
     return undefined;
   }
   const statusLine = target.agent === 'claude' ? item.statusLine : undefined;
-  const values = target.agent === 'claude' ? settingsFor(item, target) : undefined;
+  const values = target.agent === 'claude' ? item.settings : undefined;
   if (!item.hooks?.length && !statusLine && !values) return undefined;
   return {
     hooks: item.hooks?.map((hook) => resolveHook(hook, target)),
@@ -60,9 +60,6 @@ function settingsPatch(item: FilesItem, target: Target): SettingsPatch | undefin
     values,
   };
 }
-
-const settingsFor = (item: FilesItem, target: Target) =>
-  target.scope === 'project' ? item.projectSettings : item.settings;
 
 /** `env.NAME` for each variable, so the plan names what changes without listing whole objects. */
 function settingKeys(settings: Readonly<Record<string, unknown>>): string[] {

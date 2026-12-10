@@ -147,6 +147,19 @@ describe('rule selection', () => {
     });
   });
 
+  it('places the project-only AI docs rule in the project when engineering rules go global', () => {
+    const planned = resolveItems(
+      { categories: ['engineering-rules'], global: ['engineering-rules'], rules: ['ai-docs'] },
+      '/project',
+      env,
+      'linux',
+    );
+
+    expect(planned.map(({ item, target }) => [item.id, target.scope])).toEqual([
+      ['ai-docs', 'project'],
+    ]);
+  });
+
   it('selects individual context rules without the compaction plugin', () => {
     expect(select(['context-saving'], ['save-context'])).toMatchObject([
       { id: 'context-rules', claudeMd: ['claude-md/save-context.md'] },

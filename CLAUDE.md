@@ -82,8 +82,8 @@ for working on this repo.
   `settings` never holds a secret. `models.json` (clack prompts, or `--model`,
   `--subagent-model`, `--effort`) adds the model keys; effort goes to `modelSettings`
   under each model's canonical name, because user settings ignore a top-level
-  `effortLevel` for current models. A rule that needs a project key, such as `ai-docs` pointing
-  plan mode at `.ai/plans`, sets it through `projectSettings`, which only project targets write.
+  `effortLevel` for current models. A project-only item's `settings` go to the project's
+  `.claude/settings.json` instead, as `ai-docs` sets `plansDirectory` there.
 - Catalog skills install from their source repos with the `skills` CLI; never copy a skill
   into `payload/`.
 - The zvec-grep embedding model is recommended from the machine (Apple Silicon, RAM, cores)
