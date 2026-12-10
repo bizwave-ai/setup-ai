@@ -67,6 +67,8 @@ interface ItemBase {
   platforms?: readonly NodeJS.Platform[];
   /** Supported agents for global setup and portable project instructions; defaults to Claude. */
   agents?: readonly Agent[];
+  /** A category that must be selected too, such as the plugins a rule calls. */
+  requires?: CategoryId;
 }
 
 export interface PluginItem extends ItemBase {

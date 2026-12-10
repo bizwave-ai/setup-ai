@@ -194,7 +194,8 @@ function defaultScope(leaf: Leaf, selection: Selection): Scope | undefined {
   const unselected =
     item.category !== 'personal' &&
     (!selection.categories.includes(item.category) ||
-      (leaf.rule && selection.rules && !selection.rules.includes(leaf.id)));
+      (leaf.rule && selection.rules && !selection.rules.includes(leaf.id)) ||
+      (item.requires && !selection.categories.includes(item.requires)));
   if (unselected) return undefined;
   const wanted = desiredScope(leaf, selection);
   if (item.scopes.includes(wanted)) return wanted;

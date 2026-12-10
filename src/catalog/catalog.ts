@@ -148,6 +148,7 @@ const aiSdlc: FilesItem = {
   category: 'engineering-rules',
   label: 'AI SDLC',
   scopes: BOTH,
+  requires: 'engineering-plugins',
   files: [],
   claudeMd: ['claude-md/ai-sdlc.md'],
 };
@@ -260,7 +261,7 @@ export const RULE_CHOICES: readonly RuleChoice[] = [
   fragmentRule(engineeringRules, 'tests', 'Tests', 'rules/tests.md'),
   fragmentRule(engineeringRules, 'evals', 'Running evals'),
   standaloneRule(gitWorktrees, 'put ~/.local/bin on PATH (macOS and Linux)'),
-  standaloneRule(aiSdlc, 'uses the cc-toolkit plugins'),
+  standaloneRule(aiSdlc, 'installs only with Engineering plugins'),
   standaloneRule(planFirst),
   standaloneRule(plannotator),
   fragmentRule(contextRules, 'save-context', 'Save context'),

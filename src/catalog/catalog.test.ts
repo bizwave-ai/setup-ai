@@ -160,6 +160,16 @@ describe('rule selection', () => {
     ]);
   });
 
+  it('leaves the AI SDLC rule out without the engineering plugins', () => {
+    expect(select(['engineering-rules'], ['ai-sdlc'])).toEqual([]);
+  });
+
+  it('installs the AI SDLC rule with the engineering plugins', () => {
+    const items = select(['engineering-rules', 'engineering-plugins'], ['ai-sdlc']);
+
+    expect(items.map((item) => item.id)).toContain('ai-sdlc');
+  });
+
   it('selects individual context rules without the compaction plugin', () => {
     expect(select(['context-saving'], ['save-context'])).toMatchObject([
       { id: 'context-rules', claudeMd: ['claude-md/save-context.md'] },

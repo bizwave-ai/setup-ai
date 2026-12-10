@@ -91,8 +91,9 @@ for working on this repo.
 - Mark items that need one OS with `platforms`; the plan lists what this OS skips.
 - A category with `optIn` is left out of the default `--only`; `recommendedScope` is the
   default global selection, preselected in the prompt, and never overrides a flag, a profile
-  or an unchecked box. Installation is additive: nothing uninstalls or migrates what an
-  earlier run left in a project.
+  or an unchecked box. An item with `requires` is planned only when that category is selected
+  too. Installation is additive: nothing uninstalls or migrates what an earlier run left in a
+  project.
 - Shared project instructions go to root `AGENTS.md` with a managed `@AGENTS.md` import
   in root `CLAUDE.md`. Keep existing imports and direct links between the two files.
   Store shared scoped rules under `.agents/rules/` and index them in `AGENTS.md`.
