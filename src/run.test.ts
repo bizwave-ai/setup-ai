@@ -619,7 +619,7 @@ describe('run with backups', () => {
 
   it('removes the backups of the files it managed and leaves other backups alone', async () => {
     await writeFile(join(claude, 'CLAUDE.md'), 'My rules\n');
-    await install({ only: ['security-hooks'] });
+    await install({ only: ['security-hooks', 'engineering-rules'] });
     const settings = join(claude, 'settings.json');
     const settingsBefore = await readFile(settings, 'utf8');
     for (const file of ['CLAUDE.md', 'settings.json', 'unrelated']) {
@@ -686,7 +686,9 @@ describe('run with backups', () => {
 
     expect(process.exitCode).toBe(1);
     expect(p.outro).toHaveBeenLastCalledWith(
-      expect.stringContaining('Done with errors in: Block dangerous commands, protect secrets'),
+      expect.stringContaining(
+        'Done with errors in: AI documentation (.ai/ directory) (project), Block dangerous commands, protect secrets',
+      ),
     );
     expect(await readFile(backup('CLAUDE.md'), 'utf8')).toBe('My rules\n');
     const doc = await readFile(claudeMd, 'utf8');

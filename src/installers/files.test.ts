@@ -25,6 +25,16 @@ const item: FilesItem = {
   ],
 };
 
+const projectItemWithSettings: FilesItem = {
+  kind: 'files',
+  id: 'ai-docs',
+  category: 'engineering-rules',
+  label: 'AI documentation',
+  scopes: ['project'],
+  files: [],
+  settings: { plansDirectory: '.ai/plans' },
+};
+
 const installer = new FileInstaller();
 const log = () => {};
 let root: string;
@@ -240,6 +250,15 @@ describe('FileInstaller', () => {
     await installer.install(item, target, { log });
     expect(existsSync(join(root, '.claude/rules/comments.md'))).toBe(true);
     expect(existsSync(join(root, '.agents/rules/comments.md'))).toBe(true);
+  });
+
+  it("writes a project item's settings to the project settings.json", async () => {
+    const target = resolveTarget('project', root);
+
+    await installer.install(projectItemWithSettings, target, { log });
+
+    const settings = JSON.parse(await readFile(join(root, '.claude/settings.json'), 'utf8'));
+    expect(settings.plansDirectory).toBe('.ai/plans');
   });
 
   it('backs up a file with other content before replacing it', async () => {

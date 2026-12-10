@@ -69,7 +69,7 @@ const catalogLeaves: readonly Leaf[] = ITEMS.flatMap((item): Leaf[] => {
 });
 
 /** Catalog hint parts the placement pickers replace with their own agent and scope hints. */
-const PLACEMENT_HINT_PARTS = new Set(['Claude only', 'global only']);
+const PLACEMENT_HINT_PARTS = new Set(['Claude only', 'global only', 'project only']);
 
 export const PLACEMENT_IDS: readonly string[] = catalogLeaves.map(({ id }) => id);
 export const PERSONAL_SECTION = 'personal-section';
@@ -194,13 +194,16 @@ function defaultScope(leaf: Leaf, selection: Selection): Scope | undefined {
   const unselected =
     item.category !== 'personal' &&
     (!selection.categories.includes(item.category) ||
-      (leaf.rule && selection.rules && !selection.rules.includes(leaf.id)));
+      (leaf.rule && selection.rules && !selection.rules.includes(leaf.id)) ||
+      (item.requires && !selection.categories.includes(item.requires)));
   if (unselected) return undefined;
   const wanted = desiredScope(leaf, selection);
   if (item.scopes.includes(wanted)) return wanted;
   if (wanted === 'project' && selection.scope !== 'project' && item.scopes.includes('global')) {
     return 'global';
   }
+  const isNamedRule = Boolean(leaf.rule && selection.rules?.includes(leaf.id));
+  if (wanted === 'global' && isNamedRule && item.scopes.includes('project')) return 'project';
   return undefined;
 }
 

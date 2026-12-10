@@ -64,6 +64,8 @@ describe('catalog', () => {
         'language',
         'scope-discipline',
         'commits',
+        'ai-docs',
+        'ai-sdlc',
         'comments',
         'readability',
         'tests',
@@ -77,7 +79,7 @@ describe('catalog', () => {
         'tool-call-hygiene',
       ]),
     );
-    expect(RULE_IDS).toHaveLength(17);
+    expect(RULE_IDS).toHaveLength(19);
   });
 
   it('ships the worktree command and instruction as one choice', () => {
@@ -143,6 +145,40 @@ describe('rule selection', () => {
       files: ['rules/comments.md'],
       claudeMd: ['claude-md/comments.md'],
     });
+  });
+
+  it('places the project-only AI docs rule in the project when engineering rules go global', () => {
+    const planned = resolveItems(
+      { categories: ['engineering-rules'], global: ['engineering-rules'], rules: ['ai-docs'] },
+      '/project',
+      env,
+      'linux',
+    );
+
+    expect(planned.map(({ item, target }) => [item.id, target.scope])).toEqual([
+      ['ai-docs', 'project'],
+    ]);
+  });
+
+  it('leaves the project-only AI docs rule out of a global run that names no rules', () => {
+    const planned = resolveItems(
+      { categories: ['engineering-rules'], global: ['engineering-rules'] },
+      '/project',
+      env,
+      'linux',
+    );
+
+    expect(planned.filter(({ target }) => target.scope === 'project')).toEqual([]);
+  });
+
+  it('leaves the AI SDLC rule out without the engineering plugins', () => {
+    expect(select(['engineering-rules'], ['ai-sdlc'])).toEqual([]);
+  });
+
+  it('installs the AI SDLC rule with the engineering plugins', () => {
+    const items = select(['engineering-rules', 'engineering-plugins'], ['ai-sdlc']);
+
+    expect(items.map((item) => item.id)).toContain('ai-sdlc');
   });
 
   it('selects individual context rules without the compaction plugin', () => {

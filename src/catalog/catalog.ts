@@ -130,6 +130,29 @@ const plannotator: PluginItem = {
   marketplace: { name: 'plannotator', source: 'backnotprop/plannotator' },
 };
 
+const aiDocs: FilesItem = {
+  kind: 'files',
+  id: 'ai-docs',
+  category: 'engineering-rules',
+  label: 'AI documentation (.ai/ directory)',
+  scopes: ['project'],
+  agents: ALL_AGENTS,
+  files: [],
+  claudeMd: ['claude-md/ai-docs.md'],
+  settings: { plansDirectory: '.ai/plans' },
+};
+
+const aiSdlc: FilesItem = {
+  kind: 'files',
+  id: 'ai-sdlc',
+  category: 'engineering-rules',
+  label: 'AI SDLC',
+  scopes: BOTH,
+  requires: 'engineering-plugins',
+  files: [],
+  claudeMd: ['claude-md/ai-sdlc.md'],
+};
+
 const planFirst: FilesItem = {
   kind: 'files',
   id: 'plan-first',
@@ -208,6 +231,7 @@ function fragmentRule(
 function ruleHint({ scopes, agents }: Pick<Item, 'scopes' | 'agents'>, hint?: string) {
   const restrictions = [
     !scopes.includes('project') && 'global only',
+    !scopes.includes('global') && 'project only',
     !agents && 'Claude only',
     hint,
   ].filter(Boolean);
@@ -233,9 +257,11 @@ export const RULE_CHOICES: readonly RuleChoice[] = [
   fragmentRule(engineeringRules, 'language', 'Language'),
   fragmentRule(engineeringRules, 'scope-discipline', 'Scope discipline'),
   fragmentRule(engineeringRules, 'commits', 'Commits'),
+  standaloneRule(aiDocs, 'saves plan mode plans to .ai/plans'),
   fragmentRule(engineeringRules, 'tests', 'Tests', 'rules/tests.md'),
   fragmentRule(engineeringRules, 'evals', 'Running evals'),
   standaloneRule(gitWorktrees, 'put ~/.local/bin on PATH (macOS and Linux)'),
+  standaloneRule(aiSdlc, 'installs only with Engineering plugins'),
   standaloneRule(planFirst),
   standaloneRule(plannotator),
   fragmentRule(contextRules, 'save-context', 'Save context'),
@@ -299,6 +325,8 @@ export const ITEMS: readonly Item[] = [
     ...engineeringRules,
     ...ruleFiles(rulesFor(engineeringRules.id)),
   },
+  aiDocs,
+  aiSdlc,
   gitWorktrees,
 
   ccToolkit('fd3', 'engineering-plugins', 'fd3: spec-driven delivery pipeline'),
