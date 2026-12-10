@@ -160,6 +160,17 @@ describe('rule selection', () => {
     ]);
   });
 
+  it('leaves the project-only AI docs rule out of a global run that names no rules', () => {
+    const planned = resolveItems(
+      { categories: ['engineering-rules'], global: ['engineering-rules'] },
+      '/project',
+      env,
+      'linux',
+    );
+
+    expect(planned.filter(({ target }) => target.scope === 'project')).toEqual([]);
+  });
+
   it('leaves the AI SDLC rule out without the engineering plugins', () => {
     expect(select(['engineering-rules'], ['ai-sdlc'])).toEqual([]);
   });

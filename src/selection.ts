@@ -202,7 +202,8 @@ function defaultScope(leaf: Leaf, selection: Selection): Scope | undefined {
   if (wanted === 'project' && selection.scope !== 'project' && item.scopes.includes('global')) {
     return 'global';
   }
-  if (wanted === 'global' && item.scopes.includes('project')) return 'project';
+  const isNamedRule = Boolean(leaf.rule && selection.rules?.includes(leaf.id));
+  if (wanted === 'global' && isNamedRule && item.scopes.includes('project')) return 'project';
   return undefined;
 }
 
