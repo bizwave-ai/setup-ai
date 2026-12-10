@@ -26,6 +26,7 @@ Patterns* and Smart's *BDD in Action*.
 - **Keep a test only if it catches regressions, survives a refactoring that keeps
   behaviour, runs fast and reads easily.** One that fails any of these gets deleted or
   rewritten; never give up resistance to refactoring.
+- **Each test fails on a bug a user or caller would notice.**
 - **Write tests black-box, from the behaviour.** Use coverage only to find untested code,
   never as a target.
 
@@ -35,7 +36,8 @@ Classify the production code first:
 
 | Code | Tests |
 |---|---|
-| Domain logic and algorithms: complex, few collaborators | Unit tests, thoroughly: every rule, edge case and counterexample |
+| Domain logic and algorithms: complex, few collaborators | Black-box unit tests through the module's public entry point: every rule, edge case and counterexample |
+| Input to output: CLI, parser, generator, API response | Golden tests of the whole output; a controller's response is checked this way inside its integration tests |
 | Controllers and orchestration: simple, many collaborators | A few integration tests: the longest happy path, plus edge cases unit tests cannot reach |
 | Trivial code: getters, mapping, glue | None |
 | Overcomplicated: logic tangled with I/O | None as it stands; propose a Humble Object split (logic out, a thin controller left), then test each part by its row |
@@ -93,8 +95,8 @@ Classify the production code first:
 - **Assert the contract the caller relies on**: the returned value, the persisted state, an
   event or log code a consumer keys off. Prefer output over state over interactions. Never
   message wording, error text or internal calls the result already proves.
-- **Expected values are literals worked out by hand**; recomputing them with production code
-  makes a tautology.
+- **Expected values are literals worked out by hand, or a golden file reviewed line by
+  line**; recomputing them with production code makes a tautology.
 - **Parameterize only when every row is self-evident**; give complex cases their own tests.
 - **No casts or `any` when the types already fit.** A cast hides the mismatch the test
   should catch.
@@ -131,6 +133,8 @@ Classify the production code first:
 
 - A test that matches its scenario and fails has found a production bug: report it, never
   bend the test until it passes.
+- A failing golden test shows changed output: accept the new golden file only when every
+  line of its diff is the intended change; any other line is a bug to report.
 - A test that departs from its scenario (wiring, setup, wrong double) gets fixed to match
   it.
 - A run that fails before any assertion (database down, missing config) is an environment
