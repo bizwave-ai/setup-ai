@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.2.0](https://github.com/bizwave-ai/setup-ai/compare/v0.1.0...v0.2.0) (2026-12-11)
+
+
+### Features
+
+* add AI documentation and AI SDLC rules ([#22](https://github.com/bizwave-ai/setup-ai/issues/22)) ([d9d4ced](https://github.com/bizwave-ai/setup-ai/commit/d9d4ced0a0b1741af70a5ffcddefe3e2db53a9bd))
+* add Claude Code settings as a global-only category ([#21](https://github.com/bizwave-ai/setup-ai/issues/21)) ([f769a9f](https://github.com/bizwave-ai/setup-ai/commit/f769a9f4558284249715fbf4d45650de3d7b6023))
+* add golden tests and user-visible bugs to the testing rules ([#23](https://github.com/bizwave-ai/setup-ai/issues/23)) ([5bf690e](https://github.com/bizwave-ai/setup-ai/commit/5bf690efce765c3f5b3645b139ade842d266cf80))
+* add interactive rules and guard secret-store reads ([#19](https://github.com/bizwave-ai/setup-ai/issues/19)) ([9f40e0e](https://github.com/bizwave-ai/setup-ai/commit/9f40e0ef8b3170d355599f97ffb8e64a7a3c9a21))
+* add opt-in categories and clean up setup backups after a successful install ([618f177](https://github.com/bizwave-ai/setup-ai/commit/618f1777038d2a569b494fddb69867c25c822715))
+* add selectable rule groups and bundle wt ([#14](https://github.com/bizwave-ai/setup-ai/issues/14)) ([a4fa2d8](https://github.com/bizwave-ai/setup-ai/commit/a4fa2d8ecfff641e2d4421e90ca57382d0bcc7e2))
+* add testing rules and an eval for them ([#16](https://github.com/bizwave-ai/setup-ai/issues/16)) ([a7a32c0](https://github.com/bizwave-ai/setup-ai/commit/a7a32c0bc99bb8807419fa0799ce02d216775936))
+* install readability rules and give them to Codex and oh-my-pi ([#12](https://github.com/bizwave-ai/setup-ai/issues/12)) ([69b370d](https://github.com/bizwave-ai/setup-ai/commit/69b370d173b137825a0cf2780d4b05b1c3d779c5))
+* make setup agent-first with exact install scopes ([#18](https://github.com/bizwave-ai/setup-ai/issues/18)) ([1cab8a3](https://github.com/bizwave-ai/setup-ai/commit/1cab8a354f6a3f1907fea2dcd48d56263237d968))
+* provision Agent Browser with its skill ([#13](https://github.com/bizwave-ai/setup-ai/issues/13)) ([6bbebb6](https://github.com/bizwave-ai/setup-ai/commit/6bbebb6a787873a8bdd9234be0d1c5484b313e32))
+
+
+### Bug Fixes
+
+* guard Grep searches through secret files ([#20](https://github.com/bizwave-ai/setup-ai/issues/20)) ([caef5c2](https://github.com/bizwave-ai/setup-ai/commit/caef5c2c77ed21aa544576c6c2de9bb96bfbd9ac))
+* keep installation output concise ([#11](https://github.com/bizwave-ai/setup-ai/issues/11)) ([cc3e916](https://github.com/bizwave-ai/setup-ai/commit/cc3e916147420b2fc7610b390eb7b8ba5b3ba2c2))
+* leave the generated CHANGELOG out of Biome ([#5](https://github.com/bizwave-ai/setup-ai/issues/5)) ([3d5cef0](https://github.com/bizwave-ai/setup-ai/commit/3d5cef0bcdcd30aaa8c2412380c152f26af6c83d))
+* run the interview outside a Claude Code session and say why claude failed ([#9](https://github.com/bizwave-ai/setup-ai/issues/9)) ([615a9e6](https://github.com/bizwave-ai/setup-ai/commit/615a9e62a185b0a6eedf9e19fb94a3e81823ff87))
+
 ## 0.1.0 (2026-11-30)
 
 
