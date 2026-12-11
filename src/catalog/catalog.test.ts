@@ -46,10 +46,8 @@ describe('catalog', () => {
         expect(typeof fragment, `${item.id}: catalog fragments are files`).toBe('string');
         expect(existsSync(payload(String(fragment))), `${item.id}: ${fragment}`).toBe(true);
       }
-      if (item.bundledCommand) {
-        expect(existsSync(payload(item.bundledCommand)), `${item.id}: ${item.bundledCommand}`).toBe(
-          true,
-        );
+      for (const command of item.bundledCommands ?? []) {
+        expect(existsSync(payload(command)), `${item.id}: ${command}`).toBe(true);
       }
     }
   });
@@ -85,7 +83,7 @@ describe('catalog', () => {
   it('ships the worktree command and instruction as one choice', () => {
     expect(ITEMS.find((item) => item.id === 'git-worktrees')).toMatchObject({
       kind: 'files',
-      bundledCommand: 'bin/wt',
+      bundledCommands: ['bin/wt', 'bin/wt-clean'],
       claudeMd: ['claude-md/git-worktrees.md'],
       platforms: expect.arrayContaining(['darwin', 'linux']),
     });

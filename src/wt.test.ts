@@ -468,6 +468,16 @@ exec "$REAL_GIT" "$@"
     expect(await readFile(join(destination, 'keep'), 'utf8')).toBe('untouched');
   });
 
+  it('installs a wt-clean that reports a directory without repositories', async () => {
+    const empty = join(root, 'empty');
+    await mkdir(empty);
+
+    const result = command(join(home, '.local/bin/wt-clean'), [], empty);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('no repositories below this directory');
+  });
+
   it('leaves no worktree when the remote query fails', () => {
     git('remote', 'set-url', 'origin', join(root, 'missing.git'));
 

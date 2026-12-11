@@ -117,7 +117,7 @@ const gitWorktrees: FilesItem = {
   platforms: ['darwin', 'linux'],
   files: [],
   claudeMd: ['claude-md/git-worktrees.md'],
-  bundledCommand: 'bin/wt',
+  bundledCommands: ['bin/wt', 'bin/wt-clean'],
 };
 
 const plannotator: PluginItem = {

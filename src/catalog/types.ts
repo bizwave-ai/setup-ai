@@ -85,8 +85,8 @@ export interface FilesItem extends ItemBase {
   otherAgentsOnly?: readonly string[];
   /** CLAUDE.md sections: fragments inside `payload/claude-md/`, absolute paths to the user's own, or text built from their answers. */
   claudeMd?: readonly ClaudeMdSource[];
-  /** Path inside `payload/` for an executable installed once in the user's bin dir. */
-  bundledCommand?: string;
+  /** Paths inside `payload/` for executables installed once in the user's bin dir. */
+  bundledCommands?: readonly string[];
   hooks?: readonly HookSpec[];
   statusLine?: { script: string };
   /** Keys set in Claude's `settings.json` where the item installs, `env` included; never secrets, since the plan shows them. */

@@ -1,7 +1,7 @@
 import { existsSync, lstatSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, sep } from 'node:path';
+import { basename, dirname, sep } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import * as p from '@clack/prompts';
 import {
@@ -493,10 +493,9 @@ function shortener(projectDir: string): (path: string) => string {
 const targetLabel = (target: Target) =>
   target.name ? `${target.scope}: ${target.name}` : target.scope;
 
-function plannedChanges({ item, target, commandCopy }: PlannedItem, platform: NodeJS.Platform) {
-  const changes = planItem(item, target, platform);
-  if (commandCopy) changes.unshift({ type: 'write-file', path: commandCopy.path });
-  return changes;
+function plannedChanges({ item, target, commandCopies }: PlannedItem, platform: NodeJS.Platform) {
+  const copies: Change[] = (commandCopies ?? []).map(({ path }) => ({ type: 'write-file', path }));
+  return [...copies, ...planItem(item, target, platform)];
 }
 
 async function choosePlacement(options: RunOptions, env: NodeJS.ProcessEnv, machine: Machine) {
@@ -524,21 +523,26 @@ async function choosePlacement(options: RunOptions, env: NodeJS.ProcessEnv, mach
   return placementChoices(selection, options.projectDir, env, machine.platform, personalDocument);
 }
 
-async function installBundledWt(
-  { from, path }: NonNullable<PlannedItem['commandCopy']>,
+async function installBundledCommand(
+  { from, path }: NonNullable<PlannedItem['commandCopies']>[number],
   backups: Set<string>,
 ): Promise<void> {
   const existing = lstatSync(path, { throwIfNoEntry: false });
+  const managedMarker = `\n# Managed by setup-ai: ${basename(path)}\n`;
   if (
     existing &&
-    (!existing.isFile() ||
-      !/^#![^\n]*\n# Managed by setup-ai: wt\n/.test(await readFile(path, 'utf8')))
+    (!existing.isFile() || !isManagedBy(await readFile(path, 'utf8'), managedMarker))
   ) {
     throw new Error(`Not overwriting an unmanaged command at ${path}`);
   }
   const content = await readFile(new URL(from, PAYLOAD_DIR));
   const result = await writeFileAtomic(path, content, 0o755, backups);
   p.log.message(`${result}: ${path}`);
+}
+
+function isManagedBy(content: string, marker: string): boolean {
+  const shebangEnd = content.indexOf('\n');
+  return content.startsWith('#!') && content.startsWith(marker, shebangEnd);
 }
 
 function prepareSharedProject(planned: PlannedItem[]): string | undefined {
@@ -616,7 +620,7 @@ function planSummary(
           path: importPath,
           sections: [PROJECT_IMPORT_SECTION.body],
         };
-        changes.splice(entry.commandCopy ? 1 : 0, 0, change);
+        changes.splice(entry.commandCopies?.length ?? 0, 0, change);
         showImport = false;
       }
       const lines = changes.map((change) => `    ${describeChange(change, shorten)}`);
@@ -714,7 +718,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
 
   const failed: string[] = [];
   let blockedByCommand: Item | undefined;
-  for (const [index, { item, target, commandCopy }] of planned.entries()) {
+  for (const [index, { item, target, commandCopies }] of planned.entries()) {
     if (abort.signal.aborted) break;
     if (item === blockedByCommand) continue;
     const title = `${item.label} (${targetLabel(target)})`;
@@ -722,9 +726,9 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
     if (planned[index - 1]?.item !== item) {
       p.log.step(planned[index + 1]?.item === item ? `${item.label} (${target.scope})` : title);
     }
-    if (commandCopy) {
+    if (commandCopies) {
       try {
-        await installBundledWt(commandCopy, backups);
+        for (const copy of commandCopies) await installBundledCommand(copy, backups);
       } catch (error) {
         blockedByCommand = item;
         failed.push(title);
