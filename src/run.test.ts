@@ -1235,7 +1235,8 @@ describe('strict project setup', () => {
     expect(await readFile(join(project, '.claude/settings.json'), 'utf8')).toContain(
       'protect-secrets.js',
     );
-    expect(existsSync(join(project, '.claude/rules/tests.md'))).toBe(true);
+    expect(existsSync(join(project, '.claude/rules/tests.md'))).toBe(false);
+    expect(existsSync(join(project, '.agents/rules/tests.md'))).toBe(true);
     expect(existsSync(join(project, '.claude/CLAUDE.md'))).toBe(false);
     expect(await readdir(home)).toEqual(['project']);
   });

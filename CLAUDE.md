@@ -59,6 +59,8 @@ for working on this repo.
   of `CLAUDE.md`. `payload/rules/` holds only path-scoped rules, which work only from there.
   Each rule's frontmatter carries `paths` for Claude, the same list as `globs` for oh-my-pi,
   and a single-quoted `description` saying when to read it, which Codex's list quotes.
+  A rule a cc-toolkit plugin covers for Claude (`rules/tests.md`, by `test-writing`) is
+  `otherAgentsOnly`: only Codex and oh-my-pi get its file, while its `CLAUDE.md` section stays.
 - MCP header values come from environment variables at install time and reach
   `claude mcp add-json` on stdin. Keep them out of the plan, log lines and arguments.
 - Nothing personal goes into `payload/` or the catalog. A user's own MCP servers, skills and

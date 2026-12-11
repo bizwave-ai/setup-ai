@@ -8,9 +8,10 @@ itself (`--only engineering-rules --rules tests`):
 
 - **control**: nothing installed;
 - **rules**: what a user gets: the Tests section in the agent's instructions file
-  (`CLAUDE.md` or `AGENTS.md`) and the Tests rule (Claude Code: `rules/`, loaded when a test
-  file is read or written; Codex: `~/.agents/rules`, listed in an `AGENTS.md` index; oh-my-pi:
-  `~/.agents/rules`, listed by its description);
+  (`CLAUDE.md` or `AGENTS.md`), and for Codex and oh-my-pi the Tests rule too (Codex:
+  `~/.agents/rules`, listed in an `AGENTS.md` index; oh-my-pi: `~/.agents/rules`, listed by
+  its description). Claude Code gets the detailed rules from the `test-writing` plugin, which
+  this eval does not install, so its arm measures the section alone;
 - **slim**: the same install with the section cut back to its opening paragraph, to show
   whether the rest of the always-loaded section earns its place.
 

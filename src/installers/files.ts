@@ -89,16 +89,17 @@ function copies(item: FilesItem, target: Target): Copy[] {
     path: join(dir, to),
     executable: isExecutable(to),
   });
+  const claudeFiles = item.files.filter((file) => !item.otherAgentsOnly?.includes(file));
   if (sharesProjectDocument(target)) {
     const list = target.projectDocument.nativeClaude
-      ? item.files.map((file) => copy(file, target.dir))
+      ? claudeFiles.map((file) => copy(file, target.dir))
       : [];
     list.push(
       ...item.files.filter(isRule).map((file) => copy(file, join(target.projectDir, '.agents'))),
     );
     return list;
   }
-  if (target.agent === 'claude') return item.files.map((file) => copy(file, target.dir));
+  if (target.agent === 'claude') return claudeFiles.map((file) => copy(file, target.dir));
 
   const scripts = new Set((item.hooks ?? []).map((hook) => hook.script));
   const list = item.files.filter((file) => scripts.has(file)).map((file) => copy(file, target.dir));

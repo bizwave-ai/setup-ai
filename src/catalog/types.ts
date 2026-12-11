@@ -81,6 +81,8 @@ export interface FilesItem extends ItemBase {
   kind: 'files';
   /** Paths inside `payload/`, which mirrors the layout of a Claude config dir. */
   files: readonly string[];
+  /** Entries of `files` that Claude skips and only Codex and oh-my-pi get. */
+  otherAgentsOnly?: readonly string[];
   /** CLAUDE.md sections: fragments inside `payload/claude-md/`, absolute paths to the user's own, or text built from their answers. */
   claudeMd?: readonly ClaudeMdSource[];
   /** Path inside `payload/` for an executable installed once in the user's bin dir. */
