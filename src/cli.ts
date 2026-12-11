@@ -100,7 +100,7 @@ const program = new Command()
   )
   .option(
     '--only <categories>',
-    'comma-separated categories to set up (default: recommended categories)',
+    'comma-separated categories to set up (default: every category that is not opt-in)',
     categoryList,
   )
   .option(
