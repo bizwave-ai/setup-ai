@@ -155,14 +155,14 @@ describe.skipIf(!supported)('installed wt', () => {
 
   it('tracks a remote branch and uses an existing local branch', () => {
     git('push', 'origin', 'main:refs/heads/pr-42');
-    const remoteResult = execute(['review', 'pr-42']);
+    const remoteResult = execute(['review', '--branch', 'pr-42']);
     expect(remoteResult.status, remoteResult.stderr).toBe(0);
     const sibling = join(root, 'repo-review');
     expect(
       command('git', ['rev-parse', '--abbrev-ref', '@{upstream}'], sibling).stdout.trim(),
     ).toBe('origin/pr-42');
     git('branch', 'local-branch');
-    const localResult = execute(['local', 'local-branch']);
+    const localResult = execute(['local', '--branch', 'local-branch']);
     expect(localResult.status, localResult.stderr).toBe(0);
     expect(
       command('git', ['branch', '--show-current'], join(root, 'repo-local')).stdout.trim(),
@@ -198,11 +198,68 @@ describe.skipIf(!supported)('installed wt', () => {
     git('checkout', 'main');
     git('config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main');
     git('update-ref', '-d', 'refs/remotes/origin/develop');
-    const result = execute(['base-check'], repo, { WT_BASE: 'origin/develop' });
+    const result = execute(['base-check', '--base', 'origin/develop']);
     expect(result.status, result.stderr).toBe(0);
     expect(command('git', ['rev-parse', 'HEAD'], join(root, 'repo-base-check')).stdout.trim()).toBe(
       baseCommit,
     );
+  });
+
+  it('cuts a new branch from a local base ref without fetching it', async () => {
+    git('checkout', '-b', 'feat/login');
+    await writeFile(join(repo, 'login.txt'), 'login\n');
+    git('add', 'login.txt');
+    git('commit', '-m', 'login');
+    const baseCommit = git('rev-parse', 'HEAD');
+    git('checkout', 'main');
+
+    const result = execute(['stacked', '-b', 'feat/login']);
+
+    expect(result.status, result.stderr).toBe(0);
+    const sibling = join(root, 'repo-stacked');
+    expect(command('git', ['branch', '--show-current'], sibling).stdout.trim()).toBe(
+      'feat/stacked',
+    );
+    expect(command('git', ['rev-parse', 'HEAD'], sibling).stdout.trim()).toBe(baseCommit);
+  });
+
+  it('ignores the base for an existing branch and says so', () => {
+    git('branch', 'feat/existing');
+
+    const result = execute(['existing', '--base', 'origin/main']);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain(
+      'branch feat/existing already exists, ignoring --base origin/main',
+    );
+  });
+
+  it.each([
+    { args: ['review', 'pr-42'], message: 'use --branch pr-42' },
+    { args: ['review', '--force'], message: 'unknown option: --force' },
+    { args: ['review', '--base'], message: '--base needs a ref' },
+  ])('rejects $args', ({ args, message }) => {
+    const result = execute(args);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(message);
+    expect(existsSync(join(root, 'repo-review'))).toBe(false);
+  });
+
+  it('seeds from the main checkout when run inside a linked worktree', async () => {
+    const linked = join(root, 'repo-linked');
+    git('worktree', 'add', '-b', 'linked', linked);
+    await mkdir(join(repo, '.zvec-grep'));
+    await writeFile(join(repo, '.zvec-grep/index'), 'main index\n');
+    await writeFile(join(repo, 'CLAUDE.local.md'), 'main rules\n');
+    await writeFile(join(linked, 'CLAUDE.local.md'), 'stale rules\n');
+
+    const result = execute(['from-linked'], linked);
+
+    expect(result.status, result.stderr).toBe(0);
+    const sibling = join(root, 'repo-from-linked');
+    expect(await readFile(join(sibling, 'CLAUDE.local.md'), 'utf8')).toBe('main rules\n');
+    expect(await readFile(join(sibling, '.zvec-grep/index'), 'utf8')).toBe('main index\n');
   });
 
   it('creates a worktree from a rewritten remote base without moving the local branch', () => {
@@ -376,7 +433,7 @@ exec "$REAL_GIT" "$@"
       await writeFile(join(repo, 'CLAUDE.local.md'), 'local rules\n');
       await writeFile(join(repo, seedPath), 'local settings\n');
 
-      const result = execute(['conflict', 'seed-conflict']);
+      const result = execute(['conflict', '--branch', 'seed-conflict']);
       const sibling = join(root, 'repo-conflict');
 
       expect(result.status).toBe(1);

@@ -5,26 +5,33 @@
 # and can rebuild the index with a configured, executable guard.
 #
 # Usage:
-#   wt <name> [branch-name]
-#   WT_INSTALL=1 wt <name> [branch-name]  # install dependencies on a trusted branch
+#   wt <name> [-b|--base <ref>] [--branch <branch>]
+#   WT_INSTALL=1 wt <name> ...  # install dependencies on a trusted branch
 #
-#   <name>         Short name of the new worktree. The directory is created
-#                  as a sibling of the repository root, named
-#                  <repo>-<name> (slashes in <name> become dashes).
-#   [branch-name]  Branch to check out. Defaults to <name> prefixed with
-#                  feat/; a <name> containing a slash is used as the full
-#                  branch name. An existing local branch is used as-is; a
-#                  branch that exists only on the remote is checked out
-#                  tracking it. New branches start from origin's default
-#                  branch, unless WT_BASE names another remote/branch.
+#   <name>             Short name of the new worktree. The directory is
+#                      created as a sibling of the repository root, named
+#                      <repo>-<name> (slashes in <name> become dashes).
+#   -b, --base <ref>   Where a new branch is cut from. Defaults to origin's
+#                      default branch. A <remote>/<branch> ref is fetched
+#                      first; anything else (local branch, tag, SHA) is
+#                      used as it is.
+#   --branch <branch>  Branch to check out. Defaults to <name> prefixed with
+#                      feat/; a <name> containing a slash is used as the full
+#                      branch name. An existing local branch is used as-is; a
+#                      branch that exists only on origin is checked out
+#                      tracking it; in both cases --base is ignored.
+#                      Otherwise a new branch is cut from the base.
 #
 # Example (run from anywhere inside a repo at ~/code/app):
-#   wt feature-login            -> ~/code/app-feature-login  on branch feat/feature-login
-#   wt fix/api/login            -> ~/code/app-fix-api-login  on branch fix/api/login
-#   wt review pr-42             -> ~/code/app-review         on branch pr-42
+#   wt feature-login                -> ~/code/app-feature-login  on feat/feature-login
+#   wt fix/api/login                -> ~/code/app-fix-api-login  on fix/api/login
+#   wt login -b origin/release-2.0  -> ~/code/app-login          on feat/login from origin/release-2.0
+#   wt stacked -b feat/login        -> ~/code/app-stacked        on feat/stacked from local feat/login
+#   wt review --branch pr-42        -> ~/code/app-review         on pr-42
 
 set -euo pipefail
 
+# Copied from the main checkout, since a linked worktree's copies may be stale.
 LOCAL_FILES=(
   "CLAUDE.local.md"
   ".claude/settings.local.json"
@@ -33,14 +40,32 @@ LOCAL_FILES=(
 
 die() { printf 'wt: %s\n' "$1" >&2; exit 1; }
 
-[[ -n "${1:-}" ]] || die "usage: wt <name> [branch-name]"
+usage="usage: wt <name> [-b|--base <ref>] [--branch <branch>]"
+
+name=""
+base_ref=""
+branch_name=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -b|--base)
+      [[ -n "${2:-}" ]] || die "$1 needs a ref"
+      base_ref="$2"; shift 2 ;;
+    --branch)
+      [[ -n "${2:-}" ]] || die "--branch needs a branch name"
+      branch_name="$2"; shift 2 ;;
+    -*) die "unknown option: $1; $usage" ;;
+    *)
+      [[ -z "$name" ]] || die "unexpected argument: $1 (use --branch $1 to name the branch)"
+      name="$1"; shift ;;
+  esac
+done
+[[ -n "$name" ]] || die "$usage"
 
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
   || die "not inside a git repository"
 
-name="$1"
-if [[ -n "${2:-}" ]]; then
-  branch_name="$2"
+if [[ -n "$branch_name" ]]; then
+  :
 elif [[ "$name" == */* ]]; then
   branch_name="$name"
 else
@@ -67,14 +92,12 @@ worktree_path="$(dirname "$current_worktree_root")/$worktree_name"
 [[ -e "$worktree_path" ]] && die "path already exists: $worktree_path"
 
 create_worktree() {
-  local worktree_path="$1" branch_name="$2"
-  # Existing branches are looked up on the same remote as the base.
-  local base_ref="${WT_BASE:-}" remote=origin remote_rc=0
-  if [[ -n "$base_ref" ]]; then
-    remote="${base_ref%%/*}"
-  fi
+  local worktree_path="$1" branch_name="$2" base_ref="$3"
+  # Existing branches are looked up on origin, whatever the base.
+  local remote=origin remote_rc=0
 
   if git show-ref --verify --quiet "refs/heads/$branch_name"; then
+    warn_base_ignored "$branch_name" "$base_ref"
     echo "==> Creating worktree $worktree_path (existing local branch: $branch_name)"
     git worktree add "$worktree_path" "$branch_name"
   else
@@ -85,6 +108,7 @@ create_worktree() {
       || die "failed to query remote $remote"
 
     if [[ $remote_rc -eq 0 ]]; then
+      warn_base_ignored "$branch_name" "$base_ref"
       echo "==> Fetching $remote/$branch_name"
       git fetch "$remote" "+refs/heads/$branch_name:refs/remotes/$remote/$branch_name" --quiet \
         || die "failed to fetch $remote/$branch_name"
@@ -92,19 +116,32 @@ create_worktree() {
       echo "==> Creating worktree $worktree_path (tracking $remote/$branch_name)"
       git worktree add --track -b "$branch_name" "$worktree_path" "$remote/$branch_name"
     else
-      if [[ -z "$base_ref" ]]; then
-        base_ref="$(default_base_ref "$remote")"
-      fi
-      echo "==> Fetching $base_ref"
-      git fetch --quiet -- "$remote" "+refs/heads/${base_ref#*/}:refs/remotes/$base_ref" \
-        || die "failed to fetch $base_ref"
-      git rev-parse --verify --quiet "$base_ref" >/dev/null \
+      [[ -n "$base_ref" ]] || base_ref="$(default_base_ref "$remote")"
+      fetch_base "$base_ref"
+      git rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null \
         || die "base ref not found: $base_ref"
 
       echo "==> Creating worktree $worktree_path (new branch: $branch_name from $base_ref)"
       git worktree add -b "$branch_name" "$worktree_path" "$base_ref"
     fi
   fi
+}
+
+warn_base_ignored() {
+  [[ -n "$2" ]] && echo "wt: branch $1 already exists, ignoring --base $2" >&2
+  return 0
+}
+
+# A base starting with a remote's name is fetched before use; others are local.
+fetch_base() {
+  local base_ref="$1" remote
+  while IFS= read -r remote; do
+    [[ "$base_ref" == "$remote/"* ]] || continue
+    echo "==> Fetching $base_ref"
+    git fetch --quiet -- "$remote" "+refs/heads/${base_ref#"$remote"/}:refs/remotes/$base_ref" \
+      || die "failed to fetch $base_ref"
+    return
+  done < <(git remote)
 }
 
 default_base_ref() {
@@ -116,15 +153,15 @@ default_base_ref() {
       return
     fi
   done <<<"$head"
-  die "cannot determine default branch for $remote; set WT_BASE=<remote>/<branch>"
+  die "cannot determine default branch for $remote; pass --base <ref>"
 }
 
 copy_local_files() {
-  local current_worktree_root="$1" worktree_path="$2" file src dest parent
+  local main_worktree_root="$1" worktree_path="$2" file src dest parent
 
   echo "==> Copying local files"
   for file in "${LOCAL_FILES[@]}"; do
-    [[ -e "$current_worktree_root/$file" ]] || continue
+    [[ -e "$main_worktree_root/$file" ]] || continue
     dest="$worktree_path/$file"
     parent="$(dirname "$dest")"
     [[ ! -L "$parent" ]] || die "refusing to seed through a symlink: $parent"
@@ -132,7 +169,7 @@ copy_local_files() {
   done
 
   for file in "${LOCAL_FILES[@]}"; do
-    src="$current_worktree_root/$file"
+    src="$main_worktree_root/$file"
     dest="$worktree_path/$file"
     if [[ -e "$src" ]]; then
       mkdir -p "$(dirname "$dest")"
@@ -177,26 +214,31 @@ find_index_guard() {
   preferred="$(latest_index_guard "$1"/plugins/cache/cc-toolkit/code-index/*/scripts/index-guard.sh)"
   if [[ -x "$preferred" ]]; then
     printf '%s\n' "$preferred"
-  else
-    latest_index_guard \
-      "$HOME"/.ccs/instances/*/plugins/cache/cc-toolkit/code-index/*/scripts/index-guard.sh \
-      "$HOME"/.claude/plugins/cache/cc-toolkit/code-index/*/scripts/index-guard.sh
+    return
   fi
+  local cached
+  cached="$(latest_index_guard \
+    "$HOME"/.ccs/instances/*/plugins/cache/cc-toolkit/code-index/*/scripts/index-guard.sh \
+    "$HOME"/.claude/plugins/cache/cc-toolkit/code-index/*/scripts/index-guard.sh)"
+  # A plugin installed straight from the marketplace checkout has no cache copy.
+  printf '%s\n' "${cached:-$1/plugins/marketplaces/cc-toolkit/plugins/code-index/scripts/index-guard.sh}"
 }
 
 prepare_search_index() {
   local current_worktree_root="$1" worktree_path="$2" main_worktree_root="$3"
-  local index_status index_options index_config_dir index_model index_args guard tmp_dir log
-  local build_args
+  local index_source="" candidate index_options index_config_dir index_model index_args guard
+  local tmp_dir log build_args
 
   echo "==> zvec-grep index"
-  if [[ -d "$current_worktree_root/.zvec-grep" ]] \
-     && index_status="$(zg --status "$current_worktree_root" --color never 2>/dev/null)" \
-     && [[ "$index_status" != *"index not configured"* ]]; then
+  # A worktree without its own index can still copy the main checkout's, which beats a rebuild.
+  for candidate in "$current_worktree_root" "$main_worktree_root"; do
+    if has_index "$candidate"; then index_source="$candidate"; break; fi
+  done
+  if [[ -n "$index_source" ]]; then
     # -c clones on APFS: the index costs no time or space until it diverges.
-    cp -cR "$current_worktree_root/.zvec-grep" "$worktree_path/.zvec-grep" 2>/dev/null \
-      || cp -R "$current_worktree_root/.zvec-grep" "$worktree_path/.zvec-grep"
-    echo "    + .zvec-grep (copied)"
+    cp -cR "$index_source/.zvec-grep" "$worktree_path/.zvec-grep" 2>/dev/null \
+      || cp -R "$index_source/.zvec-grep" "$worktree_path/.zvec-grep"
+    echo "    + .zvec-grep (copied from $index_source)"
   elif configured_index_options "$main_worktree_root"; then
     index_model="${index_options%%$'\t'*}"
     index_args="${index_options#*$'\t'}"
@@ -219,6 +261,13 @@ prepare_search_index() {
   fi
 }
 
+has_index() {
+  local index_status
+  [[ -d "$1/.zvec-grep" ]] \
+    && index_status="$(zg --status "$1" --color never 2>/dev/null)" \
+    && [[ "$index_status" != *"index not configured"* ]]
+}
+
 install_dependencies() {
   local worktree_path="$1"
   if [[ ! -f "$worktree_path/package.json" ]]; then
@@ -231,8 +280,8 @@ install_dependencies() {
   fi
 }
 
-create_worktree "$worktree_path" "$branch_name"
-copy_local_files "$current_worktree_root" "$worktree_path"
+create_worktree "$worktree_path" "$branch_name" "$base_ref"
+copy_local_files "$main_worktree_root" "$worktree_path"
 prepare_search_index "$current_worktree_root" "$worktree_path" "$main_worktree_root"
 install_dependencies "$worktree_path"
 echo "==> Done: $worktree_path"

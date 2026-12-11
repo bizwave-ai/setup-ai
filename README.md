@@ -60,9 +60,11 @@ native `.claude/rules/` copies when selected.
 **Git worktrees (wt)** is selected by default on Linux and macOS in mixed scope.
 It is unavailable in project-only setup because the command goes in `~/.local/bin`.
 Put that directory on `PATH` to invoke `wt`; setup does not change your shell settings.
-New branches start from the default branch on `origin`; set `WT_BASE` to override it.
-Use `WT_INSTALL=1 wt <name> [branch-name]` to install dependencies on a trusted branch
-with a `package.json`. By default, creating a worktree does not run `pnpm install`.
+New branches start from the default branch on `origin`; `--base <ref>` cuts from another
+remote branch, local branch, tag or SHA, and `--branch <branch>` names the branch to check
+out. Local files and the zvec-grep index come from the main checkout, even when `wt` runs
+in a linked worktree. Use `WT_INSTALL=1 wt <name>` to install dependencies on a trusted
+branch with a `package.json`. By default, creating a worktree does not run `pnpm install`.
 
 ### Your personal instructions
 
