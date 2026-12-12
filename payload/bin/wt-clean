@@ -1,0 +1,544 @@
+#!/usr/bin/env python3
+# Managed by setup-ai: wt-clean
+#
+# wt-clean — interactively pick git worktrees and remove them together with
+#            what they leave behind. Branches are left untouched.
+#
+# Usage:
+#   wt-clean
+#
+#   Inside a repository it lists that repository's worktrees. Outside one it
+#   scans the directories right below the current one for repositories and
+#   lists all their worktrees, grouped by repository.
+#
+# Removing a worktree also removes:
+#   - its Docker Compose projects: containers, volumes and networks (volumes and
+#     networks another checkout may share are kept or confirmed first),
+#   - the logs beside it (<worktree>.*.log and .log.exit, written by fd3),
+#   - <worktree>.collegium (left by the collegium plugin),
+#   - the <repo>.worktrees directory holding it, once no worktree is left there
+#     (with whatever else it holds, such as .review/ and baseline logs).
+#
+# Keys:
+#   ↑/↓ or k/j   move
+#   Space        toggle selection (on a repository header: the whole group)
+#   a            toggle all
+#   Enter        remove selected
+#   q / Esc      quit without changes
+#
+# Worktrees with uncommitted changes or submodules (or locked ones) are confirmed
+# one by one with a y/N prompt before being force-removed.
+
+import contextlib
+import curses
+import os
+import re
+import shutil
+import subprocess
+import sys
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+
+COMPOSE_PROJECT = "com.docker.compose.project"
+COMPOSE_WORKING_DIR = "com.docker.compose.project.working_dir"
+
+FLAG_COLOR = 1
+HEADING_COLOR = 2
+LEFTOVER_COLOR = 3
+ENTER_KEYS = (curses.KEY_ENTER, ord("\n"), ord("\r"))
+ESCAPE_KEY = 27
+
+
+def die(msg):
+    print(f"wt-clean: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def run(*args, cwd=None):
+    return subprocess.run(list(args), cwd=cwd, capture_output=True, text=True)
+
+
+def git(*args, cwd=None):
+    return run("git", *args, cwd=cwd)
+
+
+def main():
+    inside_repo = git("rev-parse", "--git-dir").returncode == 0
+    roots = [main_worktree_root()] if inside_repo else find_repositories(os.getcwd())
+    if not roots:
+        die("not inside a git repository, and no repositories below this directory")
+
+    candidates = [w for root in roots for w in removable_worktrees(root)]
+    if not candidates:
+        print("No worktrees to clean")
+        return
+    if not has_usable_terminal():
+        die("needs an interactive terminal that can move the cursor; check TERM")
+
+    docker = Docker()
+
+    # git status is slow in large monorepos, so check all worktrees concurrently.
+    with ThreadPoolExecutor() as pool:
+        for w, dirty in zip(candidates, pool.map(is_dirty, candidates)):
+            w["dirty"] = dirty
+    for w in candidates:
+        w["leftovers"] = find_leftovers(w["path"], docker)
+
+    rows = candidates if inside_repo else with_headers(candidates)
+    # ncurses waits a second after Esc by default, which would delay quitting.
+    os.environ.setdefault("ESCDELAY", "25")
+    chosen = curses.wrapper(pick, rows)
+    if not docker.available:
+        print("! Docker is not reachable; Compose projects were not checked")
+    if not chosen:
+        print("Nothing removed")
+        return
+
+    sys.exit(remove_all(chosen, docker))
+
+
+def has_usable_terminal():
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    try:
+        curses.setupterm()
+    except curses.error:
+        return False
+    return curses.tigetstr("cup") is not None
+
+
+def main_worktree_root():
+    out = git("worktree", "list", "--porcelain").stdout
+    return out.split("\n", 1)[0].removeprefix("worktree ")
+
+
+def find_repositories(directory):
+    # Only main checkouts have a .git directory; linked worktrees have a .git
+    # file and are reached through their repository instead.
+    return [
+        entry.path
+        for entry in sorted(os.scandir(directory), key=lambda e: e.name.lower())
+        if entry.is_dir() and os.path.isdir(os.path.join(entry.path, ".git"))
+    ]
+
+
+def removable_worktrees(root):
+    worktrees = list_worktrees(root)
+    current = os.path.realpath(git("rev-parse", "--show-toplevel").stdout.strip() or ".")
+    repo = os.path.basename(root)
+    # The first entry is the main worktree; the current one can't remove itself.
+    return [
+        {**w, "repo": repo, "root": root}
+        for w in worktrees[1:]
+        if os.path.realpath(w["path"]) != current
+    ]
+
+
+def list_worktrees(root):
+    out = git("worktree", "list", "--porcelain", cwd=root).stdout
+    entries = []
+    for block in out.strip().split("\n\n"):
+        wt = {"locked": False, "prunable": False, "branch": None, "head": ""}
+        for line in block.splitlines():
+            key, _, value = line.partition(" ")
+            if key == "worktree":
+                wt["path"] = value
+            elif key == "HEAD":
+                wt["head"] = value
+            elif key == "branch":
+                wt["branch"] = value.removeprefix("refs/heads/")
+            elif key == "locked":
+                wt["locked"] = True
+            elif key == "prunable":
+                wt["prunable"] = True
+        if "path" in wt:
+            if wt["branch"] is None:
+                wt["branch"] = f"(detached {wt['head'][:7]})"
+            entries.append(wt)
+    return entries
+
+
+def is_missing(wt):
+    # Git never calls a locked worktree prunable, even when its drive is not mounted.
+    return wt["prunable"] or not os.path.isdir(wt["path"])
+
+
+def is_dirty(wt):
+    if is_missing(wt):
+        return False
+    return bool(git("status", "--porcelain", cwd=wt["path"]).stdout.strip())
+
+
+class Docker:
+    """Compose projects on this machine, listed once from Docker resource labels."""
+
+    def __init__(self):
+        self.available = False
+        self.containers = []
+        self.projects_with_resources = set()
+
+        if not shutil.which("docker"):
+            return
+
+        containers = self.list_containers(COMPOSE_PROJECT)
+        if containers is None:
+            return
+        self.available = True
+        self.containers = containers
+
+        for kind in ("volume", "network"):
+            labels = run(
+                "docker", kind, "ls", "--filter", f"label={COMPOSE_PROJECT}",
+                "--format", f'{{{{.Label "{COMPOSE_PROJECT}"}}}}',
+            )
+            self.projects_with_resources.update(labels.stdout.split())
+
+    def list_containers(self, label):
+        """(id, project, working directory) of each container, or None when Docker fails."""
+        result = run(
+            "docker", "ps", "--all", "--filter", f"label={label}", "--format",
+            f'{{{{.ID}}}}\t{{{{.Label "{COMPOSE_PROJECT}"}}}}\t{{{{.Label "{COMPOSE_WORKING_DIR}"}}}}',
+        )
+        if result.returncode != 0:
+            return None
+        return [tuple(line.split("\t", 2)) for line in result.stdout.splitlines()]
+
+    def projects_of(self, path):
+        if not self.available:
+            return []
+        projects = {project for _, project, directory in self.containers if is_within(directory, path)}
+        # A project whose containers are gone keeps only its volumes and
+        # networks, which carry no working directory: match the default name
+        # Compose gives a project in this directory.
+        default = default_project_name(path)
+        projects_with_containers = {project for _, project, _ in self.containers}
+        if default in self.projects_with_resources - projects_with_containers:
+            projects.add(default)
+        return sorted(projects)
+
+    def remove_project(self, project, path):
+        containers = self.list_containers(f"{COMPOSE_PROJECT}={project}")
+        if containers is None:
+            return ["cannot list its containers"]
+
+        own = [id for id, _, directory in containers if is_within(directory, path)]
+        errors = self.remove(["rm", "--force", "--volumes"], own)
+        if not self.owns_resources(project, path, own, containers):
+            print(f"  - kept volumes and networks of compose project {project}")
+            return errors
+
+        for kind, remove in (("volume", ["volume", "rm", "--force"]), ("network", ["network", "rm"])):
+            errors += self.remove(remove, self.resource_ids(kind, project))
+        return errors
+
+    def owns_resources(self, project, path, own, containers):
+        # Checkouts share a project when the compose file or the environment names it,
+        # and volumes and networks don't say which checkout made them.
+        if len(own) < len(containers):
+            return False
+        if own and project == default_project_name(path):
+            return True
+        return confirm(
+            f"Another checkout may use the volumes and networks of compose project {project}. Remove them?"
+        )
+
+    def resource_ids(self, kind, project):
+        result = run("docker", kind, "ls", "--quiet", "--filter", f"label={COMPOSE_PROJECT}={project}")
+        return result.stdout.split()
+
+    def remove(self, command, ids):
+        if not ids:
+            return []
+        result = run("docker", *command, *ids)
+        return [result.stderr.strip()] if result.returncode != 0 else []
+
+
+def is_within(directory, root):
+    if not directory:
+        return False
+    directory, root = os.path.realpath(directory), os.path.realpath(root)
+    return directory == root or directory.startswith(root + os.sep)
+
+
+def default_project_name(path):
+    # Compose lowercases the directory name and drops characters a project
+    # name may not hold.
+    return re.sub(r"[^a-z0-9_-]", "", os.path.basename(path).lower())
+
+
+def find_leftovers(path, docker):
+    collegium = path + ".collegium"
+    return {
+        "compose": docker.projects_of(path),
+        "logs": find_logs(path),
+        "collegium": collegium if os.path.isdir(collegium) else None,
+    }
+
+
+def find_logs(path):
+    parent, name = os.path.split(path)
+    if not os.path.isdir(parent):
+        return []
+
+    entries = [e for e in os.scandir(parent) if e.name.startswith(name + ".")]
+    # The logs of app-1.2 also start with "app-1.".
+    sibling_prefixes = tuple(e.name + "." for e in entries if e.is_dir())
+    return sorted(
+        e.path
+        for e in entries
+        if e.is_file()
+        and e.name.endswith((".log", ".log.exit"))
+        and not e.name.startswith(sibling_prefixes)
+    )
+
+
+def with_headers(worktrees):
+    rows = []
+    for w in worktrees:
+        if not rows or rows[-1]["repo"] != w["repo"]:
+            rows.append({"header": True, "repo": w["repo"]})
+        rows.append(w)
+    return rows
+
+
+def pick(stdscr, rows):
+    return WorktreePicker(stdscr, rows).run()
+
+
+class WorktreePicker:
+    def __init__(self, stdscr, rows):
+        self.stdscr = stdscr
+        self.rows = rows
+        self.worktrees = [r for r in rows if "header" not in r]
+        self.selected = {id(w): False for w in self.worktrees}
+        self.cursor = 0
+        self.top = 0
+        self.name_width = max(len(os.path.basename(w["path"])) for w in self.worktrees)
+        self.branch_width = max(len(w["branch"]) for w in self.worktrees)
+
+    def run(self):
+        with contextlib.suppress(curses.error):
+            curses.curs_set(0)
+        self.init_colors()
+
+        while True:
+            self.draw()
+            key = self.stdscr.getch()
+            if key in ENTER_KEYS:
+                return [w for w in self.worktrees if self.selected[id(w)]]
+            if key in (ord("q"), ESCAPE_KEY):
+                return []
+            self.handle_key(key)
+
+    def init_colors(self):
+        if not curses.has_colors():
+            return
+        curses.use_default_colors()
+        curses.init_pair(FLAG_COLOR, curses.COLOR_YELLOW, -1)
+        curses.init_pair(HEADING_COLOR, curses.COLOR_CYAN, -1)
+        curses.init_pair(LEFTOVER_COLOR, curses.COLOR_MAGENTA, -1)
+
+    def draw(self):
+        self.stdscr.erase()
+        height, width = self.stdscr.getmaxyx()
+        list_height = max(1, height - 4)
+        self.scroll_to_cursor(list_height)
+
+        self.stdscr.addnstr(0, 0, "Select worktrees to remove", width - 1, curses.A_BOLD)
+        visible = range(self.top, min(self.top + list_height, len(self.rows)))
+        for line, index in enumerate(visible, start=2):
+            self.draw_row(line, index, width)
+
+        footer = (
+            f"{sum(self.selected.values())} selected · space toggle · a all · "
+            "enter remove · q quit"
+        )
+        self.stdscr.addnstr(height - 1, 0, footer, width - 1, curses.color_pair(HEADING_COLOR))
+        self.stdscr.refresh()
+
+    def scroll_to_cursor(self, list_height):
+        if self.cursor < self.top:
+            self.top = self.cursor
+        elif self.cursor >= self.top + list_height:
+            self.top = self.cursor - list_height + 1
+
+    def draw_row(self, line, index, width):
+        row = self.rows[index]
+        attr = curses.A_REVERSE if index == self.cursor else curses.A_NORMAL
+        if "header" in row:
+            heading = attr | curses.A_BOLD | curses.color_pair(HEADING_COLOR)
+            self.stdscr.addnstr(line, 0, f" {row['repo']}", width - 1, heading)
+            return
+
+        box = "[x]" if self.selected[id(row)] else "[ ]"
+        name = os.path.basename(row["path"]).ljust(self.name_width)
+        branch = row["branch"].ljust(self.branch_width)
+        text = f"   {box} {name}  {branch}  "
+        self.stdscr.addnstr(line, 0, text, width - 1, attr)
+
+        column = len(text)
+        notes = ((flags(row), FLAG_COLOR), (describe_leftovers(row["leftovers"]), LEFTOVER_COLOR))
+        for note, color in notes:
+            if note and column < width - 1:
+                self.stdscr.addnstr(line, column, note + "  ", width - 1 - column,
+                                    attr | curses.color_pair(color))
+                column += len(note) + 2
+
+    def handle_key(self, key):
+        if key in (curses.KEY_UP, ord("k")):
+            self.cursor = (self.cursor - 1) % len(self.rows)
+        elif key in (curses.KEY_DOWN, ord("j")):
+            self.cursor = (self.cursor + 1) % len(self.rows)
+        elif key == ord(" "):
+            self.toggle(self.worktrees_at_cursor())
+            self.cursor = min(self.cursor + 1, len(self.rows) - 1)
+        elif key == ord("a"):
+            self.toggle(self.worktrees)
+
+    def worktrees_at_cursor(self):
+        row = self.rows[self.cursor]
+        if "header" not in row:
+            return [row]
+        return [w for w in self.worktrees if w["repo"] == row["repo"]]
+
+    def toggle(self, worktrees):
+        state = not all(self.selected[id(w)] for w in worktrees)
+        for w in worktrees:
+            self.selected[id(w)] = state
+
+
+def flags(wt):
+    out = []
+    if wt["dirty"]:
+        out.append("● modified")
+    if wt["locked"]:
+        out.append("(locked)")
+    if is_missing(wt):
+        out.append("(missing)")
+    return "  ".join(out)
+
+
+def describe_leftovers(leftovers):
+    out = []
+    if leftovers["compose"]:
+        out.append("compose")
+    if leftovers["logs"]:
+        out.append(log_count_label(leftovers["logs"]))
+    if leftovers["collegium"]:
+        out.append("collegium")
+    return " · ".join(out)
+
+
+def log_count_label(logs):
+    return f"{len(logs)} log" + ("s" if len(logs) > 1 else "")
+
+
+def remove_all(chosen, docker):
+    outcomes = Counter(remove_worktree(w, docker) for w in chosen)
+    removed = outcomes["removed"] + outcomes["incomplete"]
+
+    for directory, root in sorted({(os.path.dirname(w["path"]), w["root"]) for w in chosen}):
+        remove_worktrees_dir_if_done(directory, root)
+
+    print(
+        f"\n{removed} removed, {outcomes['skipped']} skipped, {outcomes['failed']} failed"
+        + (f", {outcomes['incomplete']} with Docker cleanup errors" if outcomes["incomplete"] else "")
+    )
+    return 1 if outcomes["failed"] or outcomes["incomplete"] else 0
+
+
+def remove_worktree(w, docker):
+    name = os.path.basename(w["path"])
+    args = ["worktree", "remove"]
+    reason = force_reason(w)
+    if reason:
+        if not confirm(f"{name} [{w['branch']}] {reason}. Remove anyway?"):
+            print(f"- skipped {name}")
+            return "skipped"
+        # A locked worktree needs --force twice.
+        args += ["--force", "--force"] if w["locked"] else ["--force"]
+    elif w["prunable"]:
+        args.append("--force")
+
+    result = git(*args, w["path"], cwd=w["root"])
+    if result.returncode != 0:
+        print(f"✗ {name}: {result.stderr.strip()}")
+        return "failed"
+
+    print(f"✓ removed {name}")
+    return "removed" if remove_leftovers(w, docker) else "incomplete"
+
+
+def confirm(question):
+    try:
+        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def force_reason(w):
+    if w["dirty"]:
+        return "has uncommitted changes"
+    if w["locked"]:
+        return "is locked"
+    if has_submodules(w):
+        return "contains submodules"
+    return None
+
+
+def has_submodules(w):
+    if is_missing(w):
+        return False
+    modules = git("rev-parse", "--git-path", "modules", cwd=w["path"]).stdout.strip()
+    # Git creates this directory when a submodule is initialized, and then wants --force.
+    return bool(modules) and os.path.isdir(os.path.join(w["path"], modules))
+
+
+def remove_leftovers(w, docker):
+    """Whether Docker removed everything it was asked to."""
+    leftovers = w["leftovers"]
+    clean = True
+    for project in leftovers["compose"]:
+        errors = docker.remove_project(project, w["path"])
+        clean = clean and not errors
+        mark = "✗" if errors else "✓"
+        print(f"  {mark} compose project {project}" + (f": {'; '.join(errors)}" if errors else ""))
+    for log in leftovers["logs"]:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(log)
+    if leftovers["logs"]:
+        print(f"  ✓ {log_count_label(leftovers['logs'])}")
+    if leftovers["collegium"]:
+        shutil.rmtree(leftovers["collegium"])
+        print(f"  ✓ {os.path.basename(leftovers['collegium'])}")
+    return clean
+
+
+def remove_worktrees_dir_if_done(directory, root):
+    if not directory.endswith(".worktrees") or not os.path.isdir(directory):
+        return
+    if holds_worktree(directory, root) or any(map(holds_checkout, os.scandir(directory))):
+        return
+    shutil.rmtree(directory)
+    print(f"✓ removed {os.path.basename(directory)} (no worktrees left)")
+
+
+def holds_worktree(directory, root):
+    worktrees = list_worktrees(root)
+    prefix = os.path.realpath(directory) + os.sep
+    # Git always lists the main worktree, so an empty list means the query failed.
+    return not worktrees or any(
+        os.path.isdir(w["path"]) and os.path.realpath(w["path"]).startswith(prefix)
+        for w in worktrees
+    )
+
+
+def holds_checkout(entry):
+    return entry.is_dir() and os.path.exists(os.path.join(entry.path, ".git"))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)

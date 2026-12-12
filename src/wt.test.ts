@@ -155,14 +155,14 @@ describe.skipIf(!supported)('installed wt', () => {
 
   it('tracks a remote branch and uses an existing local branch', () => {
     git('push', 'origin', 'main:refs/heads/pr-42');
-    const remoteResult = execute(['review', 'pr-42']);
+    const remoteResult = execute(['review', '--branch', 'pr-42']);
     expect(remoteResult.status, remoteResult.stderr).toBe(0);
     const sibling = join(root, 'repo-review');
     expect(
       command('git', ['rev-parse', '--abbrev-ref', '@{upstream}'], sibling).stdout.trim(),
     ).toBe('origin/pr-42');
     git('branch', 'local-branch');
-    const localResult = execute(['local', 'local-branch']);
+    const localResult = execute(['local', '--branch', 'local-branch']);
     expect(localResult.status, localResult.stderr).toBe(0);
     expect(
       command('git', ['branch', '--show-current'], join(root, 'repo-local')).stdout.trim(),
@@ -198,11 +198,129 @@ describe.skipIf(!supported)('installed wt', () => {
     git('checkout', 'main');
     git('config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main');
     git('update-ref', '-d', 'refs/remotes/origin/develop');
-    const result = execute(['base-check'], repo, { WT_BASE: 'origin/develop' });
+    const result = execute(['base-check', '--base', 'origin/develop']);
     expect(result.status, result.stderr).toBe(0);
     expect(command('git', ['rev-parse', 'HEAD'], join(root, 'repo-base-check')).stdout.trim()).toBe(
       baseCommit,
     );
+  });
+
+  it('cuts a new branch from a local base ref without fetching it', async () => {
+    git('checkout', '-b', 'feat/login');
+    await writeFile(join(repo, 'login.txt'), 'login\n');
+    git('add', 'login.txt');
+    git('commit', '-m', 'login');
+    const baseCommit = git('rev-parse', 'HEAD');
+    git('checkout', 'main');
+
+    const result = execute(['stacked', '--base', 'feat/login']);
+
+    expect(result.status, result.stderr).toBe(0);
+    const sibling = join(root, 'repo-stacked');
+    expect(command('git', ['branch', '--show-current'], sibling).stdout.trim()).toBe(
+      'feat/stacked',
+    );
+    expect(command('git', ['rev-parse', 'HEAD'], sibling).stdout.trim()).toBe(baseCommit);
+  });
+
+  it('ignores the base for an existing branch and says so', () => {
+    git('checkout', '-b', 'feat/existing');
+    git('commit', '--allow-empty', '-m', 'existing work');
+    const existingCommit = git('rev-parse', 'HEAD');
+    git('checkout', 'main');
+
+    const result = execute(['existing', '--base', 'origin/main']);
+
+    expect(result.status, result.stderr).toBe(0);
+    const sibling = join(root, 'repo-existing');
+    expect(command('git', ['branch', '--show-current'], sibling).stdout.trim()).toBe(
+      'feat/existing',
+    );
+    expect(command('git', ['rev-parse', 'HEAD'], sibling).stdout.trim()).toBe(existingCommit);
+    expect(result.stderr).toContain(
+      'branch feat/existing already exists, ignoring --base origin/main',
+    );
+  });
+
+  it.each([
+    { args: ['review', 'pr-42'], message: 'use --branch pr-42' },
+    { args: ['review', '--force'], message: 'unknown option: --force' },
+    { args: ['review', '-b', 'main'], message: 'unknown option: -b' },
+    { args: ['review', '--base'], message: '--base needs a ref' },
+  ])('rejects $args', ({ args, message }) => {
+    const result = execute(args);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(message);
+    expect(existsSync(join(root, 'repo-review'))).toBe(false);
+  });
+
+  it('seeds from the main checkout when run inside a linked worktree', async () => {
+    const linked = join(root, 'repo-linked');
+    git('worktree', 'add', '-b', 'linked', linked);
+    await mkdir(join(repo, '.zvec-grep'));
+    await writeFile(join(repo, '.zvec-grep/index'), 'main index\n');
+    await writeFile(join(repo, 'CLAUDE.local.md'), 'main rules\n');
+    await writeFile(join(linked, 'CLAUDE.local.md'), 'stale rules\n');
+
+    const result = execute(['from-linked'], linked);
+
+    expect(result.status, result.stderr).toBe(0);
+    const sibling = join(root, 'repo-from-linked');
+    expect(await readFile(join(sibling, 'CLAUDE.local.md'), 'utf8')).toBe('main rules\n');
+    expect(await readFile(join(sibling, '.zvec-grep/index'), 'utf8')).toBe('main index\n');
+  });
+
+  it('prefers the index of the linked worktree it runs in', async () => {
+    const linked = join(root, 'repo-linked');
+    git('worktree', 'add', '-b', 'linked', linked);
+    for (const [checkout, index] of [
+      [repo, 'main index\n'],
+      [linked, 'linked index\n'],
+    ] as const) {
+      await mkdir(join(checkout, '.zvec-grep'));
+      await writeFile(join(checkout, '.zvec-grep/index'), index);
+    }
+
+    const result = execute(['from-linked'], linked);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(await readFile(join(root, 'repo-from-linked/.zvec-grep/index'), 'utf8')).toBe(
+      'linked index\n',
+    );
+  });
+
+  it('copies local files from the current worktree of a bare repository', async () => {
+    const linked = join(root, 'bare-main');
+    git('--git-dir', remote, 'worktree', 'add', linked, 'main');
+    await writeFile(join(linked, 'CLAUDE.local.md'), 'local rules\n');
+
+    const result = execute(['from-bare', '--base', 'main'], linked);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(await readFile(join(root, 'remote.git-from-bare/CLAUDE.local.md'), 'utf8')).toBe(
+      'local rules\n',
+    );
+  });
+
+  it('cuts from a base when the repository has no origin', () => {
+    git('remote', 'rename', 'origin', 'upstream');
+
+    const result = execute(['no-origin', '--base', 'upstream/main']);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(
+      command('git', ['branch', '--show-current'], join(root, 'repo-no-origin')).stdout.trim(),
+    ).toBe('feat/no-origin');
+  });
+
+  it('asks for a base when the repository has no origin', () => {
+    git('remote', 'rename', 'origin', 'upstream');
+
+    const result = execute(['no-origin']);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('pass --base <ref>');
   });
 
   it('creates a worktree from a rewritten remote base without moving the local branch', () => {
@@ -323,10 +441,16 @@ exec "$REAL_GIT" "$@"
     });
   });
 
-  it('finds the index guard in the config directory that supplies the MCP entry', async () => {
+  it.each([
+    { source: 'plugin cache', path: 'cache/cc-toolkit/code-index/1.2.3/scripts' },
+    {
+      source: 'marketplace checkout',
+      path: 'marketplaces/cc-toolkit/plugins/code-index/scripts',
+    },
+  ])('finds the index guard in the $source of the config directory', async ({ path }) => {
     const config = join(root, 'custom Claude');
-    const cache = join(config, 'plugins/cache/cc-toolkit/code-index/1.2.3/scripts');
-    await mkdir(cache, { recursive: true });
+    const scripts = join(config, 'plugins', path);
+    await mkdir(scripts, { recursive: true });
     await writeFile(
       join(config, '.claude.json'),
       JSON.stringify({
@@ -337,7 +461,7 @@ exec "$REAL_GIT" "$@"
     );
     const record = join(root, 'custom-guard-args');
     await writeFile(
-      join(cache, 'index-guard.sh'),
+      join(scripts, 'index-guard.sh'),
       '#!/bin/sh\nprintf "%s\\n" "$@" > "$GUARD_RECORD"\n',
       { mode: 0o755 },
     );
@@ -376,7 +500,7 @@ exec "$REAL_GIT" "$@"
       await writeFile(join(repo, 'CLAUDE.local.md'), 'local rules\n');
       await writeFile(join(repo, seedPath), 'local settings\n');
 
-      const result = execute(['conflict', 'seed-conflict']);
+      const result = execute(['conflict', '--branch', 'seed-conflict']);
       const sibling = join(root, 'repo-conflict');
 
       expect(result.status).toBe(1);
@@ -409,6 +533,16 @@ exec "$REAL_GIT" "$@"
 
     expect(taken.status).not.toBe(0);
     expect(await readFile(join(destination, 'keep'), 'utf8')).toBe('untouched');
+  });
+
+  it('installs a wt-clean that reports a directory without repositories', async () => {
+    const empty = join(root, 'empty');
+    await mkdir(empty);
+
+    const result = command(join(home, '.local/bin/wt-clean'), [], empty);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('no repositories below this directory');
   });
 
   it('leaves no worktree when the remote query fails', () => {

@@ -34,7 +34,7 @@ vi.mock('@clack/prompts', () => ({
   multiselect: vi.fn(),
   select: vi.fn(),
   confirm: vi.fn(),
-  log: { info: vi.fn(), step: vi.fn(), message: vi.fn(), error: vi.fn() },
+  log: { info: vi.fn(), step: vi.fn(), message: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
 vi.mock('./fs.ts', async (importOriginal) => {
@@ -786,12 +786,16 @@ describe.skipIf(!isPosix)('worktree rule installation', () => {
     const planned = await install();
     const worktrees = planned.filter(({ item }) => item.id === 'git-worktrees');
     expect(worktrees.map(({ target }) => target.agent)).toEqual(['claude', 'codex', 'omp']);
-    expect(worktrees.filter(({ commandCopy }) => commandCopy)).toHaveLength(1);
-    expect(worktrees.find(({ commandCopy }) => commandCopy)?.commandCopy).toMatchObject({
-      path: command,
-    });
+    const cleanCommand = join(home, '.local/bin/wt-clean');
+    expect(worktrees.filter(({ commandCopies }) => commandCopies)).toHaveLength(1);
+    expect(worktrees.find(({ commandCopies }) => commandCopies)?.commandCopies).toMatchObject([
+      { path: command },
+      { path: cleanCommand },
+    ]);
     expect((await lstat(command)).mode & 0o777).toBe(0o755);
+    expect((await lstat(cleanCommand)).mode & 0o777).toBe(0o755);
     const executable = await readFile(command);
+    const cleanExecutable = await readFile(cleanCommand);
     const docs = ['.claude/CLAUDE.md', '.codex/AGENTS.md', '.omp/agent/AGENTS.md'].map((path) =>
       join(home, path),
     );
@@ -799,6 +803,7 @@ describe.skipIf(!isPosix)('worktree rule installation', () => {
     for (const doc of before) expect(doc).toContain('<!-- setup-ai:git-worktrees -->');
     await install();
     expect(await readFile(command)).toEqual(executable);
+    expect(await readFile(cleanCommand)).toEqual(cleanExecutable);
     expect(await Promise.all(docs.map((path) => readFile(path, 'utf8')))).toEqual(before);
   });
 
@@ -821,9 +826,26 @@ describe.skipIf(!isPosix)('worktree rule installation', () => {
     expect(existsSync(join(home, '.codex/AGENTS.md'))).toBe(false);
   });
 
+  it('keeps a wt-clean the user installed themselves and sets up the rest', async () => {
+    const cleanCommand = join(home, '.local/bin/wt-clean');
+    await mkdir(join(home, '.local/bin'), { recursive: true });
+    await writeFile(cleanCommand, '#!/bin/sh\necho mine\n');
+
+    await install();
+
+    expect(await readFile(cleanCommand, 'utf8')).toBe('#!/bin/sh\necho mine\n');
+    expect(existsSync(command)).toBe(true);
+    expect(await readFile(join(home, '.claude/CLAUDE.md'), 'utf8')).toContain(
+      'setup-ai:git-worktrees',
+    );
+    expect(process.exitCode).not.toBe(1);
+  });
+
   it('does not write either half during a dry run', async () => {
     const planned = await install({ dryRun: true });
-    expect(planned.some(({ commandCopy }) => commandCopy?.path === command)).toBe(true);
+    expect(
+      planned.some(({ commandCopies }) => commandCopies?.some(({ path }) => path === command)),
+    ).toBe(true);
     expect(existsSync(command)).toBe(false);
     expect(existsSync(join(home, '.claude/CLAUDE.md'))).toBe(false);
     expect(existsSync(join(home, '.codex/AGENTS.md'))).toBe(false);
@@ -1224,7 +1246,7 @@ describe('strict project setup', () => {
   it('keeps native hooks and tool hygiene out of the shared doc', async () => {
     await setup({
       agents: ['claude', 'omp'],
-      projectItems: ['tests', 'tool-call-hygiene', 'security-hooks'],
+      projectItems: ['tests', 'test-writing', 'tool-call-hygiene', 'security-hooks'],
     });
     expect(await readFile(join(project, 'AGENTS.md'), 'utf8')).not.toContain(
       'setup-ai:tool-hygiene',
@@ -1235,7 +1257,8 @@ describe('strict project setup', () => {
     expect(await readFile(join(project, '.claude/settings.json'), 'utf8')).toContain(
       'protect-secrets.js',
     );
-    expect(existsSync(join(project, '.claude/rules/tests.md'))).toBe(true);
+    expect(existsSync(join(project, '.claude/rules/tests.md'))).toBe(false);
+    expect(existsSync(join(project, '.agents/rules/tests.md'))).toBe(true);
     expect(existsSync(join(project, '.claude/CLAUDE.md'))).toBe(false);
     expect(await readdir(home)).toEqual(['project']);
   });
@@ -1273,7 +1296,7 @@ describe('strict project setup', () => {
 
   it('rejects explicit unsupported placements instead of moving them', async () => {
     await expect(setup({ projectItems: ['git-worktrees'] })).rejects.toThrow(
-      'wt writes to ~/.local/bin',
+      'wt and wt-clean go to ~/.local/bin',
     );
     await expect(setup({ projectItems: ['security-hooks'] })).rejects.toThrow(
       'not available for project',

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ITEMS } from '../catalog/catalog.ts';
 import type { Agent, FilesItem } from '../catalog/types.ts';
 import { BACKUP_SUFFIX } from '../fs.ts';
-import { globalTarget, resolveTarget } from '../target.ts';
+import { globalTarget, resolveTarget, type Target } from '../target.ts';
 import { FileInstaller } from './files.ts';
 
 const agentTarget = (agent: Agent, dir: string) =>
@@ -81,6 +81,27 @@ describe('FileInstaller', () => {
         entries: ['PreToolUse(Read) → hooks/protect-secrets.js'],
       },
     ]);
+  });
+
+  it('leaves rules a plugin covers to the other agents', () => {
+    const testsRule = {
+      ...item,
+      files: ['rules/tests.md'],
+      coveredByPlugin: [{ file: 'rules/tests.md', plugin: 'test-writing' }],
+    };
+    const paths = (target: Target) =>
+      installer
+        .plan(testsRule, target)
+        .flatMap((change) => ('path' in change ? [change.path] : []));
+
+    const claude = paths(resolveTarget('global', root, { CLAUDE_CONFIG_DIR: join(root, 'cfg') }));
+    const codex = paths({
+      ...agentTarget('codex', join(root, 'codex')),
+      agentsDir: join(root, 'agents'),
+    });
+
+    expect(claude).not.toContain(join(root, 'cfg/rules/tests.md'));
+    expect(codex).toContain(join(root, 'agents/rules/tests.md'));
   });
 
   it('adds a fragment given by absolute path as its own section', async () => {

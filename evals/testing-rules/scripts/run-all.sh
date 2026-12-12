@@ -34,8 +34,9 @@ pnpm -C "$RUNS/template" install --silent
 pnpm -C "$REPO" -s build > /dev/null
 
 # One HOME per arm, made by the setup-ai installer itself, so the rules arm holds exactly what a
-# user gets: the Tests section in the agent's instructions file and the Tests rule (Claude Code in
-# rules/, Codex and oh-my-pi in ~/.agents/rules, Codex with an index in AGENTS.md). The slim arm
+# user without the test-writing plugin gets: the Tests section in the agent's instructions file and
+# the Tests rule (Claude Code in rules/, Codex and oh-my-pi in ~/.agents/rules, Codex with an index
+# in AGENTS.md). The slim arm
 # is the same install with the section cut back to its opening paragraph, to show whether the
 # rest of the section earns its place in every session. Other agents' dirs are removed so a run
 # sees only its own harness's config.

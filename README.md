@@ -42,13 +42,14 @@ path cannot be used, project-only setup stops before writing. Mixed setup skips 
 shared instructions and continues with the remaining items.
 
 Scoped rules go to `.agents/rules/`, with an index in `AGENTS.md`. Claude also gets
-native `.claude/rules/` copies when selected.
+native `.claude/rules/` copies when selected, except the Tests rule when the
+test-writing plugin goes into the project in the same run.
 
 | Category                | You get                                                                                                               | Keep in mind                                                                                                                                                                                                                                                                                                                                                                                           |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Engineering & planning  | Engineering rules, AI docs (`.ai/`), AI SDLC, plan-first, Plannotator, `wt` and its rule                              | AI SDLC and Plannotator are Claude Code only, and AI SDLC installs only with Engineering plugins. AI docs is project only (a global run adds it to the project only when `--rules` names it) and sets `plansDirectory` in `.claude/settings.json`. Codex and oh-my-pi get global instructions in `AGENTS.md` and scoped rules in `~/.agents/rules`. Codex reads those rules via its `AGENTS.md` index. |
+| Engineering & planning  | Engineering rules, AI docs (`.ai/`), AI SDLC, plan-first, Plannotator, `wt`, `wt-clean` and the wt rule               | AI SDLC and Plannotator are Claude Code only, and AI SDLC installs only with Engineering plugins. AI docs is project only (a global run adds it to the project only when `--rules` names it) and sets `plansDirectory` in `.claude/settings.json`. Codex and oh-my-pi get global instructions in `AGENTS.md` and scoped rules in `~/.agents/rules`. Codex reads those rules via its `AGENTS.md` index. |
 | Context & tool use      | Context-saving and after-compaction rules, fast-jev-compaction, and tool-call hygiene                                 | Claude Code only. Tool-call hygiene can go into a project (global recommended); the other choices are global only.                                                                                                                                                                                                                                                                                     |
-| Engineering plugins     | fd3, code-review, dev-kit, pr-proof, tester, code-story and anti-slop from `grixu/cc-toolkit`                         | Claude Code only.                                                                                                                                                                                                                                                                                                                                                                                      |
+| Engineering plugins     | fd3, code-review, dev-kit, pr-proof, tester, test-writing, code-story and anti-slop from `grixu/cc-toolkit`           | Claude Code only. test-writing gives Claude the detailed testing rules, so Claude skips the Tests rule file when both go to the same scope; Codex and oh-my-pi still get it.                                                                                                                                                                                                                           |
 | Code search (zvec-grep) | The `zg` CLI and the code-index plugin                                                                                | Index each repo later with `/code-index:setup`. Setup asks about the model only when installing `zg` globally.                                                                                                                                                                                                                                                                                         |
 | MCP servers             | context7, firecrawl, and a rule to search the web with firecrawl                                                      | Set `$FIRECRAWL_API_KEY` before you run the CLI, or firecrawl fails to install. context7 works without `$CONTEXT7_API_KEY`, at a lower rate limit.                                                                                                                                                                                                                                                     |
 | Skills                  | writing-for-agents, retro, teach, wait-what, humanizer, agent-browser, fireworks-tech-graph and three Obsidian skills | Always global, for every agent. Sets up the Agent Browser CLI and Chromium; on Linux, missing system libraries may require sudo.                                                                                                                                                                                                                                                                       |
@@ -59,11 +60,17 @@ native `.claude/rules/` copies when selected.
 | Claude Code settings    | Models and effort, subagent limits, compaction, WebFetch off, no attribution, transcript retention                    | Recommended global, global only, Claude Code only. Each item sets its keys over your own values in `settings.json`.                                                                                                                                                                                                                                                                                    |
 
 **Git worktrees (wt)** is selected by default on Linux and macOS in mixed scope.
-It is unavailable in project-only setup because the command goes in `~/.local/bin`.
+It also installs `wt-clean` (needs `python3`), which removes picked worktrees with their
+Docker Compose projects, fd3 `.log` files and `.collegium` directory, across every repository
+directly below the current directory when run outside one.
+An existing `wt-clean` of your own is kept.
+It is unavailable in project-only setup because the commands go in `~/.local/bin`.
 Put that directory on `PATH` to invoke `wt`; setup does not change your shell settings.
-New branches start from the default branch on `origin`; set `WT_BASE` to override it.
-Use `WT_INSTALL=1 wt <name> [branch-name]` to install dependencies on a trusted branch
-with a `package.json`. By default, creating a worktree does not run `pnpm install`.
+New branches start from the default branch on `origin`; `--base <ref>` cuts from another
+remote branch, local branch, tag or SHA, and `--branch <branch>` names the branch to check
+out. Local files come from the main checkout, even when `wt` runs in a linked worktree; the
+zvec-grep index comes from the current worktree, or from the main checkout when it has none. Use `WT_INSTALL=1 wt <name>` to install dependencies on a trusted
+branch with a `package.json`. By default, creating a worktree does not run `pnpm install`.
 
 ### Your personal instructions
 

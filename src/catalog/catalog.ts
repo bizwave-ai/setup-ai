@@ -21,7 +21,7 @@ export const CATEGORIES: readonly Category[] = [
   {
     id: 'engineering-plugins',
     label: 'Engineering plugins',
-    hint: 'fd3, dev-kit, code-review, tester, code-story, anti-slop, pr-proof',
+    hint: 'fd3, dev-kit, code-review, tester, test-writing, code-story, anti-slop, pr-proof',
   },
   { id: 'process-flow', label: 'AI process flow', hint: 'plan first, plan review in Plannotator' },
   {
@@ -117,7 +117,7 @@ const gitWorktrees: FilesItem = {
   platforms: ['darwin', 'linux'],
   files: [],
   claudeMd: ['claude-md/git-worktrees.md'],
-  bundledCommand: 'bin/wt',
+  bundledCommands: ['bin/wt', 'bin/wt-clean'],
 };
 
 const plannotator: PluginItem = {
@@ -209,6 +209,8 @@ interface RuleChoice {
   itemId: string;
   fragment?: string;
   scopedRulePath?: string;
+  /** Id of the plugin that gives Claude the same rules as the scoped rule. */
+  coveringPlugin?: string;
 }
 
 function fragmentRule(
@@ -216,6 +218,7 @@ function fragmentRule(
   id: string,
   label: string,
   scopedRulePath?: string,
+  coveringPlugin?: string,
 ): RuleChoice {
   return {
     id,
@@ -225,6 +228,7 @@ function fragmentRule(
     itemId: batch.id,
     fragment: `claude-md/${id}.md`,
     scopedRulePath,
+    coveringPlugin,
   };
 }
 
@@ -258,7 +262,7 @@ export const RULE_CHOICES: readonly RuleChoice[] = [
   fragmentRule(engineeringRules, 'scope-discipline', 'Scope discipline'),
   fragmentRule(engineeringRules, 'commits', 'Commits'),
   standaloneRule(aiDocs, 'saves plan mode plans to .ai/plans'),
-  fragmentRule(engineeringRules, 'tests', 'Tests', 'rules/tests.md'),
+  fragmentRule(engineeringRules, 'tests', 'Tests', 'rules/tests.md', 'test-writing'),
   fragmentRule(engineeringRules, 'evals', 'Running evals'),
   standaloneRule(gitWorktrees, 'put ~/.local/bin on PATH (macOS and Linux)'),
   standaloneRule(aiSdlc, 'installs only with Engineering plugins'),
@@ -272,10 +276,15 @@ export const RULE_CHOICES: readonly RuleChoice[] = [
 
 export const RULE_IDS: readonly string[] = RULE_CHOICES.map(({ id }) => id);
 
-function ruleFiles(choices: readonly RuleChoice[]): Pick<FilesItem, 'files' | 'claudeMd'> {
+function ruleFiles(
+  choices: readonly RuleChoice[],
+): Pick<FilesItem, 'files' | 'claudeMd' | 'coveredByPlugin'> {
   return {
     files: choices.flatMap(({ scopedRulePath }) => (scopedRulePath ? [scopedRulePath] : [])),
     claudeMd: choices.flatMap(({ fragment }) => (fragment ? [fragment] : [])),
+    coveredByPlugin: choices.flatMap(({ scopedRulePath, coveringPlugin }) =>
+      scopedRulePath && coveringPlugin ? [{ file: scopedRulePath, plugin: coveringPlugin }] : [],
+    ),
   };
 }
 
@@ -334,6 +343,11 @@ export const ITEMS: readonly Item[] = [
   ccToolkit('dev-kit', 'engineering-plugins', 'dev-kit: CI fixes, PR shepherding, upgrades'),
   ccToolkit('pr-proof', 'engineering-plugins', 'pr-proof: proof that a PR works'),
   ccToolkit('tester', 'engineering-plugins', 'tester: test the running app from a spec or diff'),
+  ccToolkit(
+    'test-writing',
+    'engineering-plugins',
+    'test-writing: rules for writing automated tests',
+  ),
   ccToolkit('code-story', 'engineering-plugins', 'code-story: explain a branch or PR as a page'),
   ccToolkit('anti-slop', 'engineering-plugins', 'anti-slop: rewrite AI-sounding prose'),
 

@@ -98,6 +98,8 @@ describe('protect-secrets', () => {
     'op --account acme.1password.com item get x',
     'op run --no-masking -- env',
     'op --account acme.1password.com run --no-masking -- env',
+    "op item get x --format json | jq '{title, notesPlain}'",
+    "op item get x --format json | jq '.vault, .fields'",
   ])('blocks %s', (cmd) => {
     expect(secrets(cmd).blocked).toBe(true);
   });
@@ -137,6 +139,8 @@ describe('protect-secrets', () => {
     "T=$(op --account acme.1password.com read 'op://a/b/c' 2>/dev/null)",
     "op --account acme.1password.com item get x --format json | jq '.fields[] | {label, type}'",
     'op --account acme.1password.com run -- env',
+    "op item get x --format json | jq '{title, category, vault: .vault.name}'",
+    "op item get x --format json 2>/dev/null | jq -r '.title'",
   ])('allows %s', (cmd) => {
     expect(secrets(cmd).blocked).toBe(false);
   });
