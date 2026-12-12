@@ -360,7 +360,7 @@ export function placementChoices(
         if (!first) continue;
         const item = withPlannedCoverage(
           narrowRuleItem(parent, checked[scope]) ?? parent,
-          (plugin) => checked.global.has(plugin) || checked[scope].has(plugin),
+          checked[scope],
         );
         const targets =
           scope === 'global'
@@ -407,12 +407,15 @@ export function placementChoices(
   return { agents, configs, rows, resolve, skippedPlatform };
 }
 
-/** Without its plugin in the run, a covered file is the only place Claude gets those rules. */
-function withPlannedCoverage(item: Item, isPlanned: (plugin: string) => boolean): Item {
+/**
+ * A covered file stays unless its plugin goes to the same scope: teammates who open the project
+ * don't have the plugins one user installed globally.
+ */
+function withPlannedCoverage(item: Item, plannedInScope: ReadonlySet<string>): Item {
   if (item.kind !== 'files' || !item.coveredByPlugin?.length) return item;
   return {
     ...item,
-    coveredByPlugin: item.coveredByPlugin.filter(({ plugin }) => isPlanned(plugin)),
+    coveredByPlugin: item.coveredByPlugin.filter(({ plugin }) => plannedInScope.has(plugin)),
   };
 }
 

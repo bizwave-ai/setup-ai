@@ -61,8 +61,9 @@ for working on this repo.
   Each rule's frontmatter carries `paths` for Claude, the same list as `globs` for oh-my-pi,
   and a single-quoted `description` saying when to read it, which Codex's list quotes.
   A rule a cc-toolkit plugin covers for Claude (`rules/tests.md`, by `test-writing`) names it
-  in `coveringPlugin`: Claude skips the file when the run also installs that plugin. Codex and
-  oh-my-pi always get the file, and the `CLAUDE.md` section always stays.
+  in `coveringPlugin`: Claude skips the file when the run installs that plugin in the same scope,
+  as teammates lack a plugin one user installed globally. Codex and oh-my-pi always get the
+  file, and the `CLAUDE.md` section always stays.
 - `wt` and `wt-clean` (which needs `python3`) install together into `~/.local/bin`. An
   unmanaged `wt` blocks the item, since its instruction describes ours; an unmanaged
   `wt-clean` is kept with a warning.

@@ -173,7 +173,7 @@ describe('rule selection', () => {
     { rules: 'global', plugin: undefined, covered: [] },
     { rules: 'global', plugin: 'project', covered: [] },
     { rules: 'global', plugin: 'global', covered: ['rules/tests.md'] },
-    { rules: 'project', plugin: 'global', covered: ['rules/tests.md'] },
+    { rules: 'project', plugin: 'global', covered: [] },
     { rules: 'project', plugin: 'project', covered: ['rules/tests.md'] },
   ])(
     'lets Claude skip $covered with $rules rules and the test-writing plugin in $plugin',

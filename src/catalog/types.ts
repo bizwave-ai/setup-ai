@@ -81,7 +81,7 @@ export interface FilesItem extends ItemBase {
   kind: 'files';
   /** Paths inside `payload/`, which mirrors the layout of a Claude config dir. */
   files: readonly string[];
-  /** Entries of `files` that Claude skips when the run also gives it the plugin with that id. */
+  /** Entries of `files` that Claude skips when the run installs the plugin with that id in the same scope. */
   coveredByPlugin?: readonly PluginCoverage[];
   /** CLAUDE.md sections: fragments inside `payload/claude-md/`, absolute paths to the user's own, or text built from their answers. */
   claudeMd?: readonly ClaudeMdSource[];
