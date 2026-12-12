@@ -52,6 +52,8 @@ elif args[:2] == ["volume", "ls"]:
         if project in ("", v["project"]):
             print(v["name"] if "--quiet" in args else v["project"])
 elif args[:2] == ["volume", "rm"]:
+    if state.get("volumesInUse"):
+        sys.exit("volume is in use")
     state["volumes"] = [v for v in state["volumes"] if v["name"] not in args]
 json.dump(state, open(state_path, "w"))
 `;
@@ -59,6 +61,7 @@ json.dump(state, open(state_path, "w"))
 type DockerState = {
   containers: { id: string; project: string; directory: string }[];
   volumes: { name: string; project: string }[];
+  volumesInUse?: boolean;
 };
 
 const supported = process.platform === 'linux' || process.platform === 'darwin';
@@ -243,6 +246,21 @@ describe.skipIf(!supported)('wt-clean', () => {
 
     expect(result.status, result.stdout).toBe(0);
     expect(await dockerState()).toEqual({ containers: [], volumes: [] });
+  });
+
+  it('fails when Docker cannot remove the volumes of a removed worktree', async () => {
+    const picked = addWorktree('app-login');
+    await useDocker({
+      containers: [{ id: 'web', project: 'app-login', directory: picked }],
+      volumes: [{ name: 'app-login_db', project: 'app-login' }],
+      volumesInUse: true,
+    });
+
+    const result = clean({ remove: [picked] });
+
+    expect(result.status, result.stdout).toBe(1);
+    expect(existsSync(picked)).toBe(false);
+    expect(result.stdout).toContain('volume is in use');
   });
 
   it('keeps the volumes of a Compose project the main checkout also runs', async () => {

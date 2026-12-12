@@ -417,15 +417,16 @@ def log_count_label(logs):
 
 def remove_all(chosen, docker):
     outcomes = Counter(remove_worktree(w, docker) for w in chosen)
+    removed = outcomes["removed"] + outcomes["incomplete"]
 
     for directory, root in sorted({(os.path.dirname(w["path"]), w["root"]) for w in chosen}):
         remove_worktrees_dir_if_done(directory, root)
 
     print(
-        f"\n{outcomes['removed']} removed, {outcomes['skipped']} skipped, "
-        f"{outcomes['failed']} failed"
+        f"\n{removed} removed, {outcomes['skipped']} skipped, {outcomes['failed']} failed"
+        + (f", {outcomes['incomplete']} with Docker cleanup errors" if outcomes["incomplete"] else "")
     )
-    return 1 if outcomes["failed"] else 0
+    return 1 if outcomes["failed"] or outcomes["incomplete"] else 0
 
 
 def remove_worktree(w, docker):
@@ -447,8 +448,7 @@ def remove_worktree(w, docker):
         return "failed"
 
     print(f"✓ removed {name}")
-    remove_leftovers(w, docker)
-    return "removed"
+    return "removed" if remove_leftovers(w, docker) else "incomplete"
 
 
 def confirm(question):
@@ -477,9 +477,12 @@ def has_submodules(w):
 
 
 def remove_leftovers(w, docker):
+    """Whether Docker removed everything it was asked to."""
     leftovers = w["leftovers"]
+    clean = True
     for project in leftovers["compose"]:
         errors = docker.remove_project(project, w["path"])
+        clean = clean and not errors
         mark = "✗" if errors else "✓"
         print(f"  {mark} compose project {project}" + (f": {'; '.join(errors)}" if errors else ""))
     for log in leftovers["logs"]:
@@ -490,6 +493,7 @@ def remove_leftovers(w, docker):
     if leftovers["collegium"]:
         shutil.rmtree(leftovers["collegium"])
         print(f"  ✓ {os.path.basename(leftovers['collegium'])}")
+    return clean
 
 
 def remove_worktrees_dir_if_done(directory, root):
