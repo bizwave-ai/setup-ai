@@ -72,6 +72,8 @@ def main():
     if not candidates:
         print("No worktrees to clean")
         return
+    if not has_usable_terminal():
+        die("needs an interactive terminal that can move the cursor; check TERM")
 
     docker = Docker()
 
@@ -93,6 +95,16 @@ def main():
         return
 
     sys.exit(remove_all(chosen, docker))
+
+
+def has_usable_terminal():
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    try:
+        curses.setupterm()
+    except curses.error:
+        return False
+    return curses.tigetstr("cup") is not None
 
 
 def main_worktree_root():
@@ -305,11 +317,9 @@ class WorktreePicker:
         self.branch_width = max(len(w["branch"]) for w in self.worktrees)
 
     def run(self):
-        curses.curs_set(0)
-        curses.use_default_colors()
-        curses.init_pair(FLAG_COLOR, curses.COLOR_YELLOW, -1)
-        curses.init_pair(HEADING_COLOR, curses.COLOR_CYAN, -1)
-        curses.init_pair(LEFTOVER_COLOR, curses.COLOR_MAGENTA, -1)
+        with contextlib.suppress(curses.error):
+            curses.curs_set(0)
+        self.init_colors()
 
         while True:
             self.draw()
@@ -319,6 +329,14 @@ class WorktreePicker:
             if key in (ord("q"), ESCAPE_KEY):
                 return []
             self.handle_key(key)
+
+    def init_colors(self):
+        if not curses.has_colors():
+            return
+        curses.use_default_colors()
+        curses.init_pair(FLAG_COLOR, curses.COLOR_YELLOW, -1)
+        curses.init_pair(HEADING_COLOR, curses.COLOR_CYAN, -1)
+        curses.init_pair(LEFTOVER_COLOR, curses.COLOR_MAGENTA, -1)
 
     def draw(self):
         self.stdscr.erase()

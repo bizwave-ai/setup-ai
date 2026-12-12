@@ -263,6 +263,27 @@ describe.skipIf(!supported)('wt-clean', () => {
     expect(result.stdout).toContain('volume is in use');
   });
 
+  it('works on a terminal without colors', () => {
+    const picked = addWorktree('app-one');
+    env.TERM = 'vt100';
+
+    const result = clean({ remove: [picked] });
+
+    expect(result.status, result.stdout).toBe(0);
+    expect(existsSync(picked)).toBe(false);
+  });
+
+  it('names the terminal as the problem when it cannot show the list', () => {
+    const picked = addWorktree('app-one');
+    env.TERM = 'dumb';
+
+    const result = clean({ remove: [picked] });
+
+    expect(result.status, result.stdout).toBe(1);
+    expect(result.stdout).toContain('needs an interactive terminal');
+    expect(existsSync(picked)).toBe(true);
+  });
+
   it('keeps the volumes of a Compose project the main checkout also runs', async () => {
     const picked = addWorktree('app-login');
     const main = { id: 'main-web', project: 'shared', directory: repo };
