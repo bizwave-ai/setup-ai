@@ -61,11 +61,12 @@ def main():
     if not roots:
         die("not inside a git repository, and no repositories below this directory")
 
-    docker = Docker()
     candidates = [w for root in roots for w in removable_worktrees(root)]
     if not candidates:
         print("No worktrees to clean")
         return
+
+    docker = Docker()
 
     # git status is slow in large monorepos, so check all worktrees concurrently.
     with ThreadPoolExecutor() as pool:
