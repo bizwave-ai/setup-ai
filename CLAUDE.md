@@ -30,7 +30,8 @@ for working on this repo.
 - `pnpm build` bundles to `dist/cli.mjs` with tsdown.
 - `pnpm eval:testing-rules` (with `EVAL_TOKEN`) runs headless Claude Code with and without
   the testing rules on a fixture repo; `evals/testing-rules/README.md` explains it. Run it
-  after changing `payload/claude-md/tests.md` or `payload/rules/tests.md`.
+  after changing `payload/claude-md/tests.md` or `payload/rules/tests.md`. It installs no
+  plugins, so `test-writing` is not measured.
 
 ## Design rules
 
@@ -59,8 +60,12 @@ for working on this repo.
   of `CLAUDE.md`. `payload/rules/` holds only path-scoped rules, which work only from there.
   Each rule's frontmatter carries `paths` for Claude, the same list as `globs` for oh-my-pi,
   and a single-quoted `description` saying when to read it, which Codex's list quotes.
-  A rule a cc-toolkit plugin covers for Claude (`rules/tests.md`, by `test-writing`) is
-  `otherAgentsOnly`: only Codex and oh-my-pi get its file, while its `CLAUDE.md` section stays.
+  A rule a cc-toolkit plugin covers for Claude (`rules/tests.md`, by `test-writing`) names it
+  in `coveringPlugin`: Claude skips the file when the run also installs that plugin. Codex and
+  oh-my-pi always get the file, and the `CLAUDE.md` section always stays.
+- `wt` and `wt-clean` (which needs `python3`) install together into `~/.local/bin`. An
+  unmanaged `wt` blocks the item, since its instruction describes ours; an unmanaged
+  `wt-clean` is kept with a warning.
 - MCP header values come from environment variables at install time and reach
   `claude mcp add-json` on stdin. Keep them out of the plan, log lines and arguments.
 - Nothing personal goes into `payload/` or the catalog. A user's own MCP servers, skills and
