@@ -41,6 +41,12 @@ from concurrent.futures import ThreadPoolExecutor
 COMPOSE_PROJECT = "com.docker.compose.project"
 COMPOSE_WORKING_DIR = "com.docker.compose.project.working_dir"
 
+FLAG_COLOR = 1
+HEADING_COLOR = 2
+LEFTOVER_COLOR = 3
+ENTER_KEYS = (curses.KEY_ENTER, ord("\n"), ord("\r"))
+ESCAPE_KEY = 27
+
 
 def die(msg):
     print(f"wt-clean: {msg}", file=sys.stderr)
@@ -158,13 +164,16 @@ class Docker:
         self.available = False
         self.containers = []
         self.projects_with_resources = set()
+
         if not shutil.which("docker"):
             return
+
         containers = self.list_containers(COMPOSE_PROJECT)
         if containers is None:
             return
         self.available = True
         self.containers = containers
+
         for kind in ("volume", "network"):
             labels = run(
                 "docker", kind, "ls", "--filter", f"label={COMPOSE_PROJECT}",
@@ -271,18 +280,6 @@ def find_logs(path):
     )
 
 
-def describe_leftovers(leftovers):
-    out = []
-    if leftovers["compose"]:
-        out.append("compose")
-    if leftovers["logs"]:
-        count = len(leftovers["logs"])
-        out.append(f"{count} log" + ("s" if count > 1 else ""))
-    if leftovers["collegium"]:
-        out.append("collegium")
-    return " · ".join(out)
-
-
 def with_headers(worktrees):
     rows = []
     for w in worktrees:
@@ -290,6 +287,106 @@ def with_headers(worktrees):
             rows.append({"header": True, "repo": w["repo"]})
         rows.append(w)
     return rows
+
+
+def pick(stdscr, rows):
+    return WorktreePicker(stdscr, rows).run()
+
+
+class WorktreePicker:
+    def __init__(self, stdscr, rows):
+        self.stdscr = stdscr
+        self.rows = rows
+        self.worktrees = [r for r in rows if "header" not in r]
+        self.selected = {id(w): False for w in self.worktrees}
+        self.cursor = 0
+        self.top = 0
+        self.name_width = max(len(os.path.basename(w["path"])) for w in self.worktrees)
+        self.branch_width = max(len(w["branch"]) for w in self.worktrees)
+
+    def run(self):
+        curses.curs_set(0)
+        curses.use_default_colors()
+        curses.init_pair(FLAG_COLOR, curses.COLOR_YELLOW, -1)
+        curses.init_pair(HEADING_COLOR, curses.COLOR_CYAN, -1)
+        curses.init_pair(LEFTOVER_COLOR, curses.COLOR_MAGENTA, -1)
+
+        while True:
+            self.draw()
+            key = self.stdscr.getch()
+            if key in ENTER_KEYS:
+                return [w for w in self.worktrees if self.selected[id(w)]]
+            if key in (ord("q"), ESCAPE_KEY):
+                return []
+            self.handle_key(key)
+
+    def draw(self):
+        self.stdscr.erase()
+        height, width = self.stdscr.getmaxyx()
+        list_height = max(1, height - 4)
+        self.scroll_to_cursor(list_height)
+
+        self.stdscr.addnstr(0, 0, "Select worktrees to remove", width - 1, curses.A_BOLD)
+        visible = range(self.top, min(self.top + list_height, len(self.rows)))
+        for line, index in enumerate(visible, start=2):
+            self.draw_row(line, index, width)
+
+        footer = (
+            f"{sum(self.selected.values())} selected · space toggle · a all · "
+            "enter remove · q quit"
+        )
+        self.stdscr.addnstr(height - 1, 0, footer, width - 1, curses.color_pair(HEADING_COLOR))
+        self.stdscr.refresh()
+
+    def scroll_to_cursor(self, list_height):
+        if self.cursor < self.top:
+            self.top = self.cursor
+        elif self.cursor >= self.top + list_height:
+            self.top = self.cursor - list_height + 1
+
+    def draw_row(self, line, index, width):
+        row = self.rows[index]
+        attr = curses.A_REVERSE if index == self.cursor else curses.A_NORMAL
+        if "header" in row:
+            heading = attr | curses.A_BOLD | curses.color_pair(HEADING_COLOR)
+            self.stdscr.addnstr(line, 0, f" {row['repo']}", width - 1, heading)
+            return
+
+        box = "[x]" if self.selected[id(row)] else "[ ]"
+        name = os.path.basename(row["path"]).ljust(self.name_width)
+        branch = row["branch"].ljust(self.branch_width)
+        text = f"   {box} {name}  {branch}  "
+        self.stdscr.addnstr(line, 0, text, width - 1, attr)
+
+        column = len(text)
+        notes = ((flags(row), FLAG_COLOR), (describe_leftovers(row["leftovers"]), LEFTOVER_COLOR))
+        for note, color in notes:
+            if note and column < width - 1:
+                self.stdscr.addnstr(line, column, note + "  ", width - 1 - column,
+                                    attr | curses.color_pair(color))
+                column += len(note) + 2
+
+    def handle_key(self, key):
+        if key in (curses.KEY_UP, ord("k")):
+            self.cursor = (self.cursor - 1) % len(self.rows)
+        elif key in (curses.KEY_DOWN, ord("j")):
+            self.cursor = (self.cursor + 1) % len(self.rows)
+        elif key == ord(" "):
+            self.toggle(self.worktrees_at_cursor())
+            self.cursor = min(self.cursor + 1, len(self.rows) - 1)
+        elif key == ord("a"):
+            self.toggle(self.worktrees)
+
+    def worktrees_at_cursor(self):
+        row = self.rows[self.cursor]
+        if "header" not in row:
+            return [row]
+        return [w for w in self.worktrees if w["repo"] == row["repo"]]
+
+    def toggle(self, worktrees):
+        state = not all(self.selected[id(w)] for w in worktrees)
+        for w in worktrees:
+            self.selected[id(w)] = state
 
 
 def flags(wt):
@@ -303,85 +400,16 @@ def flags(wt):
     return "  ".join(out)
 
 
-def pick(stdscr, rows):
-    curses.curs_set(0)
-    curses.use_default_colors()
-    curses.init_pair(1, curses.COLOR_YELLOW, -1)
-    curses.init_pair(2, curses.COLOR_CYAN, -1)
-    curses.init_pair(3, curses.COLOR_MAGENTA, -1)
-
-    worktrees = [r for r in rows if "header" not in r]
-    selected = {id(w): False for w in worktrees}
-    cursor = 0
-    top = 0
-    name_w = max(len(os.path.basename(w["path"])) for w in worktrees)
-    branch_w = max(len(w["branch"]) for w in worktrees)
-
-    def group(repo):
-        return [w for w in worktrees if w["repo"] == repo]
-
-    while True:
-        stdscr.erase()
-        height, width = stdscr.getmaxyx()
-        list_h = max(1, height - 4)
-        if cursor < top:
-            top = cursor
-        elif cursor >= top + list_h:
-            top = cursor - list_h + 1
-
-        stdscr.addnstr(0, 0, "Select worktrees to remove", width - 1, curses.A_BOLD)
-        for row, i in enumerate(range(top, min(top + list_h, len(rows)))):
-            attr = curses.A_REVERSE if i == cursor else curses.A_NORMAL
-            r = rows[i]
-            if "header" in r:
-                stdscr.addnstr(row + 2, 0, f" {r['repo']}", width - 1,
-                               attr | curses.A_BOLD | curses.color_pair(2))
-                continue
-            box = "[x]" if selected[id(r)] else "[ ]"
-            name = os.path.basename(r["path"]).ljust(name_w)
-            branch = r["branch"].ljust(branch_w)
-            line = f"   {box} {name}  {branch}  "
-            stdscr.addnstr(row + 2, 0, line, width - 1, attr)
-            col = len(line)
-            for text, color in ((flags(r), 1), (describe_leftovers(r["leftovers"]), 3)):
-                if text and col < width - 1:
-                    stdscr.addnstr(row + 2, col, text + "  ", width - 1 - col,
-                                   attr | curses.color_pair(color))
-                    col += len(text) + 2
-
-        footer = (
-            f"{sum(selected.values())} selected · space toggle · a all · "
-            "enter remove · q quit"
-        )
-        stdscr.addnstr(height - 1, 0, footer, width - 1, curses.color_pair(2))
-        stdscr.refresh()
-
-        key = stdscr.getch()
-        if key in (curses.KEY_UP, ord("k")):
-            cursor = (cursor - 1) % len(rows)
-        elif key in (curses.KEY_DOWN, ord("j")):
-            cursor = (cursor + 1) % len(rows)
-        elif key == ord(" "):
-            r = rows[cursor]
-            members = group(r["repo"]) if "header" in r else [r]
-            state = not all(selected[id(w)] for w in members)
-            for w in members:
-                selected[id(w)] = state
-            cursor = min(cursor + 1, len(rows) - 1)
-        elif key == ord("a"):
-            state = not all(selected.values())
-            selected = {k: state for k in selected}
-        elif key in (curses.KEY_ENTER, 10, 13):
-            return [w for w in worktrees if selected[id(w)]]
-        elif key in (ord("q"), 27):
-            return []
-
-
-def confirm(question):
-    try:
-        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
-    except EOFError:
-        return False
+def describe_leftovers(leftovers):
+    out = []
+    if leftovers["compose"]:
+        out.append("compose")
+    if leftovers["logs"]:
+        count = len(leftovers["logs"])
+        out.append(f"{count} log" + ("s" if count > 1 else ""))
+    if leftovers["collegium"]:
+        out.append("collegium")
+    return " · ".join(out)
 
 
 def remove_all(chosen, docker):
@@ -420,6 +448,13 @@ def remove_worktree(w, docker):
     print(f"✓ removed {name}")
     remove_leftovers(w, docker)
     return "removed"
+
+
+def confirm(question):
+    try:
+        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
 
 
 def force_reason(w):
