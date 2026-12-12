@@ -83,6 +83,7 @@ def main():
         w["leftovers"] = find_leftovers(w["path"], docker)
 
     rows = candidates if inside_repo else with_headers(candidates)
+    # ncurses waits a second after Esc by default, which would delay quitting.
     os.environ.setdefault("ESCDELAY", "25")
     chosen = curses.wrapper(pick, rows)
     if not docker.available:
@@ -157,7 +158,7 @@ def is_dirty(wt):
 
 
 class Docker:
-    """Compose projects on this machine, read once from container labels."""
+    """Compose projects on this machine, listed once from Docker resource labels."""
 
     def __init__(self):
         self.available = False
