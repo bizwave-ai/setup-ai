@@ -28,6 +28,7 @@
 # Worktrees with uncommitted changes (or locked ones) are confirmed one by one
 # with a y/N prompt before being force-removed.
 
+import contextlib
 import curses
 import os
 import re
@@ -211,21 +212,29 @@ def default_project_name(path):
 
 
 def find_leftovers(path, docker):
-    parent, name = os.path.split(path)
-    logs = []
-    if os.path.isdir(parent):
-        logs = sorted(
-            os.path.join(parent, entry)
-            for entry in os.listdir(parent)
-            if entry.startswith(name + ".") and entry.endswith((".log", ".log.exit"))
-            and os.path.isfile(os.path.join(parent, entry))
-        )
     collegium = path + ".collegium"
     return {
         "compose": docker.projects_of(path),
-        "logs": logs,
+        "logs": find_logs(path),
         "collegium": collegium if os.path.isdir(collegium) else None,
     }
+
+
+def find_logs(path):
+    parent, name = os.path.split(path)
+    if not os.path.isdir(parent):
+        return []
+
+    entries = [e for e in os.scandir(parent) if e.name.startswith(name + ".")]
+    # The logs of app-1.2 also start with "app-1.".
+    sibling_prefixes = tuple(e.name + "." for e in entries if e.is_dir())
+    return sorted(
+        e.path
+        for e in entries
+        if e.is_file()
+        and e.name.endswith((".log", ".log.exit"))
+        and not e.name.startswith(sibling_prefixes)
+    )
 
 
 def describe_leftovers(leftovers):
@@ -349,8 +358,8 @@ def remove_all(chosen, docker):
         skipped += outcome == "skipped"
         failed += outcome == "failed"
 
-    for directory in sorted({os.path.dirname(w["path"]) for w in chosen}):
-        remove_worktrees_dir_if_done(directory)
+    for directory, root in sorted({(os.path.dirname(w["path"]), w["root"]) for w in chosen}):
+        remove_worktrees_dir_if_done(directory, root)
 
     print(f"\n{removed} removed, {skipped} skipped, {failed} failed")
     return 1 if failed else 0
@@ -385,7 +394,8 @@ def remove_leftovers(leftovers, docker):
         mark = "✗" if errors else "✓"
         print(f"  {mark} compose project {project}" + (f": {'; '.join(errors)}" if errors else ""))
     for log in leftovers["logs"]:
-        os.remove(log)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(log)
     if leftovers["logs"]:
         count = len(leftovers["logs"])
         print(f"  ✓ {count} log" + ("s" if count > 1 else ""))
@@ -394,13 +404,23 @@ def remove_leftovers(leftovers, docker):
         print(f"  ✓ {os.path.basename(leftovers['collegium'])}")
 
 
-def remove_worktrees_dir_if_done(directory):
+def remove_worktrees_dir_if_done(directory, root):
     if not directory.endswith(".worktrees") or not os.path.isdir(directory):
         return
-    if any(holds_checkout(entry) for entry in os.scandir(directory)):
+    if holds_worktree(directory, root) or any(map(holds_checkout, os.scandir(directory))):
         return
     shutil.rmtree(directory)
     print(f"✓ removed {os.path.basename(directory)} (no worktrees left)")
+
+
+def holds_worktree(directory, root):
+    worktrees = list_worktrees(root)
+    prefix = os.path.realpath(directory) + os.sep
+    # Git always lists the main worktree, so an empty list means the query failed.
+    return not worktrees or any(
+        os.path.isdir(w["path"]) and os.path.realpath(w["path"]).startswith(prefix)
+        for w in worktrees
+    )
 
 
 def holds_checkout(entry):

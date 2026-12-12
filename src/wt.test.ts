@@ -262,6 +262,39 @@ describe.skipIf(!supported)('installed wt', () => {
     expect(await readFile(join(sibling, '.zvec-grep/index'), 'utf8')).toBe('main index\n');
   });
 
+  it('copies local files from the current worktree of a bare repository', async () => {
+    const linked = join(root, 'bare-main');
+    git('--git-dir', remote, 'worktree', 'add', linked, 'main');
+    await writeFile(join(linked, 'CLAUDE.local.md'), 'local rules\n');
+
+    const result = execute(['from-bare', '--base', 'main'], linked);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(await readFile(join(root, 'remote.git-from-bare/CLAUDE.local.md'), 'utf8')).toBe(
+      'local rules\n',
+    );
+  });
+
+  it('cuts from a base when the repository has no origin', () => {
+    git('remote', 'rename', 'origin', 'upstream');
+
+    const result = execute(['no-origin', '--base', 'upstream/main']);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(
+      command('git', ['branch', '--show-current'], join(root, 'repo-no-origin')).stdout.trim(),
+    ).toBe('feat/no-origin');
+  });
+
+  it('asks for a base when the repository has no origin', () => {
+    git('remote', 'rename', 'origin', 'upstream');
+
+    const result = execute(['no-origin']);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('pass --base <ref>');
+  });
+
   it('creates a worktree from a rewritten remote base without moving the local branch', () => {
     const previousBase = git('rev-parse', 'origin/main');
     const publisher = join(root, 'publisher');
