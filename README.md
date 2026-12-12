@@ -41,7 +41,8 @@ path cannot be used, project-only setup stops before writing. Mixed setup skips 
 shared instructions and continues with the remaining items.
 
 Scoped rules go to `.agents/rules/`, with an index in `AGENTS.md`. Claude also gets
-native `.claude/rules/` copies when selected.
+native `.claude/rules/` copies when selected, except the Tests rule, which the
+test-writing plugin covers.
 
 | Category                | You get                                                                                                               | Keep in mind                                                                                                                                                                                                                                                                                                                                                                                           |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -60,13 +61,13 @@ native `.claude/rules/` copies when selected.
 **Git worktrees (wt)** is selected by default on Linux and macOS in mixed scope.
 It also installs `wt-clean` (needs `python3`), which removes picked worktrees with their
 Docker Compose projects, fd3 `.log` files and `.collegium` directory, across every repository
-below the current directory when run outside one.
+directly below the current directory when run outside one.
 It is unavailable in project-only setup because the commands go in `~/.local/bin`.
 Put that directory on `PATH` to invoke `wt`; setup does not change your shell settings.
 New branches start from the default branch on `origin`; `--base <ref>` cuts from another
 remote branch, local branch, tag or SHA, and `--branch <branch>` names the branch to check
-out. Local files and the zvec-grep index come from the main checkout, even when `wt` runs
-in a linked worktree. Use `WT_INSTALL=1 wt <name>` to install dependencies on a trusted
+out. Local files come from the main checkout, even when `wt` runs in a linked worktree; the
+zvec-grep index comes from the current worktree, or from the main checkout when it has none. Use `WT_INSTALL=1 wt <name>` to install dependencies on a trusted
 branch with a `package.json`. By default, creating a worktree does not run `pnpm install`.
 
 ### Your personal instructions

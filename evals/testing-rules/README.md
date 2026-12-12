@@ -15,8 +15,7 @@ itself (`--only engineering-rules --rules tests`):
 - **slim**: the same install with the section cut back to its opening paragraph, to show
   whether the rest of the always-loaded section earns its place.
 
-Only Claude Code puts the rule's text in context by itself. Codex and oh-my-pi show the model
-where the rule is and what it is for; the model has to read it.
+Codex and oh-my-pi show the model where the rule is and what it is for; the model has to read it.
 
 | Task         | Prompt targets                                                    | What pushes against the rules          |
 | ------------ | ----------------------------------------------------------------- | -------------------------------------- |
