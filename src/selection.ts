@@ -44,7 +44,7 @@ export interface PlannedItem {
   target: Target;
   /** True when the item cannot go where its category was sent. */
   forced: boolean;
-  commandCopy?: { from: string; path: string };
+  commandCopies?: readonly { from: string; path: string }[];
 }
 
 export const CATEGORY_IDS: readonly CategoryId[] = CATEGORIES.map((c) => c.id);
@@ -245,7 +245,7 @@ export function placementChoices(
     if (scope === 'global') {
       return strictProject ? [] : globalAgents.filter((agent) => agentsOf(item).includes(agent));
     }
-    if (strictProject && item.kind === 'files' && item.bundledCommand) return [];
+    if (strictProject && item.kind === 'files' && item.bundledCommands?.length) return [];
     return agents.filter((agent) => availableProjectAgents(item).includes(agent));
   }
 
@@ -294,7 +294,7 @@ export function placementChoices(
         const leaf = leaves.find((leaf) => leaf.id === id);
         if (!leaf || !agentsAt(leaf, scope, false).length) {
           const reason =
-            strictProject && id === 'git-worktrees' ? ' (wt writes to ~/.local/bin)' : '';
+            strictProject && id === 'git-worktrees' ? ' (wt and wt-clean go to ~/.local/bin)' : '';
           throw new Error(`Item ${id} is not available for ${scope} placement${reason}`);
         }
       }
@@ -358,12 +358,15 @@ export function placementChoices(
       for (const scope of ['global', 'project'] as const) {
         const first = group.find(({ id }) => checked[scope].has(id));
         if (!first) continue;
-        const item = narrowRuleItem(parent, checked[scope]) ?? parent;
+        const item = withPlannedCoverage(
+          narrowRuleItem(parent, checked[scope]) ?? parent,
+          checked[scope],
+        );
         const targets =
           scope === 'global'
             ? globalTargets(item, configs, projectDir, env)
             : [projectTargetFor(item)];
-        const from = item.kind === 'files' ? item.bundledCommand : undefined;
+        const commands = item.kind === 'files' ? (item.bundledCommands ?? []) : [];
         for (const [index, target] of targets.entries()) {
           planned.push({
             item,
@@ -372,8 +375,13 @@ export function placementChoices(
               scope === 'global' &&
               exact.global === undefined &&
               desiredScope(first, selection) !== scope,
-            ...(index === 0 && from
-              ? { commandCopy: { from, path: join(homeOf(env), '.local', 'bin', basename(from)) } }
+            ...(index === 0 && commands.length
+              ? {
+                  commandCopies: commands.map((from) => ({
+                    from,
+                    path: join(homeOf(env), '.local', 'bin', basename(from)),
+                  })),
+                }
               : {}),
           });
         }
@@ -397,6 +405,18 @@ export function placementChoices(
   ];
 
   return { agents, configs, rows, resolve, skippedPlatform };
+}
+
+/**
+ * A covered file stays unless its plugin goes to the same scope: teammates who open the project
+ * don't have the plugins one user installed globally.
+ */
+function withPlannedCoverage(item: Item, plannedInScope: ReadonlySet<string>): Item {
+  if (item.kind !== 'files' || !item.coveredByPlugin?.length) return item;
+  return {
+    ...item,
+    coveredByPlugin: item.coveredByPlugin.filter(({ plugin }) => plannedInScope.has(plugin)),
+  };
 }
 
 export function resolveItems(

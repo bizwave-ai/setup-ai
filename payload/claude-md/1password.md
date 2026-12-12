@@ -5,4 +5,4 @@
   field is a secret
 - Pass values straight into the consuming command: `T=$(op read 'op://…')`, then use
   `$T`; or `op run`. Discover items by title and field metadata only
-  (`jq '.fields[] | {label, type}'`)
+  (`jq '.fields[] | {label, type}'` or `jq '{title, category, vault: .vault.name}'`)

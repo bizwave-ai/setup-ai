@@ -46,10 +46,8 @@ describe('catalog', () => {
         expect(typeof fragment, `${item.id}: catalog fragments are files`).toBe('string');
         expect(existsSync(payload(String(fragment))), `${item.id}: ${fragment}`).toBe(true);
       }
-      if (item.bundledCommand) {
-        expect(existsSync(payload(item.bundledCommand)), `${item.id}: ${item.bundledCommand}`).toBe(
-          true,
-        );
+      for (const command of item.bundledCommands ?? []) {
+        expect(existsSync(payload(command)), `${item.id}: ${command}`).toBe(true);
       }
     }
   });
@@ -85,7 +83,7 @@ describe('catalog', () => {
   it('ships the worktree command and instruction as one choice', () => {
     expect(ITEMS.find((item) => item.id === 'git-worktrees')).toMatchObject({
       kind: 'files',
-      bundledCommand: 'bin/wt',
+      bundledCommands: ['bin/wt', 'bin/wt-clean'],
       claudeMd: ['claude-md/git-worktrees.md'],
       platforms: expect.arrayContaining(['darwin', 'linux']),
     });
@@ -170,6 +168,39 @@ describe('rule selection', () => {
 
     expect(planned.filter(({ target }) => target.scope === 'project')).toEqual([]);
   });
+
+  it.each([
+    { rules: 'global', plugin: undefined, covered: [] },
+    { rules: 'global', plugin: 'project', covered: [] },
+    { rules: 'global', plugin: 'global', covered: ['rules/tests.md'] },
+    { rules: 'project', plugin: 'global', covered: [] },
+    { rules: 'project', plugin: 'project', covered: ['rules/tests.md'] },
+  ])(
+    'lets Claude skip $covered with $rules rules and the test-writing plugin in $plugin',
+    ({ rules, plugin, covered }) => {
+      const itemsIn = (scope: string) => [
+        ...(rules === scope ? ['tests'] : []),
+        ...(plugin === scope ? ['test-writing'] : []),
+      ];
+
+      const planned = resolveItems(
+        {
+          categories: [],
+          global: [],
+          globalItems: itemsIn('global'),
+          projectItems: itemsIn('project'),
+        },
+        '/project',
+        env,
+        'linux',
+      );
+
+      const item = planned.map((entry) => entry.item).find(({ id }) => id === 'engineering-rules');
+      expect(item?.kind === 'files' && item.coveredByPlugin?.map(({ file }) => file)).toEqual(
+        covered,
+      );
+    },
+  );
 
   it('leaves the AI SDLC rule out without the engineering plugins', () => {
     expect(select(['engineering-rules'], ['ai-sdlc'])).toEqual([]);
