@@ -33,7 +33,7 @@ simple version, then reach for a pattern when you feel the friction it removes.
 ## Code splitting
 
 - **Match the module's style:** OOP → private methods, functional → functions; a class only for state/lifecycle/interface.
-  Exception: a helper needing its own test or shared → extract to `helpers/`/`utils/`, never a loose function in the class file.
+  Exception: a shared helper, or a domain algorithm whose edge cases the public methods can't feed cheaply → extract to `helpers/`/`utils/` and test it through its export; never a loose function in the class file.
 - **No standalone exported functions in a class file; no grab-bag of unrelated functions** — group by responsibility.
 - **No re-export-only `index.*`; import from the real module.** Exception: a real package entry point, a barrel that narrows a large surface, or when the user asks.
 
