@@ -85,7 +85,10 @@ export interface FilesItem extends ItemBase {
   coveredByPlugin?: readonly PluginCoverage[];
   /** CLAUDE.md sections: fragments inside `payload/claude-md/`, absolute paths to the user's own, or text built from their answers. */
   claudeMd?: readonly ClaudeMdSource[];
-  /** Paths inside `payload/` for executables installed once in the user's bin dir. */
+  /**
+   * Paths inside `payload/` for executables installed once in the user's bin dir. The item needs
+   * the first; the others are extras, skipped when the user has their own command by that name.
+   */
   bundledCommands?: readonly string[];
   hooks?: readonly HookSpec[];
   statusLine?: { script: string };

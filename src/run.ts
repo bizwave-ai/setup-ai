@@ -523,18 +523,38 @@ async function choosePlacement(options: RunOptions, env: NodeJS.ProcessEnv, mach
   return placementChoices(selection, options.projectDir, env, machine.platform, personalDocument);
 }
 
-async function installBundledCommand(
-  { from, path }: NonNullable<PlannedItem['commandCopies']>[number],
+type CommandCopy = NonNullable<PlannedItem['commandCopies']>[number];
+
+async function installBundledCommands(
+  [required, ...extras]: readonly CommandCopy[],
   backups: Set<string>,
 ): Promise<void> {
-  const existing = lstatSync(path, { throwIfNoEntry: false });
-  const managedMarker = `\n# Managed by setup-ai: ${basename(path)}\n`;
-  if (
-    existing &&
-    (!existing.isFile() || !isManagedBy(await readFile(path, 'utf8'), managedMarker))
-  ) {
-    throw new Error(`Not overwriting an unmanaged command at ${path}`);
+  if (!required) return;
+  if (await isUnmanagedCommand(required.path)) {
+    throw new Error(`Not overwriting an unmanaged command at ${required.path}`);
   }
+  await writeBundledCommand(required, backups);
+
+  for (const extra of extras) {
+    if (await isUnmanagedCommand(extra.path)) {
+      p.log.warn(`Skipped ${basename(extra.path)}: keeping your own command at ${extra.path}`);
+    } else {
+      await writeBundledCommand(extra, backups);
+    }
+  }
+}
+
+async function isUnmanagedCommand(path: string): Promise<boolean> {
+  const existing = lstatSync(path, { throwIfNoEntry: false });
+  if (!existing) return false;
+  const managedMarker = `\n# Managed by setup-ai: ${basename(path)}\n`;
+  return !existing.isFile() || !isManagedBy(await readFile(path, 'utf8'), managedMarker);
+}
+
+async function writeBundledCommand(
+  { from, path }: CommandCopy,
+  backups: Set<string>,
+): Promise<void> {
   const content = await readFile(new URL(from, PAYLOAD_DIR));
   const result = await writeFileAtomic(path, content, 0o755, backups);
   p.log.message(`${result}: ${path}`);
@@ -728,7 +748,7 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
     }
     if (commandCopies) {
       try {
-        for (const copy of commandCopies) await installBundledCommand(copy, backups);
+        await installBundledCommands(commandCopies, backups);
       } catch (error) {
         blockedByCommand = item;
         failed.push(title);

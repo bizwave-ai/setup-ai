@@ -34,7 +34,7 @@ vi.mock('@clack/prompts', () => ({
   multiselect: vi.fn(),
   select: vi.fn(),
   confirm: vi.fn(),
-  log: { info: vi.fn(), step: vi.fn(), message: vi.fn(), error: vi.fn() },
+  log: { info: vi.fn(), step: vi.fn(), message: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
 vi.mock('./fs.ts', async (importOriginal) => {
@@ -826,7 +826,7 @@ describe.skipIf(!isPosix)('worktree rule installation', () => {
     expect(existsSync(join(home, '.codex/AGENTS.md'))).toBe(false);
   });
 
-  it('does not overwrite a wt-clean the user installed themselves', async () => {
+  it('keeps a wt-clean the user installed themselves and sets up the rest', async () => {
     const cleanCommand = join(home, '.local/bin/wt-clean');
     await mkdir(join(home, '.local/bin'), { recursive: true });
     await writeFile(cleanCommand, '#!/bin/sh\necho mine\n');
@@ -834,7 +834,11 @@ describe.skipIf(!isPosix)('worktree rule installation', () => {
     await install();
 
     expect(await readFile(cleanCommand, 'utf8')).toBe('#!/bin/sh\necho mine\n');
-    expect(process.exitCode).toBe(1);
+    expect(existsSync(command)).toBe(true);
+    expect(await readFile(join(home, '.claude/CLAUDE.md'), 'utf8')).toContain(
+      'setup-ai:git-worktrees',
+    );
+    expect(process.exitCode).not.toBe(1);
   });
 
   it('does not write either half during a dry run', async () => {

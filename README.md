@@ -62,6 +62,7 @@ test-writing plugin is installed in the same run.
 It also installs `wt-clean` (needs `python3`), which removes picked worktrees with their
 Docker Compose projects, fd3 `.log` files and `.collegium` directory, across every repository
 directly below the current directory when run outside one.
+An existing `wt-clean` of your own is kept.
 It is unavailable in project-only setup because the commands go in `~/.local/bin`.
 Put that directory on `PATH` to invoke `wt`; setup does not change your shell settings.
 New branches start from the default branch on `origin`; `--base <ref>` cuts from another
