@@ -224,11 +224,19 @@ describe.skipIf(!supported)('installed wt', () => {
   });
 
   it('ignores the base for an existing branch and says so', () => {
-    git('branch', 'feat/existing');
+    git('checkout', '-b', 'feat/existing');
+    git('commit', '--allow-empty', '-m', 'existing work');
+    const existingCommit = git('rev-parse', 'HEAD');
+    git('checkout', 'main');
 
     const result = execute(['existing', '--base', 'origin/main']);
 
     expect(result.status, result.stderr).toBe(0);
+    const sibling = join(root, 'repo-existing');
+    expect(command('git', ['branch', '--show-current'], sibling).stdout.trim()).toBe(
+      'feat/existing',
+    );
+    expect(command('git', ['rev-parse', 'HEAD'], sibling).stdout.trim()).toBe(existingCommit);
     expect(result.stderr).toContain(
       'branch feat/existing already exists, ignoring --base origin/main',
     );
@@ -260,6 +268,25 @@ describe.skipIf(!supported)('installed wt', () => {
     const sibling = join(root, 'repo-from-linked');
     expect(await readFile(join(sibling, 'CLAUDE.local.md'), 'utf8')).toBe('main rules\n');
     expect(await readFile(join(sibling, '.zvec-grep/index'), 'utf8')).toBe('main index\n');
+  });
+
+  it('prefers the index of the linked worktree it runs in', async () => {
+    const linked = join(root, 'repo-linked');
+    git('worktree', 'add', '-b', 'linked', linked);
+    for (const [checkout, index] of [
+      [repo, 'main index\n'],
+      [linked, 'linked index\n'],
+    ] as const) {
+      await mkdir(join(checkout, '.zvec-grep'));
+      await writeFile(join(checkout, '.zvec-grep/index'), index);
+    }
+
+    const result = execute(['from-linked'], linked);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(await readFile(join(root, 'repo-from-linked/.zvec-grep/index'), 'utf8')).toBe(
+      'linked index\n',
+    );
   });
 
   it('copies local files from the current worktree of a bare repository', async () => {
@@ -413,10 +440,16 @@ exec "$REAL_GIT" "$@"
     });
   });
 
-  it('finds the index guard in the config directory that supplies the MCP entry', async () => {
+  it.each([
+    { source: 'plugin cache', path: 'cache/cc-toolkit/code-index/1.2.3/scripts' },
+    {
+      source: 'marketplace checkout',
+      path: 'marketplaces/cc-toolkit/plugins/code-index/scripts',
+    },
+  ])('finds the index guard in the $source of the config directory', async ({ path }) => {
     const config = join(root, 'custom Claude');
-    const cache = join(config, 'plugins/cache/cc-toolkit/code-index/1.2.3/scripts');
-    await mkdir(cache, { recursive: true });
+    const scripts = join(config, 'plugins', path);
+    await mkdir(scripts, { recursive: true });
     await writeFile(
       join(config, '.claude.json'),
       JSON.stringify({
@@ -427,7 +460,7 @@ exec "$REAL_GIT" "$@"
     );
     const record = join(root, 'custom-guard-args');
     await writeFile(
-      join(cache, 'index-guard.sh'),
+      join(scripts, 'index-guard.sh'),
       '#!/bin/sh\nprintf "%s\\n" "$@" > "$GUARD_RECORD"\n',
       { mode: 0o755 },
     );
