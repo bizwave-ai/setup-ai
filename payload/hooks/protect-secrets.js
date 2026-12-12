@@ -141,9 +141,11 @@ const CAPTURED_IN_VARIABLE = /[A-Za-z_][A-Za-z0-9_]*=\$\(\s*$/;
 // `op item get --format json` prints concealed values even without --reveal, so only a final
 // jq stage that keeps non-secret metadata may follow it: label, type and id of the fields, or
 // the item's own title, category, id and vault.
-const FIELD_METADATA = String.raw`\.fields\[\]\s*(?:\|\s*\{\s*(?:label|type|id)(?:\s*,\s*(?:label|type|id))*\s*\}|\.(?:label|type|id))`;
-const ITEM_KEY = String.raw`(?:title|category|id|vault(?:\s*:\s*\.vault\.name)?)`;
-const ITEM_METADATA = String.raw`(?:\{\s*${ITEM_KEY}(?:\s*,\s*${ITEM_KEY})*\s*\}|\.(?:title|category|id|vault(?:\.name)?))`;
+const FIELD_KEY = '(?:label|type|id)';
+const FIELD_METADATA = String.raw`\.fields\[\]\s*(?:\|\s*\{\s*${FIELD_KEY}(?:\s*,\s*${FIELD_KEY})*\s*\}|\.${FIELD_KEY})`;
+const ITEM_KEY = '(?:title|category|id|vault)';
+const ITEM_ENTRY = String.raw`(?:${ITEM_KEY}|vault\s*:\s*\.vault\.name)`;
+const ITEM_METADATA = String.raw`(?:\{\s*${ITEM_ENTRY}(?:\s*,\s*${ITEM_ENTRY})*\s*\}|\.(?:${ITEM_KEY}|vault\.name))`;
 const METADATA_ONLY_JQ = new RegExp(`(?:[^|;&>]|\\b2>\\s*\\/dev\\/null)*\\|\\s*jq\\s+(?:-[a-z]+\\s+)*'(?:${FIELD_METADATA}|${ITEM_METADATA})'\\s*(?:$|[;&])`);
 const OP_METADATA_LOOKUP = new RegExp(`^${OP_COMMAND_PATTERN}${GLOBAL_FLAGS}\\s+item${GLOBAL_FLAGS}\\s+get\\b${METADATA_ONLY_JQ.source}`);
 

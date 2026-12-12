@@ -36,6 +36,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 COMPOSE_PROJECT = "com.docker.compose.project"
@@ -101,11 +102,11 @@ def main_worktree_root():
 def find_repositories(directory):
     # Only main checkouts have a .git directory; linked worktrees have a .git
     # file and are reached through their repository instead.
-    roots = []
-    for entry in sorted(os.scandir(directory), key=lambda e: e.name.lower()):
-        if entry.is_dir() and os.path.isdir(os.path.join(entry.path, ".git")):
-            roots.append(entry.path)
-    return roots
+    return [
+        entry.path
+        for entry in sorted(os.scandir(directory), key=lambda e: e.name.lower())
+        if entry.is_dir() and os.path.isdir(os.path.join(entry.path, ".git"))
+    ]
 
 
 def removable_worktrees(root):
@@ -137,8 +138,6 @@ def list_worktrees(root):
                 wt["locked"] = True
             elif key == "prunable":
                 wt["prunable"] = True
-            elif key == "bare":
-                wt["bare"] = True
         if "path" in wt:
             if wt["branch"] is None:
                 wt["branch"] = f"(detached {wt['head'][:7]})"
@@ -405,26 +404,27 @@ def describe_leftovers(leftovers):
     if leftovers["compose"]:
         out.append("compose")
     if leftovers["logs"]:
-        count = len(leftovers["logs"])
-        out.append(f"{count} log" + ("s" if count > 1 else ""))
+        out.append(log_count_label(leftovers["logs"]))
     if leftovers["collegium"]:
         out.append("collegium")
     return " · ".join(out)
 
 
+def log_count_label(logs):
+    return f"{len(logs)} log" + ("s" if len(logs) > 1 else "")
+
+
 def remove_all(chosen, docker):
-    removed = failed = skipped = 0
-    for w in chosen:
-        outcome = remove_worktree(w, docker)
-        removed += outcome == "removed"
-        skipped += outcome == "skipped"
-        failed += outcome == "failed"
+    outcomes = Counter(remove_worktree(w, docker) for w in chosen)
 
     for directory, root in sorted({(os.path.dirname(w["path"]), w["root"]) for w in chosen}):
         remove_worktrees_dir_if_done(directory, root)
 
-    print(f"\n{removed} removed, {skipped} skipped, {failed} failed")
-    return 1 if failed else 0
+    print(
+        f"\n{outcomes['removed']} removed, {outcomes['skipped']} skipped, "
+        f"{outcomes['failed']} failed"
+    )
+    return 1 if outcomes["failed"] else 0
 
 
 def remove_worktree(w, docker):
@@ -485,8 +485,7 @@ def remove_leftovers(w, docker):
         with contextlib.suppress(FileNotFoundError):
             os.remove(log)
     if leftovers["logs"]:
-        count = len(leftovers["logs"])
-        print(f"  ✓ {count} log" + ("s" if count > 1 else ""))
+        print(f"  ✓ {log_count_label(leftovers['logs'])}")
     if leftovers["collegium"]:
         shutil.rmtree(leftovers["collegium"])
         print(f"  ✓ {os.path.basename(leftovers['collegium'])}")
