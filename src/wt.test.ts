@@ -213,7 +213,7 @@ describe.skipIf(!supported)('installed wt', () => {
     const baseCommit = git('rev-parse', 'HEAD');
     git('checkout', 'main');
 
-    const result = execute(['stacked', '-b', 'feat/login']);
+    const result = execute(['stacked', '--base', 'feat/login']);
 
     expect(result.status, result.stderr).toBe(0);
     const sibling = join(root, 'repo-stacked');
@@ -245,6 +245,7 @@ describe.skipIf(!supported)('installed wt', () => {
   it.each([
     { args: ['review', 'pr-42'], message: 'use --branch pr-42' },
     { args: ['review', '--force'], message: 'unknown option: --force' },
+    { args: ['review', '-b', 'main'], message: 'unknown option: -b' },
     { args: ['review', '--base'], message: '--base needs a ref' },
   ])('rejects $args', ({ args, message }) => {
     const result = execute(args);

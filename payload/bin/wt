@@ -5,13 +5,13 @@
 # and can rebuild the index with a configured, executable guard.
 #
 # Usage:
-#   wt <name> [-b|--base <ref>] [--branch <branch>]
+#   wt <name> [--base <ref>] [--branch <branch>]
 #   WT_INSTALL=1 wt <name> ...  # install dependencies on a trusted branch
 #
 #   <name>             Short name of the new worktree. The directory is
 #                      created as a sibling of the repository root, named
 #                      <repo>-<name> (slashes in <name> become dashes).
-#   -b, --base <ref>   Where a new branch is cut from. Defaults to origin's
+#   --base <ref>       Where a new branch is cut from. Defaults to origin's
 #                      default branch. A <remote>/<branch> ref is fetched
 #                      first; anything else (local branch, tag, SHA) is
 #                      used as it is.
@@ -25,8 +25,8 @@
 # Example (run from anywhere inside a repo at ~/code/app):
 #   wt feature-login                -> ~/code/app-feature-login  on feat/feature-login
 #   wt fix/api/login                -> ~/code/app-fix-api-login  on fix/api/login
-#   wt login -b origin/release-2.0  -> ~/code/app-login          on feat/login from origin/release-2.0
-#   wt stacked -b feat/login        -> ~/code/app-stacked        on feat/stacked from local feat/login
+#   wt login --base origin/release-2.0  -> ~/code/app-login      on feat/login from origin/release-2.0
+#   wt stacked --base feat/login    -> ~/code/app-stacked        on feat/stacked from local feat/login
 #   wt review --branch pr-42        -> ~/code/app-review         on pr-42
 
 set -euo pipefail
@@ -39,15 +39,15 @@ LOCAL_FILES=(
 
 die() { printf 'wt: %s\n' "$1" >&2; exit 1; }
 
-usage="usage: wt <name> [-b|--base <ref>] [--branch <branch>]"
+usage="usage: wt <name> [--base <ref>] [--branch <branch>]"
 
 name=""
 base_ref=""
 branch_name=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -b|--base)
-      [[ -n "${2:-}" ]] || die "$1 needs a ref"
+    --base)
+      [[ -n "${2:-}" ]] || die "--base needs a ref"
       base_ref="$2"; shift 2 ;;
     --branch)
       [[ -n "${2:-}" ]] || die "--branch needs a branch name"
