@@ -12,7 +12,8 @@
 #   lists all their worktrees, grouped by repository.
 #
 # Removing a worktree also removes:
-#   - its Docker Compose projects: containers, volumes and networks,
+#   - its Docker Compose projects: containers, volumes and networks (volumes and
+#     networks another checkout may share are kept or confirmed first),
 #   - the logs beside it (<worktree>.*.log and .log.exit, written by fd3),
 #   - <worktree>.collegium (left by the collegium plugin),
 #   - the <repo>.worktrees directory holding it, once no worktree is left there
@@ -25,8 +26,8 @@
 #   Enter        remove selected
 #   q / Esc      quit without changes
 #
-# Worktrees with uncommitted changes (or locked ones) are confirmed one by one
-# with a y/N prompt before being force-removed.
+# Worktrees with uncommitted changes or submodules (or locked ones) are confirmed
+# one by one with a y/N prompt before being force-removed.
 
 import contextlib
 import curses
@@ -35,7 +36,6 @@ import re
 import shutil
 import subprocess
 import sys
-from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
 COMPOSE_PROJECT = "com.docker.compose.project"
@@ -139,8 +139,13 @@ def list_worktrees(root):
     return entries
 
 
+def is_missing(wt):
+    # Git never calls a locked worktree prunable, even when its drive is not mounted.
+    return wt["prunable"] or not os.path.isdir(wt["path"])
+
+
 def is_dirty(wt):
-    if wt["prunable"]:
+    if is_missing(wt):
         return False
     return bool(git("status", "--porcelain", cwd=wt["path"]).stdout.strip())
 
@@ -150,22 +155,15 @@ class Docker:
 
     def __init__(self):
         self.available = False
-        self.projects_by_dir = defaultdict(set)
-        self.projects_with_containers = set()
+        self.containers = []
         self.projects_with_resources = set()
         if not shutil.which("docker"):
             return
-        result = run(
-            "docker", "ps", "--all", "--filter", f"label={COMPOSE_PROJECT}",
-            "--format", f'{{{{.Label "{COMPOSE_PROJECT}"}}}}\t{{{{.Label "{COMPOSE_WORKING_DIR}"}}}}',
-        )
-        if result.returncode != 0:
+        containers = self.list_containers(COMPOSE_PROJECT)
+        if containers is None:
             return
         self.available = True
-        for line in result.stdout.splitlines():
-            project, _, working_dir = line.partition("\t")
-            self.projects_by_dir[os.path.realpath(working_dir)].add(project)
-            self.projects_with_containers.add(project)
+        self.containers = containers
         for kind in ("volume", "network"):
             labels = run(
                 "docker", kind, "ls", "--filter", f"label={COMPOSE_PROJECT}",
@@ -173,36 +171,71 @@ class Docker:
             )
             self.projects_with_resources.update(labels.stdout.split())
 
+    def list_containers(self, label):
+        """(id, project, working directory) of each container, or None when Docker fails."""
+        result = run(
+            "docker", "ps", "--all", "--filter", f"label={label}", "--format",
+            f'{{{{.ID}}}}\t{{{{.Label "{COMPOSE_PROJECT}"}}}}\t{{{{.Label "{COMPOSE_WORKING_DIR}"}}}}',
+        )
+        if result.returncode != 0:
+            return None
+        return [tuple(line.split("\t", 2)) for line in result.stdout.splitlines()]
+
     def projects_of(self, path):
         if not self.available:
             return []
-        projects = set(self.projects_by_dir.get(os.path.realpath(path), ()))
+        projects = {project for _, project, directory in self.containers if is_within(directory, path)}
         # A project whose containers are gone keeps only its volumes and
         # networks, which carry no working directory: match the default name
         # Compose gives a project in this directory.
         default = default_project_name(path)
-        if default in self.projects_with_resources - self.projects_with_containers:
+        projects_with_containers = {project for _, project, _ in self.containers}
+        if default in self.projects_with_resources - projects_with_containers:
             projects.add(default)
         return sorted(projects)
 
+    def remove_project(self, project, path):
+        containers = self.list_containers(f"{COMPOSE_PROJECT}={project}")
+        if containers is None:
+            return ["cannot list its containers"]
+
+        own = [id for id, _, directory in containers if is_within(directory, path)]
+        errors = self.remove(["rm", "--force", "--volumes"], own)
+        if not self.owns_resources(project, path, own, containers):
+            print(f"  - kept volumes and networks of compose project {project}")
+            return errors
+
+        for kind, remove in (("volume", ["volume", "rm", "--force"]), ("network", ["network", "rm"])):
+            errors += self.remove(remove, self.resource_ids(kind, project))
+        return errors
+
+    def owns_resources(self, project, path, own, containers):
+        # Checkouts share a project when the compose file or the environment names it,
+        # and volumes and networks don't say which checkout made them.
+        if len(own) < len(containers):
+            return False
+        if own and project == default_project_name(path):
+            return True
+        return confirm(
+            f"Another checkout may use the volumes and networks of compose project {project}. Remove them?"
+        )
+
     def resource_ids(self, kind, project):
-        args = ["ps", "--all"] if kind == "container" else [kind, "ls"]
-        result = run("docker", *args, "--quiet", "--filter", f"label={COMPOSE_PROJECT}={project}")
+        result = run("docker", kind, "ls", "--quiet", "--filter", f"label={COMPOSE_PROJECT}={project}")
         return result.stdout.split()
 
-    def remove_project(self, project):
-        errors = []
-        for kind, remove in (
-            ("container", ["rm", "--force", "--volumes"]),
-            ("volume", ["volume", "rm", "--force"]),
-            ("network", ["network", "rm"]),
-        ):
-            ids = self.resource_ids(kind, project)
-            if ids:
-                result = run("docker", *remove, *ids)
-                if result.returncode != 0:
-                    errors.append(result.stderr.strip())
-        return errors
+    def remove(self, command, ids):
+        if not ids:
+            return []
+        result = run("docker", *command, *ids)
+        return [result.stderr.strip()] if result.returncode != 0 else []
+
+
+def is_within(directory, root):
+    if not directory:
+        return False
+    directory, root = os.path.realpath(directory), os.path.realpath(root)
+    return directory == root or directory.startswith(root + os.sep)
 
 
 def default_project_name(path):
@@ -264,7 +297,7 @@ def flags(wt):
         out.append("● modified")
     if wt["locked"]:
         out.append("(locked)")
-    if wt["prunable"]:
+    if is_missing(wt):
         out.append("(missing)")
     return "  ".join(out)
 
@@ -368,8 +401,8 @@ def remove_all(chosen, docker):
 def remove_worktree(w, docker):
     name = os.path.basename(w["path"])
     args = ["worktree", "remove"]
-    if w["dirty"] or w["locked"]:
-        reason = "has uncommitted changes" if w["dirty"] else "is locked"
+    reason = force_reason(w)
+    if reason:
         if not confirm(f"{name} [{w['branch']}] {reason}. Remove anyway?"):
             print(f"- skipped {name}")
             return "skipped"
@@ -384,13 +417,32 @@ def remove_worktree(w, docker):
         return "failed"
 
     print(f"✓ removed {name}")
-    remove_leftovers(w["leftovers"], docker)
+    remove_leftovers(w, docker)
     return "removed"
 
 
-def remove_leftovers(leftovers, docker):
+def force_reason(w):
+    if w["dirty"]:
+        return "has uncommitted changes"
+    if w["locked"]:
+        return "is locked"
+    if has_submodules(w):
+        return "contains submodules"
+    return None
+
+
+def has_submodules(w):
+    if is_missing(w):
+        return False
+    modules = git("rev-parse", "--git-path", "modules", cwd=w["path"]).stdout.strip()
+    # Git creates this directory when a submodule is initialized, and then wants --force.
+    return bool(modules) and os.path.isdir(os.path.join(w["path"], modules))
+
+
+def remove_leftovers(w, docker):
+    leftovers = w["leftovers"]
     for project in leftovers["compose"]:
-        errors = docker.remove_project(project)
+        errors = docker.remove_project(project, w["path"])
         mark = "✗" if errors else "✓"
         print(f"  {mark} compose project {project}" + (f": {'; '.join(errors)}" if errors else ""))
     for log in leftovers["logs"]:
