@@ -81,8 +81,8 @@ export interface FilesItem extends ItemBase {
   kind: 'files';
   /** Paths inside `payload/`, which mirrors the layout of a Claude config dir. */
   files: readonly string[];
-  /** Entries of `files` that Claude skips and only Codex and oh-my-pi get. */
-  otherAgentsOnly?: readonly string[];
+  /** Entries of `files` that Claude skips when the run also gives it the plugin with that id. */
+  coveredByPlugin?: readonly PluginCoverage[];
   /** CLAUDE.md sections: fragments inside `payload/claude-md/`, absolute paths to the user's own, or text built from their answers. */
   claudeMd?: readonly ClaudeMdSource[];
   /** Paths inside `payload/` for executables installed once in the user's bin dir. */
@@ -91,6 +91,11 @@ export interface FilesItem extends ItemBase {
   statusLine?: { script: string };
   /** Keys set in Claude's `settings.json` where the item installs, `env` included; never secrets, since the plan shows them. */
   settings?: Readonly<Record<string, unknown>>;
+}
+
+export interface PluginCoverage {
+  file: string;
+  plugin: string;
 }
 
 export type ClaudeMdSource = string | { id: string; text: string };

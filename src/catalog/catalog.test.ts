@@ -169,6 +169,39 @@ describe('rule selection', () => {
     expect(planned.filter(({ target }) => target.scope === 'project')).toEqual([]);
   });
 
+  it.each([
+    { rules: 'global', plugin: undefined, covered: [] },
+    { rules: 'global', plugin: 'project', covered: [] },
+    { rules: 'global', plugin: 'global', covered: ['rules/tests.md'] },
+    { rules: 'project', plugin: 'global', covered: ['rules/tests.md'] },
+    { rules: 'project', plugin: 'project', covered: ['rules/tests.md'] },
+  ])(
+    'lets Claude skip $covered with $rules rules and the test-writing plugin in $plugin',
+    ({ rules, plugin, covered }) => {
+      const itemsIn = (scope: string) => [
+        ...(rules === scope ? ['tests'] : []),
+        ...(plugin === scope ? ['test-writing'] : []),
+      ];
+
+      const planned = resolveItems(
+        {
+          categories: [],
+          global: [],
+          globalItems: itemsIn('global'),
+          projectItems: itemsIn('project'),
+        },
+        '/project',
+        env,
+        'linux',
+      );
+
+      const item = planned.map((entry) => entry.item).find(({ id }) => id === 'engineering-rules');
+      expect(item?.kind === 'files' && item.coveredByPlugin?.map(({ file }) => file)).toEqual(
+        covered,
+      );
+    },
+  );
+
   it('leaves the AI SDLC rule out without the engineering plugins', () => {
     expect(select(['engineering-rules'], ['ai-sdlc'])).toEqual([]);
   });

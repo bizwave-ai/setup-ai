@@ -1242,7 +1242,7 @@ describe('strict project setup', () => {
   it('keeps native hooks and tool hygiene out of the shared doc', async () => {
     await setup({
       agents: ['claude', 'omp'],
-      projectItems: ['tests', 'tool-call-hygiene', 'security-hooks'],
+      projectItems: ['tests', 'test-writing', 'tool-call-hygiene', 'security-hooks'],
     });
     expect(await readFile(join(project, 'AGENTS.md'), 'utf8')).not.toContain(
       'setup-ai:tool-hygiene',

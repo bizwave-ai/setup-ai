@@ -209,8 +209,8 @@ interface RuleChoice {
   itemId: string;
   fragment?: string;
   scopedRulePath?: string;
-  /** The scoped rule goes only to Codex and oh-my-pi, as a plugin gives Claude the same rules. */
-  otherAgentsOnly?: boolean;
+  /** Id of the plugin that gives Claude the same rules as the scoped rule. */
+  coveringPlugin?: string;
 }
 
 function fragmentRule(
@@ -218,7 +218,7 @@ function fragmentRule(
   id: string,
   label: string,
   scopedRulePath?: string,
-  otherAgentsOnly?: boolean,
+  coveringPlugin?: string,
 ): RuleChoice {
   return {
     id,
@@ -228,7 +228,7 @@ function fragmentRule(
     itemId: batch.id,
     fragment: `claude-md/${id}.md`,
     scopedRulePath,
-    otherAgentsOnly,
+    coveringPlugin,
   };
 }
 
@@ -262,7 +262,7 @@ export const RULE_CHOICES: readonly RuleChoice[] = [
   fragmentRule(engineeringRules, 'scope-discipline', 'Scope discipline'),
   fragmentRule(engineeringRules, 'commits', 'Commits'),
   standaloneRule(aiDocs, 'saves plan mode plans to .ai/plans'),
-  fragmentRule(engineeringRules, 'tests', 'Tests', 'rules/tests.md', true),
+  fragmentRule(engineeringRules, 'tests', 'Tests', 'rules/tests.md', 'test-writing'),
   fragmentRule(engineeringRules, 'evals', 'Running evals'),
   standaloneRule(gitWorktrees, 'put ~/.local/bin on PATH (macOS and Linux)'),
   standaloneRule(aiSdlc, 'installs only with Engineering plugins'),
@@ -278,12 +278,12 @@ export const RULE_IDS: readonly string[] = RULE_CHOICES.map(({ id }) => id);
 
 function ruleFiles(
   choices: readonly RuleChoice[],
-): Pick<FilesItem, 'files' | 'claudeMd' | 'otherAgentsOnly'> {
+): Pick<FilesItem, 'files' | 'claudeMd' | 'coveredByPlugin'> {
   return {
     files: choices.flatMap(({ scopedRulePath }) => (scopedRulePath ? [scopedRulePath] : [])),
     claudeMd: choices.flatMap(({ fragment }) => (fragment ? [fragment] : [])),
-    otherAgentsOnly: choices.flatMap(({ scopedRulePath, otherAgentsOnly }) =>
-      scopedRulePath && otherAgentsOnly ? [scopedRulePath] : [],
+    coveredByPlugin: choices.flatMap(({ scopedRulePath, coveringPlugin }) =>
+      scopedRulePath && coveringPlugin ? [{ file: scopedRulePath, plugin: coveringPlugin }] : [],
     ),
   };
 }

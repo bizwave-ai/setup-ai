@@ -84,7 +84,11 @@ describe('FileInstaller', () => {
   });
 
   it('leaves rules a plugin covers to the other agents', () => {
-    const testsRule = { ...item, files: ['rules/tests.md'], otherAgentsOnly: ['rules/tests.md'] };
+    const testsRule = {
+      ...item,
+      files: ['rules/tests.md'],
+      coveredByPlugin: [{ file: 'rules/tests.md', plugin: 'test-writing' }],
+    };
     const paths = (target: Target) =>
       installer
         .plan(testsRule, target)

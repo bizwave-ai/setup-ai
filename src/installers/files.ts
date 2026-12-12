@@ -89,7 +89,9 @@ function copies(item: FilesItem, target: Target): Copy[] {
     path: join(dir, to),
     executable: isExecutable(to),
   });
-  const claudeFiles = item.files.filter((file) => !item.otherAgentsOnly?.includes(file));
+  const claudeFiles = item.files.filter(
+    (file) => !item.coveredByPlugin?.some((covered) => covered.file === file),
+  );
   if (sharesProjectDocument(target)) {
     const list = target.projectDocument.nativeClaude
       ? claudeFiles.map((file) => copy(file, target.dir))
