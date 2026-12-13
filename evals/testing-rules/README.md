@@ -73,6 +73,13 @@ pnpm eval:testing-rules:grade <runs dir>                         # grade existin
 Runs land in `EVAL_RUNS_DIR`, one folder per task, arm and trial, with the workspace (`ws/`),
 the run's `home/`, the trace and the timing. The arm homes and the installer's logs are in
 `homes/`. The grader leaves out any run whose trace touched the operator's files.
+
+Before the tasks, one short run checks that the agent loads its instructions file: it has to
+repeat a random word added to a copy of the arm's home. If it can't, the eval stops with exit
+code 3 and grades nothing. Runs under `/private/tmp/claude-<uid>/` (a Claude Code session's
+scratchpad) fail this check: Claude Code ignored `CLAUDE.md` there, and every arm behaved like
+control. Keep `EVAL_RUNS_DIR` under `$TMPDIR`.
+
 54 runs take about ten minutes and $14 on Claude Code, and hours on oh-my-pi with GLM or
 MiniMax, whose plans return 429 above a few parallel runs.
 

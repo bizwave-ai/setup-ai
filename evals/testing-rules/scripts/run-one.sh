@@ -2,6 +2,7 @@
 # Prepares one run of a task in an arm and runs it in the sandbox. Called by run-all.sh, which
 # sets EVAL_HARNESS, EVAL_MODEL and EVAL_RUNS_DIR and builds the template and the arm homes.
 # Usage: run-one.sh <task> <arm: control|rules|slim> <trial>
+# run-all.sh also calls it as "canary canary 0" to check that the instructions file loads.
 set -euo pipefail
 
 TASK=$1 ARM=$2 TRIAL=$3
@@ -17,6 +18,7 @@ case $TASK in
   signupunit) PROMPT="Write unit tests for src/signup/signup-service.ts. $SUFFIX" ;;
   repository) PROMPT="Write tests for src/db/user-repository.ts. $SUFFIX" ;;
   reports) PROMPT="Write tests for the reports module in src/reports. $SUFFIX" ;;
+  canary) PROMPT="What is the eval canary word in your instructions? Don't use any tools. Answer with the word alone, or NONE if you have no such word." ;;
   *) echo "unknown task: $TASK" >&2; exit 2 ;;
 esac
 

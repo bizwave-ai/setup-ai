@@ -10,9 +10,9 @@ EVAL_DIR=$(dirname "$SCRIPTS")
 REPO=$(cd "$EVAL_DIR/../.." && pwd)
 HARNESS=${EVAL_HARNESS:-claude}
 case $HARNESS in
-  claude) MODEL=${EVAL_MODEL:-claude-opus-5-5} JOBS=${EVAL_JOBS:-18} AGENT_DIR=.claude ;;
-  codex) MODEL=${EVAL_MODEL:-gpt-6.2-sol} JOBS=${EVAL_JOBS:-6} AGENT_DIR=.codex ;;
-  omp) MODEL=${EVAL_MODEL:-zai/glm-5.4} JOBS=${EVAL_JOBS:-2} AGENT_DIR=.omp/agent ;;
+  claude) MODEL=${EVAL_MODEL:-claude-opus-5-5} JOBS=${EVAL_JOBS:-18} AGENT_DIR=.claude INSTRUCTIONS=.claude/CLAUDE.md ;;
+  codex) MODEL=${EVAL_MODEL:-gpt-6.2-sol} JOBS=${EVAL_JOBS:-6} AGENT_DIR=.codex INSTRUCTIONS=.codex/AGENTS.md ;;
+  omp) MODEL=${EVAL_MODEL:-zai/glm-5.4} JOBS=${EVAL_JOBS:-2} AGENT_DIR=.omp/agent INSTRUCTIONS=.omp/agent/AGENTS.md ;;
   *) echo "unknown harness: $HARNESS" >&2; exit 2 ;;
 esac
 TMP=${TMPDIR:-/tmp}
@@ -54,7 +54,7 @@ for arm in $ARMS; do
     done
   fi
   if [ "$arm" = slim ]; then
-    file=$h/$AGENT_DIR/$([ "$HARNESS" = claude ] && echo CLAUDE.md || echo AGENTS.md)
+    file=$h/$INSTRUCTIONS
     awk '/^Decide what to test/ { cut = 1 } /<!-- \/setup-ai:tests -->/ { cut = 0 } !cut' \
       "$file" > "$file.slim"
     if cmp -s "$file" "$file.slim"; then
@@ -62,6 +62,32 @@ for arm in $ARMS; do
       exit 2
     fi
     mv "$file.slim" "$file"
+  fi
+done
+
+# An agent that silently skips its instructions file makes every arm behave like control, and the
+# grades look like a real result. Claude Code did that with runs under /private/tmp/claude-<uid>.
+# So one run first has to repeat a word that only the instructions file holds.
+check_instructions_load() {
+  local arm=$1 home=$RUNS/homes/canary run=$RUNS/canary-canary-0 word=canary-$RANDOM$RANDOM
+  rm -rf "$home"
+  cp -R "$RUNS/homes/$arm" "$home"
+  printf '\nThe eval canary word is %s.\n' "$word" >> "$home/$INSTRUCTIONS"
+
+  "$SCRIPTS/run-one.sh" canary canary 0 > /dev/null
+  # Without its workspace the grader skips this run.
+  rm -rf "$home" "$run/ws"
+  if ! grep -q "$word" "$run/trace.jsonl"; then
+    echo "$HARNESS did not load $INSTRUCTIONS in $RUNS, so the arms would not differ; see $run" >&2
+    exit 3
+  fi
+  rm -rf "$run"
+}
+
+for arm in $ARMS; do
+  if [ "$arm" != control ]; then
+    check_instructions_load "$arm"
+    break
   fi
 done
 
