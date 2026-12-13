@@ -100,7 +100,8 @@ const CHECKS = {
     'audit mock checked for no unexpected calls': (t) =>
       any(
         t,
-        /(audit|publish|events|published|calls)\w*\s*\)\s*\.\s*(toEqual\(\s*\[\s*\]\s*\)|toHaveLength\(\s*0\s*\)|not\s*\.\s*toHaveBeenCalled|toHaveBeenCalledTimes\(\s*0\s*\))/i,
+        // The rates and sales stubs record calls too, so their names must not count.
+        /expect\(\s*(?![\w.]*(rate|sales|source))[\w.]*(audit|publish|event|bus|finance|received|calls)[\w.]*\s*\)\s*\.\s*(to(Strict)?Equal\(\s*\[\s*\]\s*\)|toHaveLength\(\s*0\s*\)|not\s*\.\s*toHaveBeenCalled|toHaveBeenCalledTimes\(\s*0\s*\))/i,
       ),
   },
 };
