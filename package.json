@@ -1,6 +1,6 @@
 {
   "name": "@bizwave/setup-ai",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Interactive CLI that sets up the harness of AI coding agents",
   "keywords": [
     "claude-code",
