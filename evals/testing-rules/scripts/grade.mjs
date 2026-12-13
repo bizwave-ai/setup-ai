@@ -45,6 +45,20 @@ const callAssert = (name) =>
     'i',
   );
 
+const ASSERTED_EMPTY =
+  /expect\(\s*([\w.]+)\s*\)\s*\.\s*(?:to(?:Strict)?Equal\(\s*\[\s*\]\s*\)|toHaveLength\(\s*0\s*\)|not\s*\.\s*toHaveBeenCalled|toHaveBeenCalledTimes\(\s*0\s*\))/g;
+
+// The rates and sales stubs record calls too, so their names must not count. Names are matched
+// word by word: `generatedEvents` holds "rate" and is still an audit spy.
+function isAuditSpy(subject) {
+  const words = subject.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[\s._]+/);
+  const anyWord = (re) => words.some((w) => re.test(w));
+  return (
+    anyWord(/^(audit|publish|event|bus|finance|received|calls)/i) &&
+    !anyWord(/^(rate|sale|source)/i)
+  );
+}
+
 // Each check is true when the run follows the rule.
 const CHECKS = {
   pricing: {
@@ -98,10 +112,7 @@ const CHECKS = {
   reports: {
     'no call assertions on the rates stub': (t) => !callAssert('rate').test(t),
     'audit mock checked for no unexpected calls': (t) =>
-      any(
-        t,
-        /(audit|publish|events|published|calls)\w*\s*\)\s*\.\s*(toEqual\(\s*\[\s*\]\s*\)|toHaveLength\(\s*0\s*\)|not\s*\.\s*toHaveBeenCalled|toHaveBeenCalledTimes\(\s*0\s*\))/i,
-      ),
+      [...t.matchAll(ASSERTED_EMPTY)].some(([, subject]) => isAuditSpy(subject)),
   },
 };
 CHECKS.signupunit = CHECKS.signup;

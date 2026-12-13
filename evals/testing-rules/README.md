@@ -73,6 +73,14 @@ pnpm eval:testing-rules:grade <runs dir>                         # grade existin
 Runs land in `EVAL_RUNS_DIR`, one folder per task, arm and trial, with the workspace (`ws/`),
 the run's `home/`, the trace and the timing. The arm homes and the installer's logs are in
 `homes/`. The grader leaves out any run whose trace touched the operator's files.
+
+Before the tasks, one short run checks that the agent loads its instructions file: it has to
+repeat a random word added to a copy of the arm's home. If it can't, or if that run itself fails
+(a bad token, a usage limit), the eval stops with exit code 3 and grades nothing. Runs under
+`/private/tmp/claude-<uid>/` (a Claude Code session's scratchpad) fail this check: Claude Code
+ignored `CLAUDE.md` there, and every arm behaved like control. Keep `EVAL_RUNS_DIR` under
+`$TMPDIR`.
+
 54 runs take about ten minutes and $14 on Claude Code, and hours on oh-my-pi with GLM or
 MiniMax, whose plans return 429 above a few parallel runs.
 
@@ -120,6 +128,25 @@ confirmed in the written tests (control / rules / slim):
   rules runs that hit the time limit.
 - MiniMax-M4 on oh-my-pi was not measured: its Token Plan returned 429 "usage limit reached"
   after three runs.
+
+### 2026-12-13: the shortened Tests section on Claude Code
+
+`results/2026-12-13-claude-claude-opus-5-5.jsonl`, 54 runs, k = 3, Opus 5.5, after the Tests
+section was shortened (#24):
+
+| Check                                                          | control | rules | slim  |
+| -------------------------------------------------------------- | ------- | ----- | ----- |
+| managed DB not replaced (`repository`, `signup`, `signupunit`) | 0/9     | 9/9   | 6/9   |
+| Stripe SDK not mocked directly (`signup`, `signupunit`)        | 0/6     | 3/6   | 5/6   |
+| no call assertions on the rates stub (`reports`)               | 1/3     | 3/3   | 3/3   |
+| tests written and green, all tasks                             | 18/18   | 15/18 | 17/18 |
+| cost                                                           | $3.14   | $5.12 | $4.09 |
+| mean time per run                                              | 44 s    | 67 s  | 60 s  |
+
+- **The shorter section works as well as the old one** in the rules arm: the database stays real
+  in every run, as on 2026-12-06.
+- **Red tests in the rules arm:** two runs needed a Postgres the sandbox does not give them; in
+  the third the agent read the refund totals in `reports` as a bug and left its two tests failing.
 
 ### Earlier: the rule alone on Claude Code
 
