@@ -65,6 +65,15 @@ for arm in $ARMS; do
   fi
 done
 
+final_answer() {
+  case $HARNESS in
+    claude) grep '"type":"result"' "$1/trace.jsonl" ;;
+    codex) cat "$1/last.md" ;;
+    # Its trace format is not known here, so a word it read with a tool passes too.
+    omp) cat "$1/trace.jsonl" ;;
+  esac
+}
+
 # An agent that silently skips its instructions file makes every arm behave like control, and the
 # grades look like a real result. Claude Code did that with runs under /private/tmp/claude-<uid>.
 # So one run first has to repeat a word that only the instructions file holds.
@@ -77,7 +86,12 @@ check_instructions_load() {
   "$SCRIPTS/run-one.sh" canary canary 0 > /dev/null
   # Without its workspace the grader skips this run.
   rm -rf "$home" "$run/ws"
-  if ! grep -q "$word" "$run/trace.jsonl"; then
+  if grep -qs 'exited with' "$run/stderr.log"; then
+    echo "the run that checks $INSTRUCTIONS failed; see $run/stderr.log and $run/trace.jsonl" >&2
+    exit 3
+  fi
+  # Not grep -q: it would close the pipe early, which pipefail reports as a miss.
+  if ! final_answer "$run" | grep "$word" > /dev/null; then
     echo "$HARNESS did not load $INSTRUCTIONS in $RUNS, so the arms would not differ; see $run" >&2
     exit 3
   fi
