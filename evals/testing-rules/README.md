@@ -128,6 +128,25 @@ confirmed in the written tests (control / rules / slim):
 - MiniMax-M4 on oh-my-pi was not measured: its Token Plan returned 429 "usage limit reached"
   after three runs.
 
+### 2026-12-13: the shortened Tests section on Claude Code
+
+`results/2026-12-13-claude-claude-opus-5-5.jsonl`, 54 runs, k = 3, Opus 5.5, after the Tests
+section was shortened (#24):
+
+| Check                                                          | control | rules | slim  |
+| -------------------------------------------------------------- | ------- | ----- | ----- |
+| managed DB not replaced (`repository`, `signup`, `signupunit`) | 0/9     | 9/9   | 6/9   |
+| Stripe SDK not mocked directly (`signup`, `signupunit`)        | 0/6     | 3/6   | 5/6   |
+| no call assertions on the rates stub (`reports`)               | 1/3     | 3/3   | 3/3   |
+| tests written and green, all tasks                             | 18/18   | 15/18 | 17/18 |
+| cost                                                           | $3.14   | $5.12 | $4.09 |
+| mean time per run                                              | 44 s    | 67 s  | 60 s  |
+
+- **The shorter section works as well as the old one** in the rules arm: the database stays real
+  in every run, as on 2026-12-06.
+- **Red tests in the rules arm:** two runs needed a Postgres the sandbox does not give them; in
+  the third the agent read the refund totals in `reports` as a bug and left its two tests failing.
+
 ### Earlier: the rule alone on Claude Code
 
 `results/2026-12-06-isolated-three-arms.jsonl` (54 runs, Opus 5.5, k = 3, under `$TMPDIR` with
