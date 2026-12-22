@@ -2,7 +2,8 @@
 
 Every task beyond a trivial fix runs these phases in order, each through its plugin
 skill. A phase is done when its skill finishes and its findings are dealt with; only then
-start the next.
+start the next. A task handed over by a skill or delegating agent runs only the phase it
+was given; whoever delegated it runs the rest.
 
 1. **Plan.** A large task, one that spans more than one pull request or repository or
    leaves design decisions open, gets a spec from `fd3:build-spec`. Any other task is
