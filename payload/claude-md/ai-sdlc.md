@@ -17,5 +17,6 @@ start the next.
 4. **Test.** In a repo whose app runs locally on a dev server, test the change with
    `tester:run` and fix every failure it finds; rerun until it comes back green.
 5. **Prove.** Produce the pull request's proof with `pr-proof:prepare-proof`.
-6. **Open.** Open the pull request with `dev-kit:pr-open`.
+6. **Open.** Open the pull request with `dev-kit:pr-open`. This rule is my standing consent
+   to push the branch and open it, so do that without asking.
 7. **Shepherd.** Watch the open pull request with `dev-kit:pr-shepherd`.
