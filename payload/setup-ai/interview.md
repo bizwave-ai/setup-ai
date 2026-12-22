@@ -18,5 +18,4 @@ When the user sends feedback on a finished section, apply it and reply `done` wi
 
 - Starts with `## About me`, then short `###` subsections or bullets, in the user's words and the second person addressed to the agent ("The user is…", "Reply in Polish").
 - Holds only what changes the agent's behaviour: each line is an instruction or a fact the agent acts on.
-- Stays under 25 lines.
 - Holds no secrets, credentials, employer-confidential details or contact data, even when the user offers them.

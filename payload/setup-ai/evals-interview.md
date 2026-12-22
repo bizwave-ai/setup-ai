@@ -18,4 +18,4 @@ When the user sends feedback on a finished section, apply it and reply `done` wi
 - Starts with `## Running evals`, then bullets and, for several credentials, a table, addressed to the agent as instructions ("Run evals on …", "Check usage with …").
 - Names where each credential lives and the exact command shape for passing it, such as `T=$(op read 'op://…' 2>/dev/null)`, then `CLAUDE_CODE_OAUTH_TOKEN="$T" claude -p …`.
 - Holds only references to secrets (item IDs, variable names), never a token, key or password, even when the user pastes one; reply with a question asking for its location instead.
-- Stays under 30 lines.
+- Holds only what the agent needs to run evals; leaves out background.
