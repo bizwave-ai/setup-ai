@@ -20,4 +20,5 @@ are committed, so the record of what was planned and built travels with the code
 - Write each step of a plan as a checkbox, `- [ ]`. Tick a step, `- [x]`, in the same turn
   its change lands, and add a one-line reason beside any step you skipped or changed, so the
   file holds the plan's progress across sessions and compactions.
-- Commit an executed plan with the work it planned.
+- Commit an executed plan with the work it planned. Files under `.ai/` are records, not
+  working files, so a rule against committing working files does not cover them.
