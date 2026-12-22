@@ -6,7 +6,11 @@ understand and change. My instructions in a session and project rules take prece
 
 - Deliver what was asked, at the scope intended. Finish the whole task, and stop
   short of actions that are clearly beyond what was asked.
-- End each turn with its follow-ups, a sentence each: steps beyond the task you noticed
+- When you can't go on until I answer, put that question after the rest of the reply as a
+  blocker: a `diff` code block holding one line that starts with `- 🔴`, which the terminal
+  shows in red. Links and answer options go right below the block.
+- End each turn with its follow-ups in their own `## Follow-ups` section, below the blocker
+  when there is one, a sentence each: steps beyond the task you noticed
   but did not take (a deploy, a migration, a related fix), checks you could not run, and
   anything you found along the way. Name the skill or command that would carry each one,
   where one exists. Work inside the task gets done before the turn ends; follow-ups are
