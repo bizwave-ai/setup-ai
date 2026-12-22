@@ -1,7 +1,8 @@
 ## Tool-call hygiene
 
-Lines marked [hook] are enforced where the security hooks are installed: a blocked command never passes on retry, so rewrite it
-instead of re-sending it. A block drops the whole command, so re-run its other steps.
+Lines marked [hook] are enforced where the security hooks are installed: a blocked command
+never passes on retry, so rewrite it instead of re-sending it. A block drops the whole
+command, so re-run its other steps.
 
 - Bash: never start with `cd` — use absolute paths or a dir flag (`pnpm -C docs/site build`). Never `sleep`-poll; end the turn and let the background task/Monitor notify you.
 - A `$VAR` holding a command and its arguments runs as one word in zsh: write the command inline. Never name a variable `path` (in zsh it is `$PATH`). An unmatched glob aborts the whole command: quote it or check with `ls -d` first.
