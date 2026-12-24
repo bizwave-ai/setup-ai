@@ -66,7 +66,14 @@ describe('run', () => {
       planned
         .filter(({ target, item }) => target.scope === 'global' && item.kind !== 'skill')
         .map(({ item }) => item.id),
-    ).toEqual(['zvec-grep', 'context7', 'firecrawl', 'agent-browser-runtime', 'statusline']);
+    ).toEqual([
+      'zvec-grep',
+      'context7',
+      'firecrawl',
+      'web-search-rule',
+      'agent-browser-runtime',
+      'statusline',
+    ]);
   });
 
   it('refuses project items in the home directory and names the categories to send global', async () => {
@@ -227,7 +234,7 @@ describe('run', () => {
     vi.mocked(p.multiselect)
       .mockResolvedValueOnce(['claude', 'codex'])
       .mockResolvedValueOnce(['context7', 'comments'])
-      .mockResolvedValueOnce(['web-search-rule', 'tests']);
+      .mockResolvedValueOnce(['plan-first', 'tests']);
 
     const projectDir = await mkdtemp(join(tmpdir(), 'setup-ai-wizard-'));
     const planned = await run({
@@ -242,9 +249,9 @@ describe('run', () => {
       ['engineering-rules', 'global'],
       ['engineering-rules', 'global'],
       ['engineering-rules', 'project'],
+      ['plan-first', 'project'],
       ['context7', 'global'],
       ['context7', 'global'],
-      ['web-search-rule', 'project'],
     ]);
     expect(planned.map(({ forced }) => forced)).toEqual([false, false, false, false, false, false]);
     expect(planned[0]?.item).toMatchObject({ files: ['rules/comments.md'] });
@@ -1382,7 +1389,7 @@ describe('strict project setup', () => {
         setup({
           dryRun,
           agents: ['claude', 'omp'],
-          projectItems: ['code-index', 'web-search-rule'],
+          projectItems: ['code-index', 'plan-first'],
         }),
       ).rejects.toThrow(/CLAUDE\.md/);
     }

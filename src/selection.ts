@@ -62,6 +62,7 @@ interface Leaf {
 }
 
 const catalogLeaves: readonly Leaf[] = ITEMS.flatMap((item): Leaf[] => {
+  if (item.partOf) return [];
   const choices = RULE_CHOICES.filter(({ itemId }) => itemId === item.id);
   return choices.length
     ? choices.map(({ id, label, hint }) => ({ id, item, label, hint, rule: true }))
@@ -314,9 +315,12 @@ export function placementChoices(
   function groupByItem(): Map<Item, Leaf[]> {
     const groups = new Map<Item, Leaf[]>();
     for (const leaf of leaves) {
-      const group = groups.get(leaf.item);
-      if (group) group.push(leaf);
-      else groups.set(leaf.item, [leaf]);
+      const parts = ITEMS.filter(({ partOf }) => partOf === leaf.item.id);
+      for (const item of [leaf.item, ...parts]) {
+        const group = groups.get(item);
+        if (group) group.push(leaf);
+        else groups.set(item, [leaf]);
+      }
     }
     return groups;
   }

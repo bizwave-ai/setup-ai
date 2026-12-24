@@ -45,7 +45,7 @@ export const CATEGORIES: readonly Category[] = [
   {
     id: 'mcp-servers',
     label: 'MCP servers',
-    hint: 'global Context7 and Firecrawl servers, web search rule; keys from $CONTEXT7_API_KEY, $FIRECRAWL_API_KEY',
+    hint: 'global Context7 server, Firecrawl server with its web search rule; keys from $CONTEXT7_API_KEY, $FIRECRAWL_API_KEY',
   },
   {
     id: 'skills',
@@ -395,7 +395,7 @@ export const ITEMS: readonly Item[] = [
     kind: 'mcp',
     id: 'firecrawl',
     category: 'mcp-servers',
-    label: 'firecrawl: web search and scraping',
+    label: 'firecrawl: web search and scraping, with a rule to use it',
     scopes: ['global'],
     agents: ALL_AGENTS,
     server: {
@@ -409,7 +409,8 @@ export const ITEMS: readonly Item[] = [
     id: 'web-search-rule',
     category: 'mcp-servers',
     label: 'Rule: search the web with firecrawl',
-    scopes: BOTH,
+    partOf: 'firecrawl',
+    scopes: ['global'],
     agents: ALL_AGENTS,
     files: [],
     claudeMd: ['claude-md/web-search.md'],

@@ -212,6 +212,25 @@ describe('rule selection', () => {
     expect(items.map((item) => item.id)).toContain('ai-sdlc');
   });
 
+  it('offers firecrawl as one choice that brings its web search rule', () => {
+    const choices = placementChoices(
+      { categories: [], global: [], globalItems: ['firecrawl'] },
+      '/project',
+      env,
+      'linux',
+    );
+
+    const offered = [...choices.rows('global'), ...choices.rows('project')].map(
+      ({ value }) => value,
+    );
+    expect(offered).toContain('firecrawl');
+    expect(offered).not.toContain('web-search-rule');
+    expect(choices.resolve().map(({ item, target }) => [item.id, target.scope])).toEqual([
+      ['firecrawl', 'global'],
+      ['web-search-rule', 'global'],
+    ]);
+  });
+
   it('selects individual context rules without the compaction plugin', () => {
     expect(select(['context-saving'], ['save-context'])).toMatchObject([
       { id: 'context-rules', claudeMd: ['claude-md/save-context.md'] },
