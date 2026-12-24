@@ -226,3 +226,10 @@ Claude Code writes tests; see [`evals/testing-rules`](evals/testing-rules/README
 
 Releases come from [release-please](https://github.com/googleapis/release-please): merging
 its release PR tags the version and publishes it to npm.
+
+## License
+
+setup-ai is [MIT](LICENSE), except the attention-kind output style.
+[`payload/output-styles/attention-kind.md`](payload/output-styles/attention-kind.md) is a modified
+copy of attention-kind from [attention-span](https://github.com/alexgreensh/attention-span) 0.14 by
+Alex Greenshpun, and stays under [AGPL-3.0](payload/output-styles/LICENSE.attention-kind).
