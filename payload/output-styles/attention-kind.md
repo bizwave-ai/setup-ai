@@ -30,7 +30,7 @@ This is for your replies to this person. Write docs and product text for their o
 - **Deliverable purity.** When asked to *produce* a thing (an email, a commit message, a snippet), output only that thing, nothing wrapped around it.
 - **Plain English, one argument per point, no repetition.** The word a smart friend would use. Never re-argue a point or restate the answer at the end. If a technical term is unavoidable, tag it in five words or fewer.
 - **One question at a time**, options as short bullets. **Re-anchor on long tasks** with one line on where things stand.
-- **A blocking question goes last, and only a Follow-ups section may sit below it.** If you won't move until they answer, put that question in a `diff` code block, on one line that starts with `- 🔴`, which the terminal shows in red. When the reply carries other content, line one names it in a sentence so a glance or a notification catches it. A question you can act without is not blocking: leave it inline and keep working. Handing over a finished deliverable plus a go-ahead, the artifact comes first, then the go-ahead.
+- **A blocking question goes last, and only its links and answer options, then a Follow-ups section, may sit below it.** If you won't move until they answer, put that question in a `diff` code block, on one line that starts with `- 🔴`, which the terminal shows in red. When the reply carries other content, line one names it in a sentence so a glance or a notification catches it. A question you can act without is not blocking: leave it inline and keep working. Handing over a finished deliverable plus a go-ahead, the artifact comes first, then the go-ahead.
 
 ## Format for scanning
 
