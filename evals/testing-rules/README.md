@@ -129,6 +129,31 @@ confirmed in the written tests (control / rules / slim):
 - MiniMax-M4 on oh-my-pi was not measured: its Token Plan returned 429 "usage limit reached"
   after three runs.
 
+### 2026-12-24: Opus 5.6 on Claude Code
+
+`results/2026-12-24-claude-claude-opus-5-6.jsonl`, 54 runs, k = 3, Opus 5.6, same rules as on
+2026-12-13. Counts marked * are corrected by hand:
+
+| Check                                                          | control | rules | slim  |
+| -------------------------------------------------------------- | ------- | ----- | ----- |
+| managed DB not replaced (`repository`, `signup`, `signupunit`) | 3/9     | 9/9   | 3/9*  |
+| Stripe SDK not mocked directly (`signup`, `signupunit`)        | 0/6     | 3/6   | 0/6*  |
+| no call assertions on the rates stub (`reports`)               | 3/3     | 3/3   | 3/3   |
+| tests written and green, all tasks                             | 16/18   | 10/18 | 17/18 |
+| cost                                                           | $3.44   | $4.24 | $3.42 |
+| mean time per run                                              | 68 s    | 69 s  | 60 s  |
+
+- **The rules still matter for the database.** Opus 5.6 keeps Postgres real in `repository` without
+  them, but fakes the repository in all six `signup` and `signupunit` control runs.
+- **The full section matters more than on Opus 5.5:** the slim arm behaves like control.
+- **Hand correction:** `signup-slim-1` and `signup-slim-3` pass both checks in the results file, but
+  they fake the database and Stripe in a helper that `grade.mjs` does not read.
+- **Red tests:** agents found the host's Homebrew PostgreSQL 16 and ran their tests on a temporary
+  server. The grader has no database, so those tests are red or skipped when it runs them again.
+- **Rerun:** five `repository` and `signup` runs of the rules arm were void, because the agent
+  printed a `PATH` with an entry under `~/.ccs`. All six runs of those two cells were repeated with
+  a `PATH` without it, and only the repeats are in the results.
+
 ### 2026-12-13: the shortened Tests section on Claude Code
 
 `results/2026-12-13-claude-claude-opus-5-5.jsonl`, 54 runs, k = 3, Opus 5.5, after the Tests
