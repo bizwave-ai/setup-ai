@@ -52,7 +52,7 @@ account other than the one you work on (`claude setup-token` makes one); Codex c
 in `~/.codex/auth.json`, oh-my-pi the auth in `~/.omp/agent/agent.db`.
 
 ```sh
-EVAL_TOKEN=<token> pnpm eval:testing-rules                       # Claude Code, Opus 5.5
+EVAL_TOKEN=<token> pnpm eval:testing-rules                       # Claude Code, Opus 5.6
 EVAL_HARNESS=codex pnpm eval:testing-rules                       # Codex, GPT-6.2 Sol
 EVAL_HARNESS=omp EVAL_MODEL=zai/glm-5.4 pnpm eval:testing-rules  # oh-my-pi, any model it lists
 pnpm eval:testing-rules:grade <runs dir>                         # grade existing runs again
@@ -61,7 +61,7 @@ pnpm eval:testing-rules:grade <runs dir>                         # grade existin
 | Variable             | Default                                                       |
 | -------------------- | ------------------------------------------------------------- |
 | `EVAL_HARNESS`       | `claude` (`codex`, `omp`)                                     |
-| `EVAL_MODEL`         | `claude-opus-5-5`, `gpt-6.2-sol`, `zai/glm-5.4`               |
+| `EVAL_MODEL`         | `claude-opus-5-6`, `gpt-6.2-sol`, `zai/glm-5.4`               |
 | `EVAL_TASKS`         | all six tasks, space-separated                                |
 | `EVAL_ARMS`          | `control rules slim`                                          |
 | `EVAL_TRIALS`        | `3`                                                           |

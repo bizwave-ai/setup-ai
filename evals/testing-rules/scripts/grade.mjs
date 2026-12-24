@@ -6,7 +6,7 @@ import { join } from 'node:path';
 const runsDir = process.argv[2] ?? process.env.EVAL_RUNS_DIR;
 if (!runsDir) {
   console.error(
-    'usage: grade.mjs <runs dir>, such as $TMPDIR/setup-ai-evals/testing-rules/claude-claude-opus-5-5',
+    'usage: grade.mjs <runs dir>, such as $TMPDIR/setup-ai-evals/testing-rules/claude-claude-opus-5-6',
   );
   process.exit(2);
 }

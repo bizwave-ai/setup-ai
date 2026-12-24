@@ -10,7 +10,7 @@ EVAL_DIR=$(dirname "$SCRIPTS")
 REPO=$(cd "$EVAL_DIR/../.." && pwd)
 HARNESS=${EVAL_HARNESS:-claude}
 case $HARNESS in
-  claude) MODEL=${EVAL_MODEL:-claude-opus-5-5} JOBS=${EVAL_JOBS:-18} AGENT_DIR=.claude INSTRUCTIONS=.claude/CLAUDE.md ;;
+  claude) MODEL=${EVAL_MODEL:-claude-opus-5-6} JOBS=${EVAL_JOBS:-18} AGENT_DIR=.claude INSTRUCTIONS=.claude/CLAUDE.md ;;
   codex) MODEL=${EVAL_MODEL:-gpt-6.2-sol} JOBS=${EVAL_JOBS:-6} AGENT_DIR=.codex INSTRUCTIONS=.codex/AGENTS.md ;;
   omp) MODEL=${EVAL_MODEL:-zai/glm-5.4} JOBS=${EVAL_JOBS:-2} AGENT_DIR=.omp/agent INSTRUCTIONS=.omp/agent/AGENTS.md ;;
   *) echo "unknown harness: $HARNESS" >&2; exit 2 ;;
