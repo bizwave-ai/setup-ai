@@ -147,6 +147,7 @@ describe('parseProfile', () => {
     [{ agents: [] }, 'at least one agent'],
     [{ scope: 'local' }, 'unknown scope'],
     [{ projectItems: ['unknown'] }, 'unknown item ID: unknown'],
+    [{ globalItems: ['web-search-rule'] }, 'list firecrawl instead'],
     [{ projectItems: ['tests'], globalItems: ['tests'] }, 'both globalItems and projectItems'],
     [{ scope: 'project', globalItems: ['context7'] }, 'globalItems must be empty'],
     [

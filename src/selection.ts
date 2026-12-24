@@ -104,6 +104,8 @@ export function validatePlacement(
     ids.add(id);
   }
   for (const id of [...(globalItems ?? []), ...(projectItems ?? [])]) {
+    const whole = ITEMS.find((item) => item.id === id)?.partOf;
+    if (whole) fail(`${id} installs with ${whole}; list ${whole} instead`);
     if (!ids.has(id)) fail(`unknown item ID: ${id}`);
   }
   const duplicate = globalItems?.find((id) => projectItems?.includes(id));
