@@ -7,7 +7,7 @@ import {
   RULE_CHOICES,
   RULE_GROUPS,
 } from './catalog/catalog.ts';
-import type { Agent, CategoryId, Item, Scope } from './catalog/types.ts';
+import type { Agent, CategoryId, FilesItem, Item, Scope } from './catalog/types.ts';
 import { PROJECT_DOCUMENT } from './project-instructions.ts';
 import {
   type ConfigDir,
@@ -15,6 +15,7 @@ import {
   findConfigDirs,
   globalTarget,
   homeOf,
+  outputStylesDir,
   resolveTarget,
   sharedAgentsDir,
   type Target,
@@ -163,6 +164,7 @@ function globalTargets(
       return targets;
     }
     case 'files': {
+      if (hasOutputStyle(item)) return outputStyleTargets(mine, projectDir);
       const unseen = new Set(mine.map((config) => filesDir(config.dir)));
       const firstPerFilesDir = mine.filter((config) => unseen.delete(filesDir(config.dir)));
       return firstPerFilesDir.map((config) => ({
@@ -174,6 +176,18 @@ function globalTargets(
       }));
     }
   }
+}
+
+const hasOutputStyle = (item: FilesItem): boolean =>
+  item.files.some((path) => path.startsWith('output-styles/'));
+
+/** Instances that share settings.json select the same style, so each needs the file in its own dir. */
+function outputStyleTargets(configs: readonly ConfigDir[], projectDir: string): Target[] {
+  const placeOf = ({ dir }: ConfigDir) => `${filesDir(dir)}\n${outputStylesDir(dir)}`;
+  const unseen = new Set(configs.map(placeOf));
+  return configs
+    .filter((config) => unseen.delete(placeOf(config)))
+    .map((config) => globalTarget(config, projectDir));
 }
 
 const supports = (item: Item, platform: NodeJS.Platform) =>

@@ -133,6 +133,16 @@ export function filesDir(dir: string): string {
   }
 }
 
+/** Where Claude Code finds output styles for a config dir; unlike hooks, nothing in settings.json can point elsewhere. */
+export function outputStylesDir(dir: string): string {
+  const path = join(dir, 'output-styles');
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
 export function globalTarget(config: ConfigDir, projectDir: string): Target {
   return {
     agent: config.agent,

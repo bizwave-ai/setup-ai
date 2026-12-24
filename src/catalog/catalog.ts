@@ -516,8 +516,9 @@ export const ITEMS: readonly Item[] = [
     id: 'attention-kind',
     category: 'output-style',
     label: 'Attention-kind output style',
-    scopes: BOTH,
+    scopes: ['global'],
     files: ['output-styles/attention-kind.md'],
+    settings: { outputStyle: 'Attention-kind' },
   },
   {
     kind: 'files',

@@ -123,8 +123,8 @@ describe('run', () => {
     );
   });
 
-  it('sends tool call hygiene, output style and the event logger global unless told otherwise', async () => {
-    const only: readonly CategoryId[] = ['tool-call-hygiene', 'output-style', 'event-logger'];
+  it('sends tool call hygiene and the event logger global unless told otherwise', async () => {
+    const only: readonly CategoryId[] = ['tool-call-hygiene', 'event-logger'];
     const ids = (planned: readonly PlannedItem[]) => planned.map(({ item }) => item.id);
     const dirs = (planned: readonly PlannedItem[]) => planned.map(({ target }) => target.dir);
 
@@ -144,10 +144,25 @@ describe('run', () => {
       env,
     });
 
-    expect(ids(recommended)).toEqual(['tool-call-hygiene', 'attention-kind', 'event-logger']);
-    expect(dirs(recommended)).toEqual(['/cfg', '/cfg', '/cfg']);
+    expect(ids(recommended)).toEqual(['tool-call-hygiene', 'event-logger']);
+    expect(dirs(recommended)).toEqual(['/cfg', '/cfg']);
     expect(ids(local)).toEqual(ids(recommended));
-    expect(dirs(local)).toEqual(['/proj/.claude', '/proj/.claude', '/proj/.claude']);
+    expect(dirs(local)).toEqual(['/proj/.claude', '/proj/.claude']);
+  });
+
+  it('keeps the output style out of the project, where it would apply to teammates', async () => {
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['output-style'],
+      global: [],
+      projectDir: '/proj',
+      env,
+    });
+
+    expect(planned.map(({ item, target }) => [item.id, target.dir])).toEqual([
+      ['attention-kind', '/cfg'],
+    ]);
   });
 
   it('installs context saving globally only', async () => {
@@ -998,6 +1013,27 @@ describe('resolveItems', () => {
           join(home, '.ccs/instances/solo'),
           { CLAUDE_CONFIG_DIR: join(home, '.ccs/instances/solo') },
         ],
+      ]);
+    });
+
+    it('puts the output style in every config dir that has its own output-styles', async () => {
+      const shared = join(home, '.claude');
+      await mkdir(join(shared, 'output-styles'));
+      await symlink(
+        join(shared, 'output-styles'),
+        join(home, '.ccs/instances/personal/output-styles'),
+      );
+
+      const planned = resolveItems(
+        { categories: ['output-style'], global: CATEGORY_IDS },
+        '/proj',
+        { HOME: home },
+      );
+
+      expect(planned.map(({ target }) => target.dir)).toEqual([
+        shared,
+        join(home, '.ccs/instances/solo'),
+        join(home, '.ccs/instances/work'),
       ]);
     });
 
