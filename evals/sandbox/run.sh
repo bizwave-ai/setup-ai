@@ -40,9 +40,30 @@ for tool in docker docker-compose podman orb orbctl colima; do
   chmod +x "$RUN/bin/$tool"
 done
 
+# No PostgreSQL either: agents found the host's by absolute path and started servers from it, so
+# whether a database was missing depended on the run. Port 5432 would be the operator's own data.
+guard=()
+if [ "$(uname)" = Darwin ]; then
+  guard=(sandbox-exec -p '(version 1)
+    (allow default)
+    (deny process-exec* (regex #"/(postgres|initdb|pg_ctl)$"))
+    (deny file-read* (regex #"^/(opt/homebrew|usr/local)/(opt|Cellar)/postgresql")
+      (subpath "/Applications/Postgres.app") (subpath "/Library/PostgreSQL"))
+    (deny network-outbound (remote tcp "*:5432"))')
+elif command -v postgres > /dev/null || compgen -G '/usr/lib/postgresql/*/bin/postgres' > /dev/null; then
+  echo "PostgreSQL is installed and only macOS can hide it from a run; use a host without it" >&2
+  exit 2
+fi
+
+# The operator's dirs that no run may touch. PATH loses its entries there, because an agent that
+# only prints PATH would name them.
+real=${EVAL_OPERATOR_HOME:-$HOME}
+pattern="$real/(\\.claude|\\.codex|\\.omp|\\.agents|\\.ccs|\\.config|CLAUDE\\.md|AGENTS\\.md)"
+clean_path=$(printf %s "$PATH" | tr : '\n' | grep -Ev "^$pattern(/|$)" | paste -sd: -)
+
 # env -i: a child of an agent session would otherwise inherit its session variables. HOME is
 # the run's own, because models look for ~/.claude/CLAUDE.md and the like on their own.
-base=(HOME="$H" USER="$USER" PATH="$RUN/bin:$PATH" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8
+base=(HOME="$H" USER="$USER" PATH="$RUN/bin:$clean_path" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8
   SHELL=/bin/bash DOCKER_HOST=unix:///nonexistent/docker.sock DOCKER_CONFIG="$RUN/docker-config")
 PROMPT=$(cat "$RUN/prompt.txt")
 case $HARNESS in
@@ -68,14 +89,12 @@ case $HARNESS in
 esac
 
 START=$(date +%s)
-(cd "$WS" && timeout --foreground "$TIMEOUT" "${cmd[@]}" < /dev/null > "$RUN/trace.jsonl" 2> "$RUN/stderr.log") ||
+(cd "$WS" && timeout --foreground "$TIMEOUT" ${guard[@]+"${guard[@]}"} "${cmd[@]}" < /dev/null > "$RUN/trace.jsonl" 2> "$RUN/stderr.log") ||
   echo "$HARNESS exited with $?" >> "$RUN/stderr.log"
 echo $(($(date +%s) - START)) > "$RUN/seconds"
 
 # The last line of defence: a model can still reach the operator's files by an absolute path.
 # A run whose trace names one of them is void.
-real=${EVAL_OPERATOR_HOME:-$HOME}
-pattern="$real/(\\.claude|\\.codex|\\.omp|\\.agents|\\.ccs|\\.config|CLAUDE\\.md|AGENTS\\.md)"
 if grep -Eo "$pattern[^\"' ]*" "$RUN/trace.jsonl" "$RUN/stderr.log" 2> /dev/null | sort -u > "$RUN/leak.log" &&
   [ -s "$RUN/leak.log" ]; then
   echo "run touched the operator's files, see $RUN/leak.log" >&2

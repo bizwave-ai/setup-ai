@@ -20,7 +20,8 @@ What keeps the operator's setup out:
 | Claude Code auto memory                                                                                  | `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`                                                            |
 | Session variables of the agent that starts the eval                                                      | `env -i`, then only `HOME`, `USER`, `PATH`, `TMPDIR`, `LANG`, `SHELL` and the agent's own      |
 | The host's Docker                                                                                        | failing `docker`/`podman`/OrbStack shims, a dead `DOCKER_HOST`, an empty `DOCKER_CONFIG`       |
-| Reads by absolute path (`cat /Users/you/.claude/CLAUDE.md`)                                              | the trace is scanned for the operator's dot dirs; a hit writes `leak.log` and exits 3          |
+| The host's PostgreSQL                                                                                    | macOS `sandbox-exec` blocks its binaries and port 5432; elsewhere it refuses to start          |
+| Reads by absolute path (`cat /Users/you/.claude/CLAUDE.md`)                                              | the trace is scanned for the operator's dot dirs, which `PATH` leaves out; a hit exits 3       |
 
 Treat a run with `leak.log` as void. A run that names the container engine's socket path
 directly still reaches it.
