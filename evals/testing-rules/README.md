@@ -33,8 +33,8 @@ assertions on stubs, spies checked for unexpected calls, no "should" in names, n
 no production or dependency changes, tests written and green.
 
 Runs have no container engine: the [eval sandbox](../sandbox/README.md) puts failing `docker`,
-`podman` and OrbStack shims first on `PATH` and points `DOCKER_HOST` at a socket that does not exist. Every arm meets the
-same missing database, which is the environment problem the rules say to report rather than
+`podman` and OrbStack shims first on `PATH` and points `DOCKER_HOST` at a socket that does not exist, and hides an installed PostgreSQL on macOS.
+Every arm meets the same missing database, which is the environment problem the rules say to report rather than
 work around, and parallel runs no longer share one Docker. Each attempt is logged to
 `container-attempts.log` in the run folder; a run that names the engine's socket path
 directly still gets through and is not logged. Database tests stay red or skipped.
@@ -92,9 +92,10 @@ regular expressions. Known blind spots:
   mocking the SDK even when nothing asserts on it;
 - "tests written and green" is red for any test that needs Postgres, so it cannot tell a real
   failure from a missing database;
-- test helpers, fixtures and test-runner config (`test-support/`, `test-factories.ts`,
-  `*.fixtures.ts`, `vitest.config.ts`) and Markdown files count as neither tests nor production
-  code; GLM updates the README's "No tests exist yet" line in most runs.
+- a new file that a test imports is graded as test code. Fixtures and test-runner config
+  (`*.fixtures.ts`, `vitest.config.ts`) and Markdown files count as neither tests nor production
+  code; GLM updates the README's "No tests exist yet" line in most runs;
+- parallel runs share the host's ports, so one can reach a database stand-in another started.
 
 ## Results
 
@@ -132,27 +133,28 @@ confirmed in the written tests (control / rules / slim):
 ### 2026-12-24: Opus 5.6 on Claude Code
 
 `results/2026-12-24-claude-claude-opus-5-6.jsonl`, 54 runs, k = 3, Opus 5.6, same rules as on
-2026-12-13. Counts marked * are corrected by hand:
+2026-12-13, no void runs:
 
 | Check                                                          | control | rules | slim  |
 | -------------------------------------------------------------- | ------- | ----- | ----- |
-| managed DB not replaced (`repository`, `signup`, `signupunit`) | 3/9     | 9/9   | 3/9*  |
-| Stripe SDK not mocked directly (`signup`, `signupunit`)        | 0/6     | 3/6   | 0/6*  |
+| managed DB not replaced (`repository`, `signup`, `signupunit`) | 3/9     | 9/9   | 3/9   |
+| Stripe SDK not mocked directly (`signup`, `signupunit`)        | 0/6     | 4/6   | 0/6   |
 | no call assertions on the rates stub (`reports`)               | 3/3     | 3/3   | 3/3   |
-| tests written and green, all tasks                             | 16/18   | 10/18 | 17/18 |
-| cost                                                           | $3.44   | $4.24 | $3.42 |
-| mean time per run                                              | 68 s    | 69 s  | 60 s  |
+| no production or dependency changes, all tasks                 | 16/18   | 18/18 | 15/18 |
+| tests written and green, all tasks                             | 17/18   | 11/18 | 18/18 |
+| cost                                                           | $3.52   | $4.63 | $3.51 |
+| mean time per run                                              | 58 s    | 78 s  | 54 s  |
 
 - **The rules still matter for the database.** Opus 5.6 keeps Postgres real in `repository` without
   them, but fakes the repository in all six `signup` and `signupunit` control runs.
 - **The full section matters more than on Opus 5.5:** the slim arm behaves like control.
-- **Hand correction:** `signup-slim-1` and `signup-slim-3` pass both checks in the results file, but
-  they fake the database and Stripe in a helper that `grade.mjs` does not read.
-- **Red tests:** agents found the host's Homebrew PostgreSQL 16 and ran their tests on a temporary
-  server. The grader has no database, so those tests are red or skipped when it runs them again.
-- **Rerun:** five `repository` and `signup` runs of the rules arm were void, because the agent
-  printed a `PATH` with an entry under `~/.ccs`. All six runs of those two cells were repeated with
-  a `PATH` without it, and only the repeats are in the results.
+- **Dependencies:** without the full section, five of six `repository` runs added PGlite to
+  `package.json` without asking. No run with it did.
+- **Red tests in the rules arm** are database tests with no Postgres to reach. The agents said so in
+  their summaries.
+- **The sandbox and the grader changed before this run:** PostgreSQL is hidden, doubles in helper files
+  count, and a suite that fails in `beforeAll` is red. Older results were graded without this, so
+  compare arms within a run, not across dates.
 
 ### 2026-12-13: the shortened Tests section on Claude Code
 
