@@ -18,7 +18,7 @@
     "type": "git",
     "url": "git+https://github.com/bizwave-ai/setup-ai.git"
   },
-  "license": "MIT",
+  "license": "MIT AND AGPL-3.0-only",
   "type": "module",
   "bin": {
     "setup-ai": "dist/cli.mjs"
