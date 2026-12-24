@@ -495,7 +495,7 @@ describe('run with saved answers', () => {
         CLAUDE_CODE_SUBAGENT_MODEL: 'haiku',
       },
       model: 'opus',
-      modelSettings: { 'claude-opus-5-5': { effortLevel: 'high' } },
+      modelSettings: { 'claude-opus-5-6': { effortLevel: 'high' } },
     });
   });
 
@@ -510,8 +510,8 @@ describe('run with saved answers', () => {
     expect(settingsOf(planned, 'claude-models')).toMatchObject({
       model: 'opus',
       modelSettings: {
-        'claude-opus-5-5': { effortLevel: 'low' },
-        'claude-sonnet-5-5': { effortLevel: 'high' },
+        'claude-opus-5-6': { effortLevel: 'low' },
+        'claude-sonnet-5-6': { effortLevel: 'high' },
       },
     });
   });
