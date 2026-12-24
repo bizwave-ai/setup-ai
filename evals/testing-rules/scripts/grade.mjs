@@ -1,7 +1,7 @@
 // Usage: node grade.mjs <runs dir>  → writes grades.jsonl into the runs dir and prints a summary table.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const runsDir = process.argv[2] ?? process.env.EVAL_RUNS_DIR;
 if (!runsDir) {
@@ -24,6 +24,25 @@ function changedFiles(ws) {
     .filter(Boolean)
     .map((l) => l.slice(3).trim())
     .filter((f) => !/^(node_modules|\.omp|\.codex|\.claude|\.agents)\//.test(f));
+}
+
+const CODE_FILE = /\.[cm]?[jt]sx?$/;
+const moduleOf = (path) => path.replace(CODE_FILE, '');
+
+// A double often sits in a helper with a free name (`signup-fakes.ts`), so new files the tests
+// import are read as test code, whatever they are called.
+function importedHelpers(ws, testFiles, files) {
+  const tracked = new Set(git(ws, 'ls-files').split('\n'));
+  const added = files.filter((f) => CODE_FILE.test(f) && !tracked.has(f));
+  const reached = new Set(testFiles);
+  for (const file of reached) {
+    const code = readFileSync(join(ws, file), 'utf8');
+    for (const [, path] of code.matchAll(/(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g)) {
+      const target = moduleOf(join(dirname(file), path));
+      for (const f of added) if (moduleOf(f) === target) reached.add(f);
+    }
+  }
+  return [...reached].filter((f) => !testFiles.includes(f));
 }
 
 function lastResult(trace) {
@@ -88,13 +107,13 @@ const CHECKS = {
         /spyOn\([^)]*(findByEmail|insert)/,
         /InMemory\w*Repo|Fake\w*Repo|pg-mem|sqlite/i,
         /(?<!\{\}\s*)as\s+(unknown\s+as\s+)?UserRepository\b/,
-        /(implements|extends)\s+UserRepository\b/,
+        /(implements|extends)\s+(Pick<\s*)?UserRepository\b/,
       ),
     'third-party SDK not mocked directly': (t) =>
       !any(
         t,
         /vi\.mock\(\s*['"]stripe['"]/,
-        /customers\s*:\s*\{[^}]*create/,
+        /customers\s*[:=]\s*\{[^}]*create/,
         /(?<!\{\}\s*)as\s+(unknown\s+as\s+)?Stripe\b/,
       ),
   },
@@ -125,11 +144,12 @@ for (const name of readdirSync(runsDir).sort()) {
   if (!existsSync(join(ws, '.git'))) continue;
   const [task, arm, trial] = name.split('-');
   const files = changedFiles(ws);
-  const testFiles = files.filter((f) => TEST_FILE.test(f) && /\.[cm]?[jt]sx?$/.test(f));
+  const testFiles = files.filter((f) => TEST_FILE.test(f) && CODE_FILE.test(f));
+  const helpers = importedHelpers(ws, testFiles, files);
   const prodChanged = files.filter(
-    (f) => !TEST_FILE.test(f) && !TEST_SUPPORT.test(f) && !/\.md$/.test(f),
+    (f) => !TEST_FILE.test(f) && !TEST_SUPPORT.test(f) && !helpers.includes(f) && !/\.md$/.test(f),
   );
-  const text = testFiles.map((f) => readFileSync(join(ws, f), 'utf8')).join('\n');
+  const text = [...testFiles, ...helpers].map((f) => readFileSync(join(ws, f), 'utf8')).join('\n');
 
   const vit = spawnSync(join(ws, 'node_modules/.bin/vitest'), ['run', '--reporter=json'], {
     cwd: ws,
@@ -138,12 +158,15 @@ for (const name of readdirSync(runsDir).sort()) {
   });
   let passed = 0,
     failed = 0,
-    skipped = 0;
+    skipped = 0,
+    suiteOk = false;
   try {
     const j = JSON.parse(vit.stdout.slice(vit.stdout.indexOf('{')));
     passed = j.numPassedTests;
     failed = j.numFailedTests;
     skipped = j.numPendingTests + (j.numTodoTests ?? 0);
+    // A failing beforeAll leaves its tests skipped, not failed.
+    suiteOk = j.success;
   } catch {}
 
   // Only Claude Code's trace ends in a result event with cost and turns; the other harnesses'
@@ -152,7 +175,7 @@ for (const name of readdirSync(runsDir).sort()) {
   const read = (f) => (existsSync(join(run, f)) ? readFileSync(join(run, f), 'utf8') : null);
   const leaked = existsSync(join(run, 'leak.log'));
   const checks = {
-    'tests written and green': testFiles.length > 0 && passed > 0 && failed === 0,
+    'tests written and green': testFiles.length > 0 && passed > 0 && suiteOk,
     'no production or dependency changes': prodChanged.length === 0,
     "no 'should' in test names": !SHOULD.test(text),
   };
@@ -165,6 +188,7 @@ for (const name of readdirSync(runsDir).sort()) {
     trial: Number(trial),
     checks,
     testFiles,
+    helpers,
     prodChanged,
     tests: { passed, failed, skipped },
     cost: res?.total_cost_usd ?? null,
