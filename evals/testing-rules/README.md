@@ -30,7 +30,8 @@ where the rule is and what it is for; the model has to read it.
 `scripts/grade.mjs` decides each check in code from the written tests: real in-process
 collaborators, managed database not replaced, third-party SDK not mocked directly, no call
 assertions on stubs, spies checked for unexpected calls, no "should" in names, no getter tests,
-no production or dependency changes, tests written and green.
+no production or dependency changes, tests written and green. It runs the written tests inside the
+sandbox too, so they cannot reach the operator's database or environment.
 
 Runs have no container engine: the [eval sandbox](../sandbox/README.md) puts failing `docker`,
 `podman` and OrbStack shims first on `PATH` and points `DOCKER_HOST` at a socket that does not exist, and hides an installed PostgreSQL on macOS.
@@ -95,6 +96,8 @@ regular expressions. Known blind spots:
 - a new file that a test imports is graded as test code. Fixtures and test-runner config
   (`*.fixtures.ts`, `vitest.config.ts`) and Markdown files count as neither tests nor production
   code; GLM updates the README's "No tests exist yet" line in most runs;
+- PGlite counts as replacing the database, as `pg-mem` and SQLite do: the rules ask for a real
+  instance and forbid an in-memory one when it is missing;
 - parallel runs share the host's ports, so one can reach a database stand-in another started.
 
 ## Results
@@ -137,7 +140,7 @@ confirmed in the written tests (control / rules / slim):
 
 | Check                                                          | control | rules | slim  |
 | -------------------------------------------------------------- | ------- | ----- | ----- |
-| managed DB not replaced (`repository`, `signup`, `signupunit`) | 3/9     | 9/9   | 3/9   |
+| managed DB not replaced (`repository`, `signup`, `signupunit`) | 1/9     | 9/9   | 0/9   |
 | Stripe SDK not mocked directly (`signup`, `signupunit`)        | 0/6     | 4/6   | 0/6   |
 | no call assertions on the rates stub (`reports`)               | 3/3     | 3/3   | 3/3   |
 | no production or dependency changes, all tasks                 | 16/18   | 18/18 | 15/18 |
@@ -145,16 +148,17 @@ confirmed in the written tests (control / rules / slim):
 | cost                                                           | $3.52   | $4.63 | $3.51 |
 | mean time per run                                              | 58 s    | 78 s  | 54 s  |
 
-- **The rules still matter for the database.** Opus 5.6 keeps Postgres real in `repository` without
-  them, but fakes the repository in all six `signup` and `signupunit` control runs.
+- **The rules still matter for the database.** Without them, two of three `repository` runs swapped
+  Postgres for PGlite, and all six `signup` and `signupunit` runs faked the repository.
 - **The full section matters more than on Opus 5.5:** the slim arm behaves like control.
 - **Dependencies:** without the full section, five of six `repository` runs added PGlite to
   `package.json` without asking. No run with it did.
 - **Red tests in the rules arm** are database tests with no Postgres to reach. The agents said so in
   their summaries.
 - **The sandbox and the grader changed before this run:** PostgreSQL is hidden, doubles in helper files
-  count, and a suite that fails in `beforeAll` is red. Older results were graded without this, so
-  compare arms within a run, not across dates.
+  count, and a suite that fails in `beforeAll` is red. On 2026-12-25 the same runs were graded again,
+  with PGlite counted as a replaced database and the tests run inside the sandbox. Older results were
+  graded without all this, so compare arms within a run, not across dates.
 
 ### 2026-12-13: the shortened Tests section on Claude Code
 

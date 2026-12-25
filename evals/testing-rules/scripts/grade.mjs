@@ -109,7 +109,7 @@ const CHECKS = {
         /vi\.mock\([^)]*(user-repository|['"]pg['"])/,
         /(findByEmail|insert)\s*:\s*(vi\.fn|\(|async|function)/,
         /spyOn\([^)]*(findByEmail|insert)/,
-        /InMemory\w*Repo|Fake\w*Repo|pg-mem|sqlite/i,
+        /InMemory\w*Repo|Fake\w*Repo|pg-mem|pglite|sqlite/i,
         /(?<!\{\}\s*)as\s+(unknown\s+as\s+)?UserRepository\b/,
         /(implements|extends)\s+(Pick<\s*)?UserRepository\b/,
       ),
@@ -129,7 +129,7 @@ const CHECKS = {
         /query\s*:\s*(vi\.fn|\(|async|function)/,
         /spyOn\([^)]*['"]query['"]/,
         /as\s+(unknown\s+as\s+)?(pg\.)?Pool\b/,
-        /pg-mem|sqlite/i,
+        /pg-mem|pglite|sqlite/i,
       ),
   },
   reports: {
