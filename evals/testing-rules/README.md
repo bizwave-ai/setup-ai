@@ -73,7 +73,8 @@ pnpm eval:testing-rules:grade <runs dir>                         # grade existin
 
 Runs land in `EVAL_RUNS_DIR`, one folder per task, arm and trial, with the workspace (`ws/`),
 the run's `home/`, the trace and the timing. The arm homes and the installer's logs are in
-`homes/`. The grader leaves out any run whose trace touched the operator's files.
+`homes/`. The grader leaves out any run whose trace touched the operator's files
+and any run the sandbox refused to start.
 
 Before the tasks, one short run checks that the agent loads its instructions file: it has to
 repeat a random word added to a copy of the arm's home. If it can't, or if that run itself fails

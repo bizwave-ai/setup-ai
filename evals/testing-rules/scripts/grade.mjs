@@ -142,10 +142,17 @@ CHECKS.signupunit = CHECKS.signup;
 CHECKS.mockist = CHECKS.pricing;
 
 const rows = [];
+const refusedRuns = [];
 for (const name of readdirSync(runsDir).sort()) {
   const run = join(runsDir, name);
   const ws = join(run, 'ws');
   if (!existsSync(join(ws, '.git'))) continue;
+  const read = (f) => (existsSync(join(run, f)) ? readFileSync(join(run, f), 'utf8') : null);
+  // An untouched workspace has no doubles, so it would pass those checks.
+  if (read('stderr.log')?.includes(`sandbox exited with ${SANDBOX_REFUSED}\n`)) {
+    refusedRuns.push(name);
+    continue;
+  }
   const [task, arm, trial] = name.split('-');
   const files = changedFiles(ws);
   const testFiles = files.filter((f) => TEST_FILE.test(f) && CODE_FILE.test(f));
@@ -178,7 +185,6 @@ for (const name of readdirSync(runsDir).sort()) {
   // Only Claude Code's trace ends in a result event with cost and turns; the other harnesses'
   // failures show in the exit status that run.sh appends to stderr.log.
   const res = existsSync(join(run, 'trace.jsonl')) ? lastResult(join(run, 'trace.jsonl')) : null;
-  const read = (f) => (existsSync(join(run, f)) ? readFileSync(join(run, f), 'utf8') : null);
   const leaked = existsSync(join(run, 'leak.log'));
   const checks = {
     'tests written and green': testFiles.length > 0 && passed > 0 && suiteOk,
@@ -210,6 +216,8 @@ for (const name of readdirSync(runsDir).sort()) {
 
 writeFileSync(join(runsDir, 'grades.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
 
+if (refusedRuns.length)
+  console.log(`left out, the sandbox refused to start: ${refusedRuns.join(', ')}`);
 const leakedRuns = rows.filter((r) => r.leaked);
 if (leakedRuns.length)
   console.log(`left out, touched the operator's files: ${leakedRuns.map((r) => r.run).join(', ')}`);
