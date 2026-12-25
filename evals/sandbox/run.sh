@@ -2,16 +2,20 @@
 # Runs one headless agent session on a clean slate: none of the operator's own instructions,
 # config, memory or container engine can reach it.
 # Usage: run.sh <claude|codex|omp> <run dir> <model>
+#        run.sh exec <run dir> <command...>   (runs a command in ws/ behind the same walls)
 # The run dir must hold ws/ (the workspace, its own git repo), home/ (the agent's HOME, with
 # its config dir and auth already in place) and prompt.txt. Writes trace.jsonl, stderr.log,
 # seconds and, when the trace touches the operator's files, leak.log.
 # Claude needs EVAL_TOKEN (an OAuth token); EVAL_TIMEOUT caps a run (default 1200 s).
 set -euo pipefail
 
-HARNESS=$1 RUN=$(cd "$2" && pwd) MODEL=$3
+HARNESS=$1 RUN=$(cd "$2" && pwd)
+shift 2
 TIMEOUT=${EVAL_TIMEOUT:-1200}
 WS=$RUN/ws H=$RUN/home
-for need in "$WS/.git" "$H" "$RUN/prompt.txt"; do
+needs=("$WS/.git" "$H")
+[ "$HARNESS" = exec ] || needs+=("$RUN/prompt.txt")
+for need in "${needs[@]}"; do
   [ -e "$need" ] || { echo "missing $need" >&2; exit 2; }
 done
 
@@ -50,6 +54,10 @@ if [ "$(uname)" = Darwin ]; then
     (deny file-read* (regex #"^/(opt/homebrew|usr/local)/(opt|Cellar)/postgresql")
       (subpath "/Applications/Postgres.app") (subpath "/Library/PostgreSQL"))
     (deny network-outbound (remote tcp "*:5432"))')
+elif (: < /dev/tcp/localhost/5432) 2> /dev/null; then
+  # A container publishing the port leaves no binary to find.
+  echo "something listens on port 5432 and only macOS can hide it from a run; stop it first" >&2
+  exit 2
 elif command -v postgres > /dev/null || compgen -G '/usr/lib/postgresql/*/bin/postgres' > /dev/null; then
   echo "PostgreSQL is installed and only macOS can hide it from a run; use a host without it" >&2
   exit 2
@@ -65,7 +73,12 @@ clean_path=$(printf %s "$PATH" | tr : '\n' | grep -Ev "^$pattern(/|$)" | paste -
 # the run's own, because models look for ~/.claude/CLAUDE.md and the like on their own.
 base=(HOME="$H" USER="$USER" PATH="$RUN/bin:$clean_path" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8
   SHELL=/bin/bash DOCKER_HOST=unix:///nonexistent/docker.sock DOCKER_CONFIG="$RUN/docker-config")
-PROMPT=$(cat "$RUN/prompt.txt")
+if [ "$HARNESS" = exec ]; then
+  cd "$WS"
+  exec ${guard[@]+"${guard[@]}"} env -i "${base[@]}" "$@"
+fi
+
+MODEL=$1 PROMPT=$(cat "$RUN/prompt.txt")
 case $HARNESS in
   claude)
     : "${EVAL_TOKEN:?EVAL_TOKEN must hold a Claude OAuth token}"

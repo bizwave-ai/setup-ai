@@ -2,6 +2,10 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SANDBOX = fileURLToPath(new URL('../../sandbox/run.sh', import.meta.url));
+const SANDBOX_REFUSED = 2;
 
 const runsDir = process.argv[2] ?? process.env.EVAL_RUNS_DIR;
 if (!runsDir) {
@@ -151,11 +155,13 @@ for (const name of readdirSync(runsDir).sort()) {
   );
   const text = [...testFiles, ...helpers].map((f) => readFileSync(join(ws, f), 'utf8')).join('\n');
 
-  const vit = spawnSync(join(ws, 'node_modules/.bin/vitest'), ['run', '--reporter=json'], {
-    cwd: ws,
-    encoding: 'utf8',
-    timeout: 120000,
-  });
+  // The agent's tests are its own code: outside the sandbox they could write to the operator's database.
+  const vitest = ['node_modules/.bin/vitest', 'run', '--reporter=json'];
+  const vit = spawnSync(SANDBOX, ['exec', run, ...vitest], { encoding: 'utf8', timeout: 120000 });
+  if (vit.error?.code === 'ENOENT' || vit.status === SANDBOX_REFUSED) {
+    console.error(`the sandbox refused to run the tests of ${name}: ${vit.stderr}`);
+    process.exit(2);
+  }
   let passed = 0,
     failed = 0,
     skipped = 0,
