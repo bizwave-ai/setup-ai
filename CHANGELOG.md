@@ -3,9 +3,27 @@
 ## [0.3.0](https://github.com/bizwave-ai/setup-ai/compare/v0.2.0...v0.3.0) (2026-12-25)
 
 
+### ⚠ BREAKING CHANGES
+
+* a profile that lists `web-search-rule` in `globalItems` or `projectItems` now stops with an error; list `firecrawl` in `globalItems` instead.
+* `attention-kind` installs only globally, so a profile that lists it in `projectItems` stops with an error; move it to `globalItems`.
+* installing `attention-kind` now sets `outputStyle` in `settings.json` and replaces the style selected there.
+
 ### Features
 
 * fix conflicting installed rules and merge firecrawl choices ([#26](https://github.com/bizwave-ai/setup-ai/issues/26)) ([62662ec](https://github.com/bizwave-ai/setup-ai/commit/62662ec4a9bf30fcfe712bb0d30b1f13f8e05296))
+* install the firecrawl server and its web search rule as one choice, with WebFetch and WebSearch as the fallback when firecrawl is unavailable
+* update the `attention-kind` style to upstream attention-span 0.14 and turn it on in every Claude config dir
+* show a blocking question in red, above a `## Follow-ups` section, in the reply rules
+
+
+### Bug Fixes
+
+* save effort for `opus` and `sonnet` under the 5.6 model names, which those aliases use from Claude Code 2.1.354
+* exempt `.ai/` records from the working files rule
+* make the AI SDLC rule a standing consent to push and open pull requests, and keep delegated tasks to their own phase
+* stop the tool hygiene rule from promising hooks that may not be installed
+* ship the AGPL-3.0 licence of `attention-kind` and declare it in the package licence
 
 ## [0.2.0](https://github.com/bizwave-ai/setup-ai/compare/v0.1.0...v0.2.0) (2026-12-13)
 
