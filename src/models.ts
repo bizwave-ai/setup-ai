@@ -1,7 +1,7 @@
 /** Claude Code saves effort per model under its canonical name, so each alias needs one. */
 export const MODELS = [
-  { alias: 'opus', id: 'claude-opus-5-5', label: 'Opus' },
-  { alias: 'sonnet', id: 'claude-sonnet-5-5', label: 'Sonnet' },
+  { alias: 'opus', id: 'claude-opus-5-6', label: 'Opus' },
+  { alias: 'sonnet', id: 'claude-sonnet-5-6', label: 'Sonnet' },
   { alias: 'haiku', id: 'claude-haiku-5-5', label: 'Haiku' },
   { alias: 'fable', id: 'claude-fable-5-2', label: 'Fable' },
 ] as const;

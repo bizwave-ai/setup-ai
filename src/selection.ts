@@ -7,7 +7,7 @@ import {
   RULE_CHOICES,
   RULE_GROUPS,
 } from './catalog/catalog.ts';
-import type { Agent, CategoryId, Item, Scope } from './catalog/types.ts';
+import type { Agent, CategoryId, FilesItem, Item, Scope } from './catalog/types.ts';
 import { PROJECT_DOCUMENT } from './project-instructions.ts';
 import {
   type ConfigDir,
@@ -15,6 +15,7 @@ import {
   findConfigDirs,
   globalTarget,
   homeOf,
+  outputStylesDir,
   resolveTarget,
   sharedAgentsDir,
   type Target,
@@ -62,6 +63,7 @@ interface Leaf {
 }
 
 const catalogLeaves: readonly Leaf[] = ITEMS.flatMap((item): Leaf[] => {
+  if (item.partOf) return [];
   const choices = RULE_CHOICES.filter(({ itemId }) => itemId === item.id);
   return choices.length
     ? choices.map(({ id, label, hint }) => ({ id, item, label, hint, rule: true }))
@@ -102,6 +104,8 @@ export function validatePlacement(
     ids.add(id);
   }
   for (const id of [...(globalItems ?? []), ...(projectItems ?? [])]) {
+    const whole = ITEMS.find((item) => item.id === id)?.partOf;
+    if (whole) fail(`${id} installs with ${whole}; list ${whole} instead`);
     if (!ids.has(id)) fail(`unknown item ID: ${id}`);
   }
   const duplicate = globalItems?.find((id) => projectItems?.includes(id));
@@ -162,6 +166,7 @@ function globalTargets(
       return targets;
     }
     case 'files': {
+      if (hasOutputStyle(item)) return outputStyleTargets(mine, projectDir);
       const unseen = new Set(mine.map((config) => filesDir(config.dir)));
       const firstPerFilesDir = mine.filter((config) => unseen.delete(filesDir(config.dir)));
       return firstPerFilesDir.map((config) => ({
@@ -173,6 +178,18 @@ function globalTargets(
       }));
     }
   }
+}
+
+const hasOutputStyle = (item: FilesItem): boolean =>
+  item.files.some((path) => path.startsWith('output-styles/'));
+
+/** Instances that share settings.json select the same style, so each needs the file in its own dir. */
+function outputStyleTargets(configs: readonly ConfigDir[], projectDir: string): Target[] {
+  const placeOf = ({ dir }: ConfigDir) => `${filesDir(dir)}\n${outputStylesDir(dir)}`;
+  const unseen = new Set(configs.map(placeOf));
+  return configs
+    .filter((config) => unseen.delete(placeOf(config)))
+    .map((config) => globalTarget(config, projectDir));
 }
 
 const supports = (item: Item, platform: NodeJS.Platform) =>
@@ -314,9 +331,12 @@ export function placementChoices(
   function groupByItem(): Map<Item, Leaf[]> {
     const groups = new Map<Item, Leaf[]>();
     for (const leaf of leaves) {
-      const group = groups.get(leaf.item);
-      if (group) group.push(leaf);
-      else groups.set(leaf.item, [leaf]);
+      const parts = ITEMS.filter(({ partOf }) => partOf === leaf.item.id);
+      for (const item of [leaf.item, ...parts]) {
+        const group = groups.get(item);
+        if (group) group.push(leaf);
+        else groups.set(item, [leaf]);
+      }
     }
     return groups;
   }

@@ -66,7 +66,14 @@ describe('run', () => {
       planned
         .filter(({ target, item }) => target.scope === 'global' && item.kind !== 'skill')
         .map(({ item }) => item.id),
-    ).toEqual(['zvec-grep', 'context7', 'firecrawl', 'agent-browser-runtime', 'statusline']);
+    ).toEqual([
+      'zvec-grep',
+      'context7',
+      'firecrawl',
+      'web-search-rule',
+      'agent-browser-runtime',
+      'statusline',
+    ]);
   });
 
   it('refuses project items in the home directory and names the categories to send global', async () => {
@@ -116,8 +123,8 @@ describe('run', () => {
     );
   });
 
-  it('sends tool call hygiene, output style and the event logger global unless told otherwise', async () => {
-    const only: readonly CategoryId[] = ['tool-call-hygiene', 'output-style', 'event-logger'];
+  it('sends tool call hygiene and the event logger global unless told otherwise', async () => {
+    const only: readonly CategoryId[] = ['tool-call-hygiene', 'event-logger'];
     const ids = (planned: readonly PlannedItem[]) => planned.map(({ item }) => item.id);
     const dirs = (planned: readonly PlannedItem[]) => planned.map(({ target }) => target.dir);
 
@@ -137,10 +144,25 @@ describe('run', () => {
       env,
     });
 
-    expect(ids(recommended)).toEqual(['tool-call-hygiene', 'attention-kind', 'event-logger']);
-    expect(dirs(recommended)).toEqual(['/cfg', '/cfg', '/cfg']);
+    expect(ids(recommended)).toEqual(['tool-call-hygiene', 'event-logger']);
+    expect(dirs(recommended)).toEqual(['/cfg', '/cfg']);
     expect(ids(local)).toEqual(ids(recommended));
-    expect(dirs(local)).toEqual(['/proj/.claude', '/proj/.claude', '/proj/.claude']);
+    expect(dirs(local)).toEqual(['/proj/.claude', '/proj/.claude']);
+  });
+
+  it('keeps the output style out of the project, where it would apply to teammates', async () => {
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      only: ['output-style'],
+      global: [],
+      projectDir: '/proj',
+      env,
+    });
+
+    expect(planned.map(({ item, target }) => [item.id, target.dir])).toEqual([
+      ['attention-kind', '/cfg'],
+    ]);
   });
 
   it('installs context saving globally only', async () => {
@@ -227,7 +249,7 @@ describe('run', () => {
     vi.mocked(p.multiselect)
       .mockResolvedValueOnce(['claude', 'codex'])
       .mockResolvedValueOnce(['context7', 'comments'])
-      .mockResolvedValueOnce(['web-search-rule', 'tests']);
+      .mockResolvedValueOnce(['plan-first', 'tests']);
 
     const projectDir = await mkdtemp(join(tmpdir(), 'setup-ai-wizard-'));
     const planned = await run({
@@ -242,9 +264,9 @@ describe('run', () => {
       ['engineering-rules', 'global'],
       ['engineering-rules', 'global'],
       ['engineering-rules', 'project'],
+      ['plan-first', 'project'],
       ['context7', 'global'],
       ['context7', 'global'],
-      ['web-search-rule', 'project'],
     ]);
     expect(planned.map(({ forced }) => forced)).toEqual([false, false, false, false, false, false]);
     expect(planned[0]?.item).toMatchObject({ files: ['rules/comments.md'] });
@@ -473,7 +495,7 @@ describe('run with saved answers', () => {
         CLAUDE_CODE_SUBAGENT_MODEL: 'haiku',
       },
       model: 'opus',
-      modelSettings: { 'claude-opus-5-5': { effortLevel: 'high' } },
+      modelSettings: { 'claude-opus-5-6': { effortLevel: 'high' } },
     });
   });
 
@@ -488,8 +510,8 @@ describe('run with saved answers', () => {
     expect(settingsOf(planned, 'claude-models')).toMatchObject({
       model: 'opus',
       modelSettings: {
-        'claude-opus-5-5': { effortLevel: 'low' },
-        'claude-sonnet-5-5': { effortLevel: 'high' },
+        'claude-opus-5-6': { effortLevel: 'low' },
+        'claude-sonnet-5-6': { effortLevel: 'high' },
       },
     });
   });
@@ -994,6 +1016,27 @@ describe('resolveItems', () => {
       ]);
     });
 
+    it('puts the output style in every config dir that has its own output-styles', async () => {
+      const shared = join(home, '.claude');
+      await mkdir(join(shared, 'output-styles'));
+      await symlink(
+        join(shared, 'output-styles'),
+        join(home, '.ccs/instances/personal/output-styles'),
+      );
+
+      const planned = resolveItems(
+        { categories: ['output-style'], global: CATEGORY_IDS },
+        '/proj',
+        { HOME: home },
+      );
+
+      expect(planned.map(({ target }) => target.dir)).toEqual([
+        shared,
+        join(home, '.ccs/instances/solo'),
+        join(home, '.ccs/instances/work'),
+      ]);
+    });
+
     it('limits global items to the chosen config dirs', () => {
       expect(plan(['work']).map(({ target }) => target.env.CLAUDE_CONFIG_DIR)).toEqual([
         join(home, '.ccs/instances/work'),
@@ -1382,7 +1425,7 @@ describe('strict project setup', () => {
         setup({
           dryRun,
           agents: ['claude', 'omp'],
-          projectItems: ['code-index', 'web-search-rule'],
+          projectItems: ['code-index', 'plan-first'],
         }),
       ).rejects.toThrow(/CLAUDE\.md/);
     }

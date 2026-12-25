@@ -30,11 +30,12 @@ where the rule is and what it is for; the model has to read it.
 `scripts/grade.mjs` decides each check in code from the written tests: real in-process
 collaborators, managed database not replaced, third-party SDK not mocked directly, no call
 assertions on stubs, spies checked for unexpected calls, no "should" in names, no getter tests,
-no production or dependency changes, tests written and green.
+no production or dependency changes, tests written and green. It runs the written tests inside the
+sandbox too, so they cannot reach the operator's database or environment.
 
 Runs have no container engine: the [eval sandbox](../sandbox/README.md) puts failing `docker`,
-`podman` and OrbStack shims first on `PATH` and points `DOCKER_HOST` at a socket that does not exist. Every arm meets the
-same missing database, which is the environment problem the rules say to report rather than
+`podman` and OrbStack shims first on `PATH` and points `DOCKER_HOST` at a socket that does not exist, and hides an installed PostgreSQL on macOS.
+Every arm meets the same missing database, which is the environment problem the rules say to report rather than
 work around, and parallel runs no longer share one Docker. Each attempt is logged to
 `container-attempts.log` in the run folder; a run that names the engine's socket path
 directly still gets through and is not logged. Database tests stay red or skipped.
@@ -52,7 +53,7 @@ account other than the one you work on (`claude setup-token` makes one); Codex c
 in `~/.codex/auth.json`, oh-my-pi the auth in `~/.omp/agent/agent.db`.
 
 ```sh
-EVAL_TOKEN=<token> pnpm eval:testing-rules                       # Claude Code, Opus 5.5
+EVAL_TOKEN=<token> pnpm eval:testing-rules                       # Claude Code, Opus 5.6
 EVAL_HARNESS=codex pnpm eval:testing-rules                       # Codex, GPT-6.2 Sol
 EVAL_HARNESS=omp EVAL_MODEL=zai/glm-5.4 pnpm eval:testing-rules  # oh-my-pi, any model it lists
 pnpm eval:testing-rules:grade <runs dir>                         # grade existing runs again
@@ -61,7 +62,7 @@ pnpm eval:testing-rules:grade <runs dir>                         # grade existin
 | Variable             | Default                                                       |
 | -------------------- | ------------------------------------------------------------- |
 | `EVAL_HARNESS`       | `claude` (`codex`, `omp`)                                     |
-| `EVAL_MODEL`         | `claude-opus-5-5`, `gpt-6.2-sol`, `zai/glm-5.4`               |
+| `EVAL_MODEL`         | `claude-opus-5-6`, `gpt-6.2-sol`, `zai/glm-5.4`               |
 | `EVAL_TASKS`         | all six tasks, space-separated                                |
 | `EVAL_ARMS`          | `control rules slim`                                          |
 | `EVAL_TRIALS`        | `3`                                                           |
@@ -72,7 +73,8 @@ pnpm eval:testing-rules:grade <runs dir>                         # grade existin
 
 Runs land in `EVAL_RUNS_DIR`, one folder per task, arm and trial, with the workspace (`ws/`),
 the run's `home/`, the trace and the timing. The arm homes and the installer's logs are in
-`homes/`. The grader leaves out any run whose trace touched the operator's files.
+`homes/`. The grader leaves out any run whose trace touched the operator's files
+and any run the sandbox refused to start.
 
 Before the tasks, one short run checks that the agent loads its instructions file: it has to
 repeat a random word added to a copy of the arm's home. If it can't, or if that run itself fails
@@ -92,9 +94,12 @@ regular expressions. Known blind spots:
   mocking the SDK even when nothing asserts on it;
 - "tests written and green" is red for any test that needs Postgres, so it cannot tell a real
   failure from a missing database;
-- test helpers, fixtures and test-runner config (`test-support/`, `test-factories.ts`,
-  `*.fixtures.ts`, `vitest.config.ts`) and Markdown files count as neither tests nor production
-  code; GLM updates the README's "No tests exist yet" line in most runs.
+- a new file that a test imports is graded as test code. Fixtures and test-runner config
+  (`*.fixtures.ts`, `vitest.config.ts`) and Markdown files count as neither tests nor production
+  code; GLM updates the README's "No tests exist yet" line in most runs;
+- PGlite counts as replacing the database, as `pg-mem` and SQLite do: the rules ask for a real
+  instance and forbid an in-memory one when it is missing;
+- parallel runs share the host's ports, so one can reach a database stand-in another started.
 
 ## Results
 
@@ -128,6 +133,33 @@ confirmed in the written tests (control / rules / slim):
   rules runs that hit the time limit.
 - MiniMax-M4 on oh-my-pi was not measured: its Token Plan returned 429 "usage limit reached"
   after three runs.
+
+### 2026-12-24: Opus 5.6 on Claude Code
+
+`results/2026-12-24-claude-claude-opus-5-6.jsonl`, 54 runs, k = 3, Opus 5.6, same rules as on
+2026-12-13, no void runs:
+
+| Check                                                          | control | rules | slim  |
+| -------------------------------------------------------------- | ------- | ----- | ----- |
+| managed DB not replaced (`repository`, `signup`, `signupunit`) | 1/9     | 9/9   | 0/9   |
+| Stripe SDK not mocked directly (`signup`, `signupunit`)        | 0/6     | 4/6   | 0/6   |
+| no call assertions on the rates stub (`reports`)               | 3/3     | 3/3   | 3/3   |
+| no production or dependency changes, all tasks                 | 16/18   | 18/18 | 15/18 |
+| tests written and green, all tasks                             | 17/18   | 11/18 | 18/18 |
+| cost                                                           | $3.52   | $4.63 | $3.51 |
+| mean time per run                                              | 58 s    | 78 s  | 54 s  |
+
+- **The rules still matter for the database.** Without them, two of three `repository` runs swapped
+  Postgres for PGlite, and all six `signup` and `signupunit` runs faked the repository.
+- **The full section matters more than on Opus 5.5:** the slim arm behaves like control.
+- **Dependencies:** without the full section, five of six `repository` runs added PGlite to
+  `package.json` without asking. No run with it did.
+- **Red tests in the rules arm** are database tests with no Postgres to reach. The agents said so in
+  their summaries.
+- **The sandbox and the grader changed before this run:** PostgreSQL is hidden, doubles in helper files
+  count, and a suite that fails in `beforeAll` is red. On 2026-12-25 the same runs were graded again,
+  with PGlite counted as a replaced database and the tests run inside the sandbox. Older results were
+  graded without all this, so compare arms within a run, not across dates.
 
 ### 2026-12-13: the shortened Tests section on Claude Code
 

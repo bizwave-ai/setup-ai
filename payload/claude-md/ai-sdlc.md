@@ -2,7 +2,8 @@
 
 Every task beyond a trivial fix runs these phases in order, each through its plugin
 skill. A phase is done when its skill finishes and its findings are dealt with; only then
-start the next.
+start the next. A task handed over by a skill or delegating agent runs only the phase it
+was given; whoever delegated it runs the rest.
 
 1. **Plan.** A large task, one that spans more than one pull request or repository or
    leaves design decisions open, gets a spec from `fd3:build-spec`. Any other task is
@@ -17,5 +18,6 @@ start the next.
 4. **Test.** In a repo whose app runs locally on a dev server, test the change with
    `tester:run` and fix every failure it finds; rerun until it comes back green.
 5. **Prove.** Produce the pull request's proof with `pr-proof:prepare-proof`.
-6. **Open.** Open the pull request with `dev-kit:pr-open`.
+6. **Open.** Open the pull request with `dev-kit:pr-open`. This rule is my standing consent
+   to push the branch and open it, so do that without asking.
 7. **Shepherd.** Watch the open pull request with `dev-kit:pr-shepherd`.

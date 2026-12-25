@@ -49,7 +49,8 @@ for working on this repo.
 - Global items go to every config dir `findConfigDirs` returns: the default one (or
   `$CLAUDE_CONFIG_DIR`) and each `~/.ccs/instances/*`. Plugins and MCP servers install per
   dir through `CLAUDE_CONFIG_DIR`; files are written once per real dir, found through the
-  `settings.json` symlink; tools and skills install once.
+  `settings.json` symlink; tools and skills install once. An output style is written to each
+  distinct `output-styles` dir, since instances sharing `settings.json` may not share that one.
 - Write through symlinks, never over them: ccs instances link `settings.json`, `CLAUDE.md`
   and `rules/` to a shared dir.
 - Every file write goes through `writeFileAtomic` with the run's backup set: one
@@ -100,7 +101,8 @@ for working on this repo.
 - A category with `optIn` is left out of the default `--only`; `recommendedScope` is the
   default global selection, preselected in the prompt, and never overrides a flag, a profile
   or an unchecked box. An item with `requires` is planned only when that category is selected
-  too. Installation is additive: nothing uninstalls or migrates what an earlier run left in a
+  too. An item with `partOf` installs with the item it names and has no row of its own.
+  Installation is additive: nothing uninstalls or migrates what an earlier run left in a
   project.
 - Shared project instructions go to root `AGENTS.md` with a managed `@AGENTS.md` import
   in root `CLAUDE.md`. Keep existing imports and direct links between the two files.

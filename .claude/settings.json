@@ -3,6 +3,7 @@
     "code-review@cc-toolkit": true,
     "dev-kit@cc-toolkit": true,
     "code-story@cc-toolkit": true,
-    "anti-slop@cc-toolkit": true
+    "anti-slop@cc-toolkit": true,
+    "agent-engineer@agent-engineer": true
   }
 }

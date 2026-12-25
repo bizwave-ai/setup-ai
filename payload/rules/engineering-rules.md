@@ -10,9 +10,9 @@ globs:
 
 # Engineering rules
 
-Write code that already reads this way; apply to **every** file in a change, not
-just the first. Patterns are refactoring targets, not upfront mandates — write the
-simple version, then reach for a pattern when you feel the friction it removes.
+Write code that already reads this way, in every file of a change. Patterns are
+refactoring targets, not upfront mandates — write the simple version, then reach for a
+pattern when you feel the friction it removes.
 
 ## Readability
 

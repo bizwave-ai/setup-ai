@@ -6,7 +6,7 @@ describe('modelSettings', () => {
     expect(modelSettings({ model: 'opus', effort: { opus: 'high', haiku: 'low' } })).toEqual({
       model: 'opus',
       modelSettings: {
-        'claude-opus-5-5': { effortLevel: 'high' },
+        'claude-opus-5-6': { effortLevel: 'high' },
         'claude-haiku-5-5': { effortLevel: 'low' },
       },
     });

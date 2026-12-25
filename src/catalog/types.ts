@@ -69,6 +69,8 @@ interface ItemBase {
   agents?: readonly Agent[];
   /** A category that must be selected too, such as the plugins a rule calls. */
   requires?: CategoryId;
+  /** The id of the item this one installs with, in the same scope; it cannot be picked on its own. */
+  partOf?: string;
 }
 
 export interface PluginItem extends ItemBase {
