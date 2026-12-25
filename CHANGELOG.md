@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/bizwave-ai/setup-ai/compare/v0.2.0...v0.3.0) (2026-12-25)
+
+
+### Features
+
+* fix conflicting installed rules and merge firecrawl choices ([#26](https://github.com/bizwave-ai/setup-ai/issues/26)) ([62662ec](https://github.com/bizwave-ai/setup-ai/commit/62662ec4a9bf30fcfe712bb0d30b1f13f8e05296))
+
 ## [0.2.0](https://github.com/bizwave-ai/setup-ai/compare/v0.1.0...v0.2.0) (2026-12-13)
 
 
