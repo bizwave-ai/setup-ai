@@ -63,7 +63,7 @@ export function report(
         return n ? `${label} · ${n}` : '';
       })
       .filter(Boolean);
-    lines.push(scopeName(scope) + ` (${entries.length})   ` + counts.join('   '));
+    lines.push(`${scopeName(scope)} (${entries.length})   ${counts.join('   ')}`);
     if (expanded)
       for (const [entry, result] of entries) {
         lines.push(
