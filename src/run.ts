@@ -173,6 +173,7 @@ function itemLabel(item: Item) {
     'context-rules': 'Reguły kontekstu',
     'web-search-rule': 'Wyszukiwanie przez Firecrawl',
     'op-functions': 'Polecenia 1Password',
+    'test-writing': 'test-writing: praktyki testów automatycznych',
   };
   return t(copy[item.id]?.[0] ?? batches[item.id] ?? item.label, item.label);
 }
