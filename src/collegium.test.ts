@@ -56,19 +56,23 @@ it.each([
   ['off', 'on'],
   ['on', 'on'],
 ] as const)('configures only after consent for codex %s and omp %s', async (codex, omp) => {
+  const options = { codex: codex === 'on', omp: omp === 'on' };
   vi.mocked(select).mockResolvedValueOnce(codex).mockResolvedValueOnce(omp);
+
   await configureCollegium([entry], env, true);
+
   expect(select).toHaveBeenCalledTimes(2);
   expect(select).toHaveBeenCalledWith(expect.objectContaining({ initialValue: 'keep' }));
   expect(exec).not.toHaveBeenCalled();
-  const options = { codex: codex === 'on', omp: omp === 'on' };
   expect(plan()).toContain(`codex=${options.codex}`);
   expect(plan()).toContain(`omp=${options.omp}`);
+
   vi.mocked(exec).mockImplementationOnce(async () => {
     await save(options);
     return [];
   });
   await installItem(entry.item, entry.target, ctx, process.platform);
+
   expect(exec).toHaveBeenCalledWith(
     {
       cmd: 'claude',
@@ -87,24 +91,36 @@ it.each([
     expect.anything(),
   );
   expect(collegiumActions([entry])).toEqual([]);
+
   await configureCollegium([entry], env, false, { collegiumCodex: codex, collegiumOmp: omp });
   await installItem(entry.item, entry.target, ctx, process.platform);
+
   expect(exec).toHaveBeenCalledTimes(1);
 });
 
 it('preserves preferences and leaves unset options for manual setup by default', async () => {
   await save({ codex: true });
+
   await configureCollegium([entry], env, false);
+
   expect(plan()).not.toContain('--config');
   expect(collegiumActions([entry]).join()).toContain('/plugin configure collegium@cc-toolkit');
+});
+
+it('changes only the backend a flag names', async () => {
+  await save({ codex: true });
+
   await configureCollegium([entry], env, false, { collegiumOmp: 'off' });
+
   expect(plan()).toContain('omp=false');
   expect(plan()).not.toContain('codex=');
 });
 
 it('keeps project choices manual because --config writes user settings', async () => {
   entry.target = resolveTarget('project', join(home, 'project'), env);
+
   await configureCollegium([entry], env, false, { collegiumCodex: 'on', collegiumOmp: 'off' });
+
   expect(plan()).not.toContain('--config');
   expect(collegiumActions([entry]).join()).toContain('codex=true, omp=false');
 });
@@ -115,9 +131,31 @@ it('reports missing backend, unsupported CLI and restricted mods', async () => {
   const notes = await configureCollegium([entry], { ...env, PATH: '' }, false, {
     collegiumCodex: 'on',
   });
+
   for (const part of ['mods', '2.1.327', '--config', 'PATH', '/plugin configure'])
     expect(notes.join()).toContain(part);
   expect(plan()).not.toContain('--config');
+});
+
+it.each([
+  { version: '2.1.326', supported: false },
+  { version: '2.1.327', supported: true },
+  { version: '2.2.0', supported: true },
+])('configures backends with Claude Code $version: $supported', async ({ version, supported }) => {
+  vi.mocked(capture).mockResolvedValueOnce(`${version} (Claude Code)`);
+
+  await configureCollegium([entry], env, false, { collegiumCodex: 'on' });
+
+  expect(plan().includes('codex=true')).toBe(supported);
+});
+
+it('asks for manual setup when the CLI accepts the choices but does not save them', async () => {
+  await configureCollegium([entry], env, false, { collegiumCodex: 'on' });
+  vi.mocked(exec).mockResolvedValueOnce([]);
+
+  await installItem(entry.item, entry.target, ctx, process.platform);
+
+  expect(collegiumActions([entry]).join()).toContain('codex=true');
 });
 
 it('keeps installation successful when CLI rejects configuration', async () => {

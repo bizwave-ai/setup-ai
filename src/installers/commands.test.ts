@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InstallerItem, PluginItem, SkillItem } from '../catalog/types.ts';
 import { capture, exec } from '../exec.ts';
+import { BACKUP_SUFFIX } from '../fs.ts';
 import { resolveTarget } from '../target.ts';
 import { ExternalInstaller } from './external.ts';
 import { PluginInstaller } from './plugin.ts';
@@ -129,17 +130,28 @@ describe('PluginInstaller for oh-my-pi', () => {
   });
 });
 
-it('uses Codex marketplace commands for user-scoped code-review', async () => {
-  vi.mocked(capture).mockResolvedValue('{"marketplaces":[]}');
-  await new PluginInstaller().install(
-    { ...plugin, plugin: 'code-review' },
-    { ...global, agent: 'codex' },
-    { log },
-  );
-  expect(recordedArgs(exec)).toEqual([
-    'plugin marketplace add grixu/cc-toolkit',
-    'plugin add code-review@cc-toolkit',
-  ]);
+describe('PluginInstaller for Codex', () => {
+  const codeReview = { ...plugin, plugin: 'code-review' };
+  const codex = { ...global, agent: 'codex' as const };
+
+  it('uses Codex marketplace commands for user-scoped code-review', async () => {
+    vi.mocked(capture).mockResolvedValue('{"marketplaces":[]}');
+
+    await new PluginInstaller().install(codeReview, codex, { log });
+
+    expect(recordedArgs(exec)).toEqual([
+      'plugin marketplace add grixu/cc-toolkit',
+      'plugin add code-review@cc-toolkit',
+    ]);
+  });
+
+  it('does not add a marketplace Codex already has', async () => {
+    vi.mocked(capture).mockResolvedValue('{"marketplaces":[{"name":"cc-toolkit"}]}');
+
+    await new PluginInstaller().install(codeReview, codex, { log });
+
+    expect(recordedArgs(exec)).toEqual(['plugin add code-review@cc-toolkit']);
+  });
 });
 
 describe('ExternalInstaller', () => {
@@ -232,6 +244,43 @@ describe('SkillInstaller', () => {
         expect.objectContaining({ cmd: 'pnpm' }),
         expect.objectContaining({ cwd: root }),
       );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('backs up the project lockfile before the skills CLI changes it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'setup-ai-project-skill-'));
+    const target = resolveTarget('project', root);
+    const lockfile = join(await realpath(root), 'skills-lock.json');
+    const backups = new Set<string>();
+    await writeFile(lockfile, 'original');
+    vi.mocked(capture).mockImplementationOnce(async () => {
+      const installed = join(target.dir, 'skills', skill.skill);
+      await mkdir(installed, { recursive: true });
+      await writeFile(join(installed, 'SKILL.md'), '# Skill');
+      await writeFile(lockfile, 'changed');
+      return '';
+    });
+
+    try {
+      await new SkillInstaller().install(skill, target, { log, backups });
+
+      expect(await readFile(lockfile + BACKUP_SUFFIX, 'utf8')).toBe('original');
+      expect([...backups]).toEqual([lockfile + BACKUP_SUFFIX]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('fails when the skills CLI ends without creating the project skill', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'setup-ai-project-skill-'));
+    vi.mocked(capture).mockResolvedValueOnce('');
+
+    try {
+      const install = new SkillInstaller().install(skill, resolveTarget('project', root), { log });
+
+      await expect(install).rejects.toThrow('did not install humanizer');
     } finally {
       await rm(root, { recursive: true, force: true });
     }

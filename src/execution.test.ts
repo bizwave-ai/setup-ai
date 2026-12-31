@@ -147,16 +147,23 @@ describe('per-target execution', () => {
   it('checks registrations and warns about fallback without exposing key material', async () => {
     vi.stubEnv('FIRECRAWL_API_KEY', undefined);
     const items = plan(['firecrawl', 'claude-no-web-fetch'], ['claude', 'codex']);
-    expect((await requirements(items, { HOME: home })).join(' ')).toContain(
-      'Registration and dependent rules are blocked',
-    );
+
+    const before = (await requirements(items, { HOME: home })).join(' ');
+
+    expect(before).toContain('Registration and dependent rules are blocked');
+
     await writeFile(join(home, '.claude.json'), firecrawlState('Bearer secret'));
     const notes = (await requirements(items, { HOME: home })).join(' ');
+
     expect(notes).not.toContain('blocked');
     expect(notes).toContain('before launch');
     expect(notes).toContain('WebFetch');
     expect(notes).not.toContain('secret');
+  });
+
+  it('redacts bearer tokens and keys from the environment in diagnostics', () => {
     vi.stubEnv('FIRECRAWL_API_KEY', 'fc-test-only');
+
     expect(cleanDiagnostic('Bearer elsewhere fc-test-only')).toBe('Bearer [redacted] [redacted]');
   });
 });

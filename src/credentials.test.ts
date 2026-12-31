@@ -7,7 +7,7 @@ import { capture, exec } from './exec.ts';
 import { installItem } from './installers/index.ts';
 import { readOpp } from './opp.ts';
 import { mcpFindings, requirements } from './requirements.ts';
-import { resolveItems } from './selection.ts';
+import { type PlannedItem, resolveItems } from './selection.ts';
 import { firecrawlState } from './test-fixtures.ts';
 import * as p from './ui/prompts.ts';
 
@@ -95,24 +95,41 @@ it('keeps global settings visible when deferring a project key', async () => {
     expect(view.options.map((o) => o.value)).toEqual(['runtime', 'skip', 'back', 'cancel']);
 });
 
-it('discloses plaintext persistence and only resolves the requested key at registration', async () => {
-  const entries = claude();
+async function opReference(entries: PlannedItem[]) {
   const [entry] = entries;
   assert(entry);
   vi.mocked(p.select).mockResolvedValue('opp');
   vi.mocked(p.text).mockResolvedValue(reference);
   const { references } = await credentialChoices(entries, options());
-  expect(capture).not.toHaveBeenCalled();
-  for (const env of [undefined, sentinel]) {
-    vi.stubEnv('FIRECRAWL_API_KEY', env);
-    const notices = await requirements(entries, options().env, env ? undefined : references);
-    expect(notices.join()).toContain('plaintext');
-    expect(notices.join()).not.toContain(sentinel);
+  return { entry, references };
+}
+
+it('discloses that Claude stores the key in plaintext, without showing or reading it', async () => {
+  const entries = claude();
+  const { references } = await opReference(entries);
+
+  const viaOpp = (await requirements(entries, options().env, references)).join();
+  vi.stubEnv('FIRECRAWL_API_KEY', sentinel);
+  const viaEnv = (await requirements(entries, options().env)).join();
+
+  for (const notices of [viaOpp, viaEnv]) {
+    expect(notices).toContain('plaintext');
+    expect(notices).not.toContain(sentinel);
   }
-  vi.stubEnv('FIRECRAWL_API_KEY', undefined);
+  expect(capture).not.toHaveBeenCalled();
+});
+
+it('reads the requested key at registration and passes it only on stdin', async () => {
+  const { entry, references } = await opReference(claude());
   const log = vi.fn();
-  const context = { log, oppReferences: references.get(entry) };
-  await installItem(entry.item, entry.target, context, process.platform);
+
+  await installItem(
+    entry.item,
+    entry.target,
+    { log, oppReferences: references.get(entry) },
+    process.platform,
+  );
+
   expect(capture).toHaveBeenCalledWith(
     { cmd: 'opp', args: ['read', reference] },
     expect.anything(),
@@ -124,8 +141,20 @@ it('discloses plaintext persistence and only resolves the requested key at regis
   expect(
     JSON.stringify([command, other, log.mock.calls, process.env.FIRECRAWL_API_KEY]),
   ).not.toContain(sentinel);
+});
+
+it('hides what the Claude CLI printed when registering a key from opp fails', async () => {
+  const { entry, references } = await opReference(claude());
   vi.mocked(exec).mockRejectedValue(new Error(`CLI echoed ${sentinel}`));
-  await expect(installItem(entry.item, entry.target, context, process.platform)).rejects.toThrow(
+
+  const install = installItem(
+    entry.item,
+    entry.target,
+    { log: vi.fn(), oppReferences: references.get(entry) },
+    process.platform,
+  );
+
+  await expect(install).rejects.toThrow(
     /^Failed to register firecrawl with Claude. Check the CLI and permissions\.$/,
   );
 });
@@ -160,16 +189,32 @@ it('lets the user skip malformed registrations without reading credentials', asy
   ]);
 });
 
-it('rejects invalid references, empty fields and redacts opp diagnostics', async () => {
+it('rejects an invalid reference without running opp', async () => {
   await expect(readOpp('invalid')).rejects.toThrow(/UUID/);
   expect(capture).not.toHaveBeenCalled();
-  vi.mocked(capture).mockResolvedValueOnce('  \n').mockRejectedValueOnce(new Error(sentinel));
-  await expect(readOpp(reference)).rejects.toThrow(/empty/);
+});
+
+it.each([
+  { name: 'an empty', output: '  \n' },
+  { name: 'a multiline', output: 'first\nsecond\n' },
+])('rejects $name key', async ({ output }) => {
+  vi.mocked(capture).mockResolvedValueOnce(output);
+
+  await expect(readOpp(reference)).rejects.toThrow('empty or multiline');
+});
+
+it('hides what opp printed when it fails', async () => {
+  vi.mocked(capture).mockRejectedValueOnce(new Error(sentinel));
+
   await expect(readOpp(reference)).rejects.toThrow(
     /^Could not read the key. Check the opp executable on PATH, item UUID, vault and authorization\.$/,
   );
+});
+
+it('says that opp timed out', async () => {
   vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort());
   vi.mocked(capture).mockRejectedValueOnce(new Error(sentinel));
+
   await expect(readOpp(reference)).rejects.toThrow(/Timed out/);
 });
 

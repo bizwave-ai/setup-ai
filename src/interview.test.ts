@@ -263,6 +263,22 @@ describe.skipIf(process.platform === 'win32')('claudeInterviewer', () => {
       message: 'claude interview exited with status 1: Rejected [redacted]',
     });
   });
+
+  it.each([
+    { name: 'a token of any shape set in the environment', token: 'plain-0123', known: true },
+    {
+      name: 'an Anthropic token missing from the environment',
+      token: 'sk-ant-dummy',
+      known: false,
+    },
+  ])('redacts $name', async ({ token, known }) => {
+    const PATH = await claudeOnPath(failsWith('', `Rejected ${token}`));
+    const claude = claudeInterviewer({ PATH, ...(known ? { SERVICE_TOKEN: token } : {}) });
+
+    await expect(claude('Start')).rejects.toMatchObject({
+      message: 'claude interview exited with status 1: Rejected [redacted]',
+    });
+  });
 });
 
 describe.skipIf(process.platform === 'win32')('Claude interview authentication status', () => {
