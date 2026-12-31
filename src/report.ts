@@ -2,11 +2,19 @@ import { complete, type Results } from './execution.ts';
 import type { PlannedItem } from './selection.ts';
 import { t } from './ui/locale.ts';
 
+export interface ReportNotes {
+  skips: readonly string[];
+  compatibility: readonly string[];
+  actions: readonly string[];
+  issues: readonly string[];
+  cleanupIssues?: readonly string[];
+}
+
 export function report(
   results: Results,
   title: (entry: PlannedItem) => string,
   backups: readonly string[],
-  skips: readonly string[],
+  { skips, compatibility, actions, issues, cleanupIssues = [] }: ReportNotes,
   expanded = false,
 ) {
   const lines: string[] = [];
@@ -17,6 +25,35 @@ export function report(
     blocked: t('Zablokowano', 'Blocked'),
     interrupted: t('Przerwano', 'Interrupted'),
   };
+  const pending = [...results].filter(([, r]) => !complete(r));
+  if (!expanded) {
+    const causes = pending.filter(([, r]) => r.status !== 'blocked');
+    for (const [entry, result] of causes.length ? causes : pending)
+      lines.push(`${title(entry)} — ${result.reason ?? labels[result.status]}`);
+    if (causes.length && causes.length < pending.length)
+      lines.push(
+        t('Zablokowane zależności', 'Blocked dependents') +
+          ' · ' +
+          [
+            ...new Set(
+              pending.filter(([, r]) => r.status === 'blocked').map(([entry]) => title(entry)),
+            ),
+          ].join(', '),
+      );
+  }
+  lines.push(...issues);
+  if (cleanupIssues.length) {
+    if (expanded) lines.push(...cleanupIssues);
+    else
+      lines.push(
+        `${t('Nie udało się usunąć kopii', 'Backup cleanup failed')} · ${cleanupIssues.length}`,
+      );
+  }
+  if (pending.length || issues.length || cleanupIssues.length)
+    lines.push(
+      t('Usuń przyczynę i ponów nieudane operacje.', 'Fix the cause and retry failed operations.'),
+    );
+  lines.push(...actions);
   for (const scope of ['project', 'global'] as const) {
     const entries = [...results].filter(([entry]) => entry.target.scope === scope);
     if (!entries.length) continue;
@@ -28,22 +65,25 @@ export function report(
       .filter(Boolean);
     lines.push(
       (scope === 'project' ? t('Projekt', 'Project') : t('Globalnie', 'Global')) +
-        '   ' +
+        ` (${entries.length})   ` +
         counts.join('   '),
     );
-    for (const [entry, result] of entries) {
-      if (!expanded && complete(result)) continue;
-      lines.push(
-        `  ${labels[result.status]} · ${title(entry)}${result.reason ? ` — ${result.reason}` : ''}`,
-      );
-      if (expanded) lines.push(...result.details.map((s) => `    ${s}`));
-    }
+    if (expanded)
+      for (const [entry, result] of entries) {
+        lines.push(
+          `  ${labels[result.status]} · ${title(entry)}${result.reason ? ` — ${result.reason}` : ''}`,
+          ...result.details.map((s) => `    ${s}`),
+        );
+      }
   }
-  lines.push(...skips);
-  if (backups.length)
-    lines.push(
-      `${t('Zachowane kopie', 'Retained backups')} · ${backups.length}`,
-      ...backups.map((path) => `  ${path}`),
-    );
+  for (const [heading, rows] of [
+    [t('Pominięto', 'Skipped'), skips],
+    [t('Ograniczenia agentów', 'Agent compatibility'), compatibility],
+    [t('Zachowane kopie', 'Retained backups'), backups],
+  ] as const) {
+    if (!rows.length) continue;
+    lines.push(`${heading} · ${rows.length}`);
+    if (expanded) lines.push(...rows.map((row) => `  ${row}`));
+  }
   return lines.join('\n');
 }

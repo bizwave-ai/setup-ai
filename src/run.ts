@@ -13,12 +13,14 @@ import {
 import { ALL_AGENTS, CATEGORIES } from './catalog/catalog.ts';
 import type { Agent, CategoryId, FilesItem, Item, Scope } from './catalog/types.ts';
 import { updateClaudeMd } from './claude-md.ts';
+import { collegiumActions, configureCollegium } from './collegium.ts';
 import {
   withAnswers,
   withModelSettings,
   withPersonalSection,
   withProjectAnswers,
 } from './configure-answers.ts';
+import { credentialChoices } from './credentials.ts';
 import {
   detectMachine,
   EMBEDDING_MODELS,
@@ -28,7 +30,13 @@ import {
   recommendModel,
   setModelCommand,
 } from './embedding.ts';
-import { cleanDiagnostic, complete, execute, type Results } from './execution.ts';
+import {
+  cleanDiagnostic,
+  complete,
+  credentialExclusions,
+  execute,
+  type Results,
+} from './execution.ts';
 import { removeInstallBackups, writeFileAtomic } from './fs.ts';
 import { checkAgentBrowser } from './installers/agent-browser.ts';
 import { installItem, planItem } from './installers/index.ts';
@@ -38,8 +46,8 @@ import type { Interviewer } from './interview.ts';
 import type { EffortLevel, MainModel, ModelAlias } from './models.ts';
 import { assertProjectWrites } from './project-boundary.ts';
 import { PROJECT_IMPORT_SECTION, sharedProjectLayout } from './project-instructions.ts';
-import { report } from './report.ts';
-import { requirements, uncheckedReaders } from './requirements.ts';
+import { type ReportNotes, report } from './report.ts';
+import { installationBlockers, requirements, uncheckedReaders } from './requirements.ts';
 import {
   consumersOf,
   PERSONAL_SECTION,
@@ -65,6 +73,8 @@ export interface ModelFlags {
 }
 
 export interface RunOptions extends PlacementOptions {
+  collegiumCodex?: 'on' | 'off';
+  collegiumOmp?: 'on' | 'off';
   interactive: boolean;
   dryRun: boolean;
   only?: readonly CategoryId[];
@@ -446,6 +456,15 @@ function previewChanges(
   return [...preview, ...notes].join('\n');
 }
 
+function affectedBySkip(planned: readonly PlannedItem[], entry: PlannedItem) {
+  const affected = [...credentialExclusions(planned, new Set([entry]), new Set())]
+    .filter((p) => p !== entry)
+    .map((p) => itemLabel(p.item));
+  return affected.length
+    ? t('Pominięcie serwera pominie też ', 'Skipping this server also skips ') + affected.join(', ')
+    : '';
+}
+
 async function configure(options: RunOptions): Promise<PlannedItem[]> {
   p.intro('setup-ai');
   const draft = createAnswerDraft();
@@ -520,8 +539,43 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
     }
     if (!options.dryRun || existsSync(options.projectDir))
       preflightWrites(planned, options.projectDir, platform);
-    const notices = await requirements(planned, env);
-    notices.push(...(await uncheckedReaders(planned, env)).values());
+    if (options.interactive) p.stage(() => t('Wymagania', 'Requirements'), 4);
+    const gaps = await uncheckedReaders(planned, env);
+    const credentials = await credentialChoices(planned, {
+      interactive: options.interactive,
+      dryRun: options.dryRun,
+      env,
+      coverage: (entry) =>
+        [affectedBySkip(planned, entry), ...new Set(gaps.values())].filter(Boolean).join('\n'),
+    });
+    if (credentials.action === 'back') {
+      previous = placement.selection;
+      continue;
+    }
+    if (credentials.action === 'cancel') {
+      p.cancel(t('Nic nie zainstalowano.', 'Nothing was installed.'));
+      return [];
+    }
+    const excluded = credentialExclusions(planned, credentials.skipped, credentials.deferred);
+    if (options.interactive) for (const entry of gaps.keys()) excluded.add(entry);
+    for (const entry of excluded)
+      skips.push(
+        `${t('Pominięto ', 'Skipped ') + itemLabel(entry.item)} · ${targetLabel(entry.target)}`,
+      );
+    planned = planned.filter((entry) => !excluded.has(entry));
+    const notices = [
+      ...credentials.notes,
+      ...new Set(gaps.values()),
+      ...(await requirements(planned, env, credentials.references)),
+    ];
+    if (!planned.length) {
+      const title = t('Pominięto wszystko', 'All items skipped');
+      const reasons = [...skips, ...notices].join('\n');
+      if (options.interactive) await p.details(reasons, title);
+      else p.note(reasons, title);
+      p.outro(t('Nic nie zainstalowano.', 'Nothing was installed.'));
+      return [];
+    }
     if (usesLegacyTestWriting(options))
       notices.push(
         t(
@@ -544,11 +598,13 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
     }
     if (notices.length) {
       const title = t('Wymagania', 'Requirements');
-      if (options.interactive) p.stage(title, 4);
       if (options.interactive) await p.details(notices.join('\n'), title);
       else p.note(notices.join('\n'), title);
     }
     if (options.interactive) p.stage(() => t('Konfiguracja', 'Configuration'), 5);
+    notices.push(
+      ...(await configureCollegium(planned, env, options.interactive && !options.dryRun, options)),
+    );
     const files = options.answersDir && answerFiles(options.answersDir);
     const personalSelected = planned.some(({ item }) => item.id === PERSONAL_SECTION);
     if (files) {
@@ -586,8 +642,8 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
     }
     await attachEmbedding(planned, options, machine);
     if (options.interactive) p.stage(() => t('Przegląd zmian', 'Review changes'), 6);
-    skips.push(...agentSkips(planned, placement.agents));
-    for (const skip of skips) p.log.info(skip);
+    const compatibility = agentSkips(planned, placement.agents);
+    for (const skip of [...skips, ...compatibility]) p.log.info(skip);
     const summary = () =>
       previewChanges(
         planned,
@@ -596,7 +652,7 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
         platform,
         draft,
         files ? files.personal : undefined,
-        [...skips, ...notices],
+        [...skips, ...compatibility, ...notices],
         importPath,
       );
     if (options.dryRun) {
@@ -629,7 +685,21 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
     }
     const backups = new Set<string>();
     options.signal?.throwIfAborted();
-    await installPlan(planned, options, platform, backups, skips, draft, importPath);
+    await installPlan(
+      planned,
+      options,
+      platform,
+      backups,
+      {
+        skips,
+        compatibility,
+        issues: [],
+        actions: [...credentials.reminders, ...credentials.notes],
+      },
+      draft,
+      credentials.references,
+      importPath,
+    );
     return planned;
   }
 }
@@ -639,8 +709,9 @@ async function installPlan(
   options: RunOptions,
   platform: NodeJS.Platform,
   backups: Set<string>,
-  skips: string[],
+  reportNotes: ReportNotes,
   draft: AnswerDraft,
+  references: ReadonlyMap<PlannedItem, ReadonlyMap<string, string>>,
   importPath?: string,
 ) {
   const abort = new AbortController();
@@ -667,7 +738,7 @@ async function installPlan(
         p.log.error(message);
       }
       await execute(planned, results, {
-        blockers: await uncheckedReaders(planned, options.env ?? process.env),
+        blockers: await installationBlockers(planned, options.env ?? process.env, results),
         signal,
         log: (line) => p.log.message(line),
         start(entry) {
@@ -682,7 +753,8 @@ async function installPlan(
           last = item;
         },
         failed: (entry, reason) => p.log.error(`${title(entry)}: ${reason}`),
-        async run({ item, target }, successfulPlugins, log) {
+        async run(entry, successfulPlugins, log) {
+          const { item, target } = entry;
           const copies = commands.find((c) => c.item === item)?.commandCopies;
           if (copies && !commandsDone.has(item)) {
             await installBundledCommands(copies, backups);
@@ -695,17 +767,16 @@ async function installPlan(
           await installItem(
             item,
             target,
-            { log, interactive: false, signal, backups, successfulPlugins },
+            {
+              log,
+              interactive: false,
+              signal,
+              backups,
+              successfulPlugins,
+              oppReferences: references.get(entry),
+            },
             platform,
           );
-          if (item.id === 'collegium')
-            log(
-              t(
-                'W Claude Code otwórz /plugin configure collegium.',
-                'In Claude Code open /plugin configure collegium.',
-              ),
-              'info',
-            );
         },
       });
     } finally {
@@ -719,7 +790,7 @@ async function installPlan(
           'Interrupted; files already written are complete, the rest was skipped.',
         ) +
           '\n' +
-          report(results, title, retained, skips),
+          report(results, title, retained, reportNotes, true),
       );
       if (options.interactive) {
         process.exitCode = 130;
@@ -732,7 +803,7 @@ async function installPlan(
       title,
       backups,
       answerFailures,
-      skips,
+      reportNotes,
     );
     const retry = await showReport({
       results,
@@ -744,13 +815,36 @@ async function installPlan(
       signal,
     });
     if (retry && !signal.aborted) {
-      const notes = await requirements(
-        [...results].filter(([, result]) => !complete(result)).map(([entry]) => entry),
-        options.env ?? process.env,
-      );
-      for (const [entry, result] of results) if (!complete(result)) results.delete(entry);
-      if (notes.length) await p.details(notes.join('\n'), t('Wymagania', 'Requirements'));
-      continue;
+      const pending = [...results]
+        .filter(([, result]) => !complete(result))
+        .map(([entry]) => entry);
+      const env = options.env ?? process.env;
+      p.stage(() => t('Wymagania', 'Requirements'), 4);
+      const decision = await credentialChoices(pending, {
+        interactive: true,
+        dryRun: false,
+        env,
+        retry: true,
+        coverage: (entry) => affectedBySkip(planned, entry),
+      });
+      if (decision.action === 'continue') {
+        references = decision.references;
+        const excluded = credentialExclusions(planned, decision.skipped, decision.deferred);
+        planned = planned.filter((entry) => !excluded.has(entry));
+        reportNotes = {
+          ...reportNotes,
+          skips: [...reportNotes.skips, ...[...excluded].map(title)],
+          actions: [...new Set([...reportNotes.actions, ...decision.reminders, ...decision.notes])],
+        };
+        const notes = await requirements(
+          pending.filter((entry) => !excluded.has(entry)),
+          env,
+          references,
+        );
+        for (const entry of pending) results.delete(entry);
+        if (notes.length) await p.details(notes.join('\n'), t('Wymagania', 'Requirements'));
+        continue;
+      }
     }
     if (errors) {
       process.exitCode = 1;
@@ -776,7 +870,7 @@ async function summarizeAttempt(
   title: ResultTitle,
   backups: Set<string>,
   answerFailures: readonly string[],
-  skips: readonly string[],
+  reportNotes: ReportNotes,
 ) {
   const failed = [...results].filter(([, r]) => !complete(r)).map(([entry]) => title(entry));
   failed.push(...answerFailures);
@@ -794,7 +888,17 @@ async function summarizeAttempt(
       ' — ' +
       cleanDiagnostic(messageOf(error)),
   );
-  const notes = [...answerFailures, ...cleanupIssues, ...skips];
+  const notes: ReportNotes = {
+    ...reportNotes,
+    issues: answerFailures,
+    cleanupIssues,
+    actions: [
+      ...reportNotes.actions,
+      ...collegiumActions(
+        [...results].filter(([, result]) => complete(result)).map(([entry]) => entry),
+      ),
+    ],
+  };
   const errors = failed.length > 0 || leftovers.length > 0;
   return { failed, retained, notes, errors };
 }
@@ -803,7 +907,7 @@ interface ReportOptions {
   results: Results;
   title: ResultTitle;
   retained: readonly string[];
-  notes: readonly string[];
+  notes: ReportNotes;
   errors: boolean;
   interactive: boolean;
   signal: AbortSignal;
@@ -822,7 +926,7 @@ async function showReport({
   if (interactive) p.stage(heading, 8);
   let retry = false;
   do {
-    if (!interactive) p.note(report(results, title, retained, notes), heading());
+    if (!interactive) p.note(report(results, title, retained, notes, true), heading());
     if (!interactive) break;
     const action = await p.select({
       message: heading,

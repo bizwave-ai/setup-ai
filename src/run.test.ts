@@ -683,6 +683,67 @@ describe('run with backups', () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  it('fails unattended global registration without writing the rule or disabling WebFetch', async () => {
+    vi.stubEnv('FIRECRAWL_API_KEY', undefined);
+    try {
+      await install({
+        agents: ['claude'],
+        globalItems: ['firecrawl', 'claude-no-web-fetch'],
+        projectItems: [],
+      });
+      expect(process.exitCode).toBe(1);
+      expect(existsSync(join(root, 'home', '.claude'))).toBe(false);
+      const report = vi.mocked(p.note).mock.lastCall?.[0];
+      expect(report).toContain('FIRECRAWL_API_KEY');
+      expect(report).toContain('Blocked · 2');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('defers a project key without changing the existing WebFetch fallback', async () => {
+    vi.stubEnv('FIRECRAWL_API_KEY', undefined);
+    try {
+      const file = join(claude, 'settings.json');
+      const original = '{"env":{"CLAUDE_CODE_DISABLE_WEB_FETCH":"0"}}';
+      await writeFile(file, original);
+      const planned = await install({
+        agents: ['claude', 'codex', 'omp'],
+        globalItems: [],
+        projectItems: ['firecrawl', 'claude-no-web-fetch'],
+      });
+      expect(planned.filter((e) => e.item.id === 'firecrawl')).toHaveLength(3);
+      expect(planned.some((e) => e.item.id === 'claude-no-web-fetch')).toBe(false);
+      expect(await readFile(file, 'utf8')).toBe(original);
+      expect(vi.mocked(p.note).mock.lastCall?.[0]).toContain(
+        'Set FIRECRAWL_API_KEY before launching',
+      );
+      expect(await readFile(join(root, 'project', '.mcp.json'), 'utf8')).toContain(
+        'FIRECRAWL_API_KEY',
+      );
+      expect(process.exitCode).not.toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('removes changes from review when an unselected profile shares the search rule without coverage', async () => {
+    const home = join(root, 'home');
+    const work = join(home, '.ccs/instances/work');
+    await mkdir(work, { recursive: true });
+    await mkdir(join(home, '.claude'));
+    const shared = join(home, '.claude/CLAUDE.md');
+    await writeFile(shared, '');
+    await symlink(shared, join(work, 'CLAUDE.md'));
+    answerWizard(['claude'], [], ['firecrawl', 'claude-no-web-fetch']);
+    const planned = await install({ interactive: true, dryRun: true, instances: ['default'] });
+    expect(planned.map((e) => e.item.id)).toEqual(['firecrawl']);
+    const review = vi.mocked(p.details).mock.lastCall?.[0];
+    const text = typeof review === 'function' ? review() : review;
+    expect(text).toContain('work');
+    expect(text).not.toContain('WebFetch will be disabled');
+  });
+
   it('lets the user return to the catalog and cancel without writing the draft', async () => {
     answerWizard(['claude'], [], ['language']);
     answerWizard(['claude'], [], ['language']);
