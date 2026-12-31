@@ -31,7 +31,12 @@ import {
 } from './interview.ts';
 import { languageSection, parseLanguageAnswers } from './languages.ts';
 import { type ModelAnswers, modelSettings, modelsInUse, parseModelAnswers } from './models.ts';
-import { onePasswordSection, opFunctionsItem, parseOnePasswordAnswers } from './one-password.ts';
+import {
+  type OnePasswordAnswers,
+  onePasswordSection,
+  opFunctionsItem,
+  parseOnePasswordAnswers,
+} from './one-password.ts';
 import type { ModelFlags, RunOptions } from './run.ts';
 import { PERSONAL_SECTION, type PlannedItem } from './selection.ts';
 import { mergeSettings } from './settings.ts';
@@ -96,106 +101,128 @@ const interviewStatusMessage = (state: ClaudeInterviewStatus) =>
           )
         : '';
 
+type SectionKind = 'personal' | 'evals';
+
+/** What the user wrote so far, kept when an interview fails and starts again. */
+interface SectionNotes {
+  draft: string;
+  answers: string[];
+}
+
 async function claudeSection(
   options: RunOptions,
   env: NodeJS.ProcessEnv,
-  kind: 'personal' | 'evals',
+  kind: SectionKind,
   initial = '',
 ): Promise<EvalInterviewChoice> {
-  const personal = kind === 'personal';
-  const prompt = personal ? 'setup-ai/interview.md' : 'setup-ai/evals-interview.md';
-  const signal = options.signal;
-  let progress: string[] = [];
-  let draft = initial;
+  const { signal } = options;
+  const notes: SectionNotes = { draft: initial, answers: [] };
   let failed = false;
 
   for (;;) {
     signal?.throwIfAborted();
     const status = options.interviewer ? 'ready' : await claudeInterviewStatus(env, signal);
-    const available = status === 'ready' || status === 'unknown';
     const reason = interviewStatusMessage(status);
     if (reason) p.note(reason, t('Dostęp do Claude', 'Claude access'));
-    const choice = answered(
-      await p.select<'interview' | 'retry' | 'edit' | 'default' | 'skip'>({
-        message: () =>
-          personal
-            ? t('Sekcja osobista', 'Personal instructions')
-            : t('Zasady Evals dla Claude', 'Claude Evals rules'),
-        options: [
-          ...(available
-            ? [
-                {
-                  value: 'interview' as const,
-                  label: () =>
-                    failed
-                      ? t('Ponów wywiad', 'Retry interview')
-                      : t('Wywiad z Claude', 'Interview with Claude'),
-                  hint: () =>
-                    t(
-                      'Odpowiedzi zostaną wysłane do Claude. Pomijaj sekrety.',
-                      'Answers are sent to Claude. Leave out secrets.',
-                    ),
-                },
-              ]
-            : [{ value: 'retry' as const, label: () => t('Sprawdź ponownie', 'Check again') }]),
-          {
-            value: 'edit',
-            label: () => t('Wpisz instrukcje samodzielnie', 'Enter instructions manually'),
-          },
-          ...(personal
-            ? []
-            : [{ value: 'default' as const, label: () => t('Użyj domyślnych', 'Use defaults') }]),
-          { value: 'skip', label: () => t('Pomiń sekcję', 'Skip this section') },
-        ],
-        initialValue: 'edit',
-        escapeValue: 'skip',
-      }),
-    );
+
+    const canInterview = status === 'ready' || status === 'unknown';
+    const choice = await chooseSectionSource(kind, canInterview, failed);
     if (choice === 'retry') continue;
     if (choice === 'edit') {
-      return {
-        action: 'edit',
-        draft: [draft, ...progress.map((answer) => `- ${answer}`)].filter(Boolean).join('\n'),
-      };
+      const answers = notes.answers.map((answer) => `- ${answer}`);
+      return { action: 'edit', draft: [notes.draft, ...answers].filter(Boolean).join('\n') };
     }
     if (choice === 'skip' || choice === 'default') return { action: choice };
 
-    try {
-      const claude = options.interviewer ?? claudeInterviewer(env, prompt, { signal });
-      const answersSoFar = [draft, ...progress].filter(Boolean).join('\n');
-      const section = await interview(
-        (message, sessionId) =>
-          claude(
-            sessionId === undefined && answersSoFar
-              ? `${message}\n\nThe user has already drafted these instructions or answers:\n${answersSoFar}`
-              : message,
-            sessionId,
-          ),
+    const result = await runSectionInterview(options, env, kind, notes);
+    if (result) return result;
+    failed = true;
+  }
+}
+
+async function chooseSectionSource(kind: SectionKind, canInterview: boolean, failed: boolean) {
+  const personal = kind === 'personal';
+  return answered(
+    await p.select<'interview' | 'retry' | 'edit' | 'default' | 'skip'>({
+      message: () =>
+        personal
+          ? t('Sekcja osobista', 'Personal instructions')
+          : t('Zasady Evals dla Claude', 'Claude Evals rules'),
+      options: [
+        ...(canInterview
+          ? [
+              {
+                value: 'interview' as const,
+                label: () =>
+                  failed
+                    ? t('Ponów wywiad', 'Retry interview')
+                    : t('Wywiad z Claude', 'Interview with Claude'),
+                hint: () =>
+                  t(
+                    'Odpowiedzi zostaną wysłane do Claude. Pomijaj sekrety.',
+                    'Answers are sent to Claude. Leave out secrets.',
+                  ),
+              },
+            ]
+          : [{ value: 'retry' as const, label: () => t('Sprawdź ponownie', 'Check again') }]),
         {
-          ...interviewUi,
-          async ask(question, hint) {
-            const answer = await interviewUi.ask(question, hint);
-            if (answer.trim()) progress.push(answer.trim());
-            return answer;
-          },
-          async review(text) {
-            draft = text;
-            progress = [];
-            return interviewUi.review(text);
-          },
+          value: 'edit',
+          label: () => t('Wpisz instrukcje samodzielnie', 'Enter instructions manually'),
         },
-      );
-      return section ? { action: 'accept', body: section.trim() } : { action: 'skip' };
-    } catch (error) {
-      signal?.throwIfAborted();
-      failed = true;
-      p.log.warn(
-        error instanceof Error && error.name === 'TimeoutError'
-          ? t('Wywiad przekroczył limit czasu.', 'The interview timed out.')
-          : t('Wywiad nie powiódł się.', 'The interview failed.'),
-      );
-      p.note(messageOf(error), t('Szczegóły wywiadu', 'Interview details'));
-    }
+        ...(personal
+          ? []
+          : [{ value: 'default' as const, label: () => t('Użyj domyślnych', 'Use defaults') }]),
+        { value: 'skip', label: () => t('Pomiń sekcję', 'Skip this section') },
+      ],
+      initialValue: 'edit',
+      escapeValue: 'skip',
+    }),
+  );
+}
+
+/** Returns undefined when the interview failed; the notes then hold what the user had answered. */
+async function runSectionInterview(
+  { interviewer, signal }: RunOptions,
+  env: NodeJS.ProcessEnv,
+  kind: SectionKind,
+  notes: SectionNotes,
+): Promise<EvalInterviewChoice | undefined> {
+  const prompt = kind === 'personal' ? 'setup-ai/interview.md' : 'setup-ai/evals-interview.md';
+  try {
+    const claude = interviewer ?? claudeInterviewer(env, prompt, { signal });
+    const answersSoFar = [notes.draft, ...notes.answers].filter(Boolean).join('\n');
+    const section = await interview(
+      (message, sessionId) =>
+        claude(
+          sessionId === undefined && answersSoFar
+            ? `${message}\n\nThe user has already drafted these instructions or answers:\n${answersSoFar}`
+            : message,
+          sessionId,
+        ),
+      {
+        ...interviewUi,
+        async ask(question, hint) {
+          const answer = await interviewUi.ask(question, hint);
+          if (answer.trim()) notes.answers.push(answer.trim());
+          return answer;
+        },
+        async review(text) {
+          notes.draft = text;
+          notes.answers = [];
+          return interviewUi.review(text);
+        },
+      },
+    );
+    return section ? { action: 'accept', body: section.trim() } : { action: 'skip' };
+  } catch (error) {
+    signal?.throwIfAborted();
+    p.log.warn(
+      error instanceof Error && error.name === 'TimeoutError'
+        ? t('Wywiad przekroczył limit czasu.', 'The interview timed out.')
+        : t('Wywiad nie powiódł się.', 'The interview failed.'),
+    );
+    p.note(messageOf(error), t('Szczegóły wywiadu', 'Interview details'));
+    return undefined;
   }
 }
 
@@ -342,58 +369,79 @@ export async function withAnswers(
   };
   if (fragments.evals) planned = await withGlobalEvals(planned, options, files.evals, draft);
 
+  const language = fragments.language && (await globalLanguageSection(options, files, draft));
+  const onePassword =
+    fragments.onePassword &&
+    (await globalOnePasswordSection(options, files, draft, fragments.onePassword));
   const sections: SectionAnswer[] = [];
-  if (fragments.language) {
-    const path = files.language;
-    if (globalAnswerWanted(options, 'language', path) && draft.global.language === undefined) {
-      draft.global.language = (await askLanguages()) ?? null;
-    }
-    const language = draft.global.language;
-    if (language) stageJson(draft, path, language);
-    const answers =
-      language ||
-      (existsSync(path) ? parseLanguageAnswers(await readFile(path, 'utf8'), path) : undefined);
-    if (answers) sections.push({ id: 'language', text: languageSection(answers) });
-  }
+  if (language) sections.push(language);
+  if (!onePassword) return withSections(planned, sections, 'global');
 
-  const extra: PlannedItem[] = [];
-  if (fragments.onePassword) {
-    const path = files['1password'];
-    if (globalAnswerWanted(options, '1password', path) && draft.global.onePassword === undefined) {
-      draft.global.onePassword = (await askOnePassword()) ?? null;
-    }
-    const onePassword = draft.global.onePassword;
-    if (onePassword) stageJson(draft, path, onePassword);
-    const answers =
-      onePassword ||
-      (existsSync(path) ? parseOnePasswordAnswers(await readFile(path, 'utf8'), path) : undefined);
-    if (answers) {
-      const base = await readFile(new URL(fragments.onePassword, PAYLOAD_DIR), 'utf8');
-      sections.push({ id: '1password', text: onePasswordSection(base, answers) });
-      const functions = opFunctionsItem(answers, env, platform);
-      const strictProject = planned.some(({ target }) => target.strictProject);
-      if (functions && configs[0] && !strictProject) {
-        extra.push({
-          item: functions,
-          target: globalTarget(configs[0], options.projectDir),
-          forced: false,
-        });
-      } else if (answers.serviceAccounts.length > 0) {
-        p.log.warn(
-          strictProject
-            ? t(
-                'Tryb projektowy pomija zmiany w powłoce.',
-                'Project-only setup skips shell changes.',
-              )
-            : t(
-                'Automatyczna konfiguracja kont serwisowych wymaga zsh lub bash.',
-                'Automatic service-account setup requires zsh or bash.',
-              ),
-        );
-      }
-    }
-  }
-  return [...withSections(planned, sections, 'global'), ...extra];
+  sections.push(onePassword.section);
+  const functions = opFunctionsEntry(planned, options, onePassword.answers, configs, env, platform);
+  return [...withSections(planned, sections, 'global'), ...(functions ? [functions] : [])];
+}
+
+async function globalLanguageSection(
+  options: RunOptions,
+  { language: path }: AnswerFiles,
+  draft: AnswerDraft,
+): Promise<SectionAnswer | undefined> {
+  if (globalAnswerWanted(options, 'language', path) && draft.global.language === undefined)
+    draft.global.language = (await askLanguages()) ?? null;
+  const { language } = draft.global;
+  if (language) stageJson(draft, path, language);
+
+  const answers =
+    language ||
+    (existsSync(path) ? parseLanguageAnswers(await readFile(path, 'utf8'), path) : undefined);
+  return answers && { id: 'language', text: languageSection(answers) };
+}
+
+async function globalOnePasswordSection(
+  options: RunOptions,
+  files: AnswerFiles,
+  draft: AnswerDraft,
+  fragment: string,
+) {
+  const path = files['1password'];
+  if (globalAnswerWanted(options, '1password', path) && draft.global.onePassword === undefined)
+    draft.global.onePassword = (await askOnePassword()) ?? null;
+  const { onePassword } = draft.global;
+  if (onePassword) stageJson(draft, path, onePassword);
+
+  const answers =
+    onePassword ||
+    (existsSync(path) ? parseOnePasswordAnswers(await readFile(path, 'utf8'), path) : undefined);
+  if (!answers) return undefined;
+  const base = await readFile(new URL(fragment, PAYLOAD_DIR), 'utf8');
+  return { answers, section: { id: '1password', text: onePasswordSection(base, answers) } };
+}
+
+/** The shell functions for the service accounts, or a warning when this run cannot install them. */
+function opFunctionsEntry(
+  planned: readonly PlannedItem[],
+  options: RunOptions,
+  answers: OnePasswordAnswers,
+  [config]: readonly ConfigDir[],
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): PlannedItem | undefined {
+  const item = opFunctionsItem(answers, env, platform);
+  const strictProject = planned.some(({ target }) => target.strictProject);
+  if (item && config && !strictProject)
+    return { item, target: globalTarget(config, options.projectDir), forced: false };
+
+  if (answers.serviceAccounts.length > 0)
+    p.log.warn(
+      strictProject
+        ? t('Tryb projektowy pomija zmiany w powłoce.', 'Project-only setup skips shell changes.')
+        : t(
+            'Automatyczna konfiguracja kont serwisowych wymaga zsh lub bash.',
+            'Automatic service-account setup requires zsh or bash.',
+          ),
+    );
+  return undefined;
 }
 
 export async function withProjectAnswers(
@@ -401,7 +449,6 @@ export async function withProjectAnswers(
   draft: AnswerDraft,
   interactive = true,
 ): Promise<PlannedItem[]> {
-  const projectSections: SectionAnswer[] = [];
   const language = plannedFragment(planned, 'language', 'project');
   const op = plannedFragment(planned, '1password', 'project');
   const evals = plannedFragment(planned, 'evals', 'project');
@@ -415,57 +462,88 @@ export async function withProjectAnswers(
   const doc = planned.find(({ target }) => target.scope === 'project' && target.projectDocument)
     ?.target.projectDocument?.path;
   const document = doc ? ((await readIfExists(doc))?.toString('utf8') ?? '') : '';
-  const keepSaved = (id: string) => {
-    const text = savedSection(document, id);
-    if (text) projectSections.push({ id, text });
-  };
-  if (language) {
-    if (interactive && draft.project.language === undefined)
-      draft.project.language = (await askLanguages()) ?? null;
-    if (draft.project.language) {
-      projectSections.push({ id: 'language', text: languageSection(draft.project.language) });
-    } else keepSaved('language');
+  const sections = [
+    language && (await projectLanguageSection(document, draft, interactive)),
+    op && (await projectOnePasswordSection(op, document, draft, interactive)),
+    evals && (await projectEvalsSection(evals, planned, document, draft, interactive)),
+  ].filter((section) => typeof section === 'object');
+  const { onePassword } = draft.project;
+  const configured = op && onePassword ? withOpCommands(planned, op, onePassword) : planned;
+  return withSections(configured, sections, 'project');
+}
+
+function keptSection(document: string, id: string): SectionAnswer | undefined {
+  const text = savedSection(document, id);
+  return text ? { id, text } : undefined;
+}
+
+async function projectLanguageSection(
+  document: string,
+  draft: AnswerDraft,
+  interactive: boolean,
+): Promise<SectionAnswer | undefined> {
+  if (interactive && draft.project.language === undefined)
+    draft.project.language = (await askLanguages()) ?? null;
+  const answers = draft.project.language;
+  return answers
+    ? { id: 'language', text: languageSection(answers) }
+    : keptSection(document, 'language');
+}
+
+async function projectOnePasswordSection(
+  fragment: string,
+  document: string,
+  draft: AnswerDraft,
+  interactive: boolean,
+): Promise<SectionAnswer | undefined> {
+  if (interactive && draft.project.onePassword === undefined)
+    draft.project.onePassword = (await askOnePassword(true)) ?? null;
+  const answers = draft.project.onePassword;
+  if (!answers) return keptSection(document, '1password');
+  const base = await readFile(new URL(fragment, PAYLOAD_DIR), 'utf8');
+  return { id: '1password', text: onePasswordSection(base, answers) };
+}
+
+function withOpCommands(
+  planned: readonly PlannedItem[],
+  fragment: string,
+  { serviceAccounts }: OnePasswordAnswers,
+): PlannedItem[] {
+  const names = serviceAccounts.map(({ name }) => name);
+  return planned.map((entry) =>
+    entry.target.scope === 'project' &&
+    entry.item.kind === 'files' &&
+    entry.item.claudeMd?.includes(fragment)
+      ? { ...entry, item: { ...entry.item, projectOpCommands: names } }
+      : entry,
+  );
+}
+
+async function projectEvalsSection(
+  fragment: string,
+  planned: readonly PlannedItem[],
+  document: string,
+  draft: AnswerDraft,
+  interactive: boolean,
+): Promise<SectionAnswer | undefined> {
+  const target = planned.find(
+    ({ item, target }) =>
+      target.scope === 'project' && item.kind === 'files' && item.claudeMd?.includes(fragment),
+  )?.target;
+  const agents = target?.projectDocument?.agents ?? [];
+  const cached = draft.project.evals;
+  const previous = projectEvalAnswers(document);
+  if (interactive && agents.some((agent) => !(agent in cached))) {
+    const result = await askEvals(agents, 'project', { initial: { ...previous, ...cached } });
+    for (const agent of agents) cached[agent] = agent in result ? result[agent] : '';
   }
-  if (op) {
-    if (interactive && draft.project.onePassword === undefined)
-      draft.project.onePassword = (await askOnePassword(true)) ?? null;
-    const answers = draft.project.onePassword;
-    if (answers) {
-      const names = answers.serviceAccounts.map(({ name }) => name);
-      planned = planned.map((entry) =>
-        entry.target.scope === 'project' &&
-        entry.item.kind === 'files' &&
-        entry.item.claudeMd?.includes(op)
-          ? { ...entry, item: { ...entry.item, projectOpCommands: names } }
-          : entry,
-      );
-      projectSections.push({
-        id: '1password',
-        text: onePasswordSection(await readFile(new URL(op, PAYLOAD_DIR), 'utf8'), answers),
-      });
-    } else keepSaved('1password');
-  }
-  if (evals) {
-    const target = planned.find(
-      ({ item, target }) =>
-        target.scope === 'project' && item.kind === 'files' && item.claudeMd?.includes(evals),
-    )?.target;
-    const agents = target?.projectDocument?.agents ?? [];
-    const cached = draft.project.evals;
-    const previous = projectEvalAnswers(document);
-    if (interactive && agents.some((agent) => !(agent in cached))) {
-      const result = await askEvals(agents, 'project', { initial: { ...previous, ...cached } });
-      for (const agent of agents) cached[agent] = agent in result ? result[agent] : '';
-    }
-    const kept = Object.keys(previous) as Agent[];
-    if (agents.length && (interactive || kept.length)) {
-      const audience = [...new Set([...kept, ...agents])];
-      const answers = { ...previous };
-      for (const agent of agents) if (agent in cached) answers[agent] = cached[agent];
-      projectSections.push({ id: 'evals', text: await evalSection(audience, answers) });
-    }
-  }
-  return withSections(planned, projectSections, 'project');
+
+  const kept = Object.keys(previous) as Agent[];
+  if (!agents.length || !(interactive || kept.length)) return undefined;
+  const audience = [...new Set([...kept, ...agents])];
+  const answers = { ...previous };
+  for (const agent of agents) if (agent in cached) answers[agent] = cached[agent];
+  return { id: 'evals', text: await evalSection(audience, answers) };
 }
 
 interface SectionAnswer {

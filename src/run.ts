@@ -42,7 +42,7 @@ import { removeInstallBackups, writeFileAtomic } from './fs.ts';
 import { checkAgentBrowser } from './installers/agent-browser.ts';
 import { installItem, planItem } from './installers/index.ts';
 import { logWrite } from './installers/messages.ts';
-import { type Change, describeChange } from './installers/types.ts';
+import { type Change, describeChange, type Log } from './installers/types.ts';
 import type { Interviewer } from './interview.ts';
 import type { EffortLevel, MainModel, ModelAlias } from './models.ts';
 import { assertProjectWrites } from './project-boundary.ts';
@@ -422,86 +422,32 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
 async function configure(options: RunOptions): Promise<PlannedItem[]> {
   p.intro('setup-ai');
   const draft = createAnswerDraft();
-  let previous: Selection | undefined;
-
   const env = options.env ?? process.env;
   const machine = options.machine ?? detectMachine();
   const platform = machine.platform;
+  let previous: Selection | undefined;
+
   while (true) {
     draft.writes.clear();
     const placement = await choosePlacement(options, env, machine, previous);
-    const skips: string[] = [];
-    for (const { id, requires } of placement.skippedDependencies()) {
-      skips.push(
-        t(`Pominięto ${id}. Wymaga ${requires.id}.`, `Skipped ${id}. Requires ${requires.id}.`),
-      );
-    }
+    const skips = placementSkips(placement, platform);
     let planned = placement.resolve();
-    for (const item of placement.skippedPlatform()) {
-      skips.push(
-        t(
-          `Pominięto na ${platform} — ${itemLabel(item)}`,
-          `Skipped on ${platform}: ${itemLabel(item)} (${item.platforms?.join(', ')} only)`,
-        ),
-      );
-    }
     if (planned.length === 0) {
-      for (const skip of skips) p.log.info(skip);
-      if (options.interactive)
-        await p.details(
-          skips.join('\n'),
-          t('Brak elementów do skonfigurowania.', 'Nothing to set up.'),
-        );
-      p.outro(t('Brak elementów do skonfigurowania.', 'Nothing to set up.'));
+      await reportNothingToSetUp(skips, options.interactive);
       return planned;
     }
-    // Here ./.claude is ~/.claude, and project hooks there point at $CLAUDE_PROJECT_DIR, which breaks in every other project.
-    const projectCategories = [
-      ...new Set(
-        planned.filter(({ target }) => target.scope === 'project').map(({ item }) => item.category),
-      ),
-    ];
-    if (projectCategories.length > 0 && isHomeDir(options.projectDir, env)) {
-      const globalAdvice =
-        options.scope === 'project' || options.projectItems
-          ? ''
-          : `, or install them globally: --global ${projectCategories.join(',')}`;
-      p.cancel(
-        t(
-          'Nie można instalować ustawień projektu w katalogu domowym. Uruchom setup-ai z katalogu projektu.',
-          `Project items cannot go to your home directory. Run setup-ai from a project${globalAdvice}`,
-        ),
-      );
-      process.exitCode = 1;
-      return [];
+    if (rejectHomeProject(planned, options, env)) return [];
+
+    const shared = placeSharedInstructions(planned);
+    planned = shared.planned;
+    skips.push(...shared.skips);
+    if (!planned.length) {
+      p.outro(t('Brak dalszych elementów.', 'Nothing else to set up.'));
+      return planned;
     }
-    let importPath: string | undefined;
-    try {
-      importPath = prepareSharedProject(planned);
-    } catch (error) {
-      if (planned.some(({ target }) => target.strictProject)) throw error;
-      skips.push(
-        t('Pominięto wspólne instrukcje projektu — ', 'Skipping shared project instructions: ') +
-          messageOf(error),
-      );
-      p.log.info(skips.at(-1) ?? '');
-      planned = planned.filter(({ target }) => !target.projectDocument?.shared);
-      if (!planned.length) {
-        p.outro(t('Brak dalszych elementów.', 'Nothing else to set up.'));
-        return planned;
-      }
-    }
-    if (!options.dryRun || existsSync(options.projectDir))
-      preflightWrites(planned, options.projectDir, platform);
-    if (options.interactive) p.stage(() => t('Wymagania', 'Requirements'), 'requirements');
-    const gaps = await sharedProfileBlockers(planned, env);
-    const credentials = await credentialChoices(planned, {
-      interactive: options.interactive,
-      dryRun: options.dryRun,
-      env,
-      coverage: (entry) =>
-        [affectedBySkip(planned, entry), ...new Set(gaps.values())].filter(Boolean).join('\n'),
-    });
+    preflightConfiguredProject(planned, options, platform);
+
+    const credentials = await resolveCredentials(planned, options, env);
     if (credentials.action === 'back') {
       previous = placement.selection;
       continue;
@@ -510,148 +456,284 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
       p.cancel(t('Nic nie zainstalowano.', 'Nothing was installed.'));
       return [];
     }
-    const excluded = credentialExclusions(planned, credentials.skipped, credentials.deferred);
-    if (options.interactive) for (const entry of gaps.keys()) excluded.add(entry);
-    for (const entry of excluded)
-      skips.push(
-        `${t('Pominięto ', 'Skipped ') + itemLabel(entry.item)} · ${targetLabel(entry.target)}`,
-      );
-    planned = planned.filter((entry) => !excluded.has(entry));
-    const notices = [
-      ...credentials.notes,
-      ...new Set(gaps.values()),
-      ...(await requirements(planned, env, credentials.references)),
-    ];
+    planned = credentials.planned;
+    skips.push(...credentials.skips);
+    const { notices } = credentials;
     if (!planned.length) {
-      const title = t('Pominięto wszystko', 'All items skipped');
       const reasons = [...skips, ...notices].join('\n');
-      await presentText(options.interactive, reasons, title);
+      await presentText(options.interactive, reasons, t('Pominięto wszystko', 'All items skipped'));
       p.outro(t('Nic nie zainstalowano.', 'Nothing was installed.'));
       return [];
     }
-    if (usesLegacyTestWriting(options))
-      notices.push(
-        t(
-          'Stary wpis test-writing wybiera teraz Testy razem z pluginem w tym samym zakresie.',
-          'Legacy test-writing now selects Tests together with the plugin in the same scope.',
-        ),
-      );
-    const ruleFilterDropsTests =
-      options.only?.includes('engineering-plugins') &&
-      options.rules &&
-      !options.rules.includes('tests') &&
-      !planned.some(({ item }) => item.id === 'tests');
-    if (ruleFilterDropsTests) {
-      notices.push(
-        t(
-          'Filtr reguł pomija Testy. Razem z nimi pominięto plugin test-writing. Dodaj tests do listy reguł, aby zainstalować oba elementy.',
-          'The rule filter excludes Tests and its test-writing plugin. Add tests to the rule list to install both.',
-        ),
-      );
-    }
-    if (notices.length) {
+    notices.push(...testRuleNotices(planned, options));
+    if (notices.length)
       await presentText(options.interactive, notices.join('\n'), t('Wymagania', 'Requirements'));
-    }
-    if (options.interactive) p.stage(() => t('Konfiguracja', 'Configuration'), 'configuration');
-    notices.push(
-      ...(await configureCollegium(planned, env, options.interactive && !options.dryRun, options)),
-    );
-    const files = options.answersDir && answerFiles(options.answersDir);
-    const personalSelected = planned.some(({ item }) => item.id === PERSONAL_SECTION);
-    if (files) {
-      planned = await withAnswers(planned, options, files, placement.configs, env, platform, draft);
-      planned = await withModelSettings(planned, options, files.models, draft);
-      if (options.interactive && !options.dryRun)
-        planned = await withPersonalSection(planned, options, files.personal, draft);
-    }
-    planned = await withProjectAnswers(planned, draft, options.interactive && !options.dryRun);
-    if (!options.dryRun || existsSync(options.projectDir))
-      preflightWrites(planned, options.projectDir, platform);
-    if (personalSelected && !planned.some(({ item }) => item.id === PERSONAL_SECTION))
-      skips.push(
-        t(
-          'Pominięto sekcję osobistą zgodnie z wyborem w konfiguracji.',
-          'Personal section skipped during configuration.',
-        ),
-      );
-    for (const scope of ['global', 'project'] as const) {
-      for (const [agent, answer] of Object.entries(draft[scope].evals)) {
-        if (
-          answer === null &&
-          placement.agents.includes(agent as Agent) &&
-          placement.selection[scope === 'global' ? 'globalItems' : 'projectItems']?.includes(
-            'evals',
-          )
-        )
-          skips.push(
-            t(
-              `Pominięto Evals dla ${agent} (${scopeLabel(scope)}) zgodnie z wyborem.`,
-              `Skipped Evals for ${agent} (${scope}) by choice.`,
-            ),
-          );
-      }
-    }
+
+    const configured = await collectAnswers(planned, placement, options, env, platform, draft);
+    planned = configured.planned;
+    notices.push(...configured.notices);
+    skips.push(...configured.skips);
     await attachEmbedding(planned, options, machine);
+
     if (options.interactive) p.stage(() => t('Przegląd zmian', 'Review changes'), 'review');
     const compatibility = agentSkips(planned, placement.agents);
     for (const skip of [...skips, ...compatibility]) p.log.info(skip);
-    const summary = () =>
+    const decision = await confirmPlan(options, () =>
       previewChanges(
         planned,
         placement.agents,
         options.projectDir,
         platform,
         draft,
-        files ? files.personal : undefined,
+        options.answersDir && answerFiles(options.answersDir).personal,
         [...skips, ...compatibility, ...notices],
-        importPath,
-      );
-    if (options.dryRun) {
-      await presentText(options.interactive, summary(), 'Plan');
-      p.outro(t('Symulacja zakończona. Nic nie zapisano.', 'Dry run: nothing was written.'));
-      return planned;
+        shared.importPath,
+      ),
+    );
+    if (decision === 'back') {
+      previous = placement.selection;
+      continue;
     }
-    if (!options.interactive) p.note(summary(), 'Plan');
-    if (options.interactive) {
-      const choice = await p.select({
-        context: summary,
-        message: () => t('Przejrzyj plan przed zapisem', 'Review the plan before writing'),
-        options: [
-          { value: 'install', label: () => t('Zainstaluj', 'Install') },
-          { value: 'back', label: () => t('Wstecz do katalogu', 'Back to catalog') },
-          { value: 'cancel', label: () => t('Anuluj', 'Cancel') },
-        ],
-        initialValue: 'install',
-        escapeValue: 'back',
-      });
-      if (choice === 'back') {
-        previous = placement.selection;
-        continue;
-      }
-      if (choice !== 'install') {
-        p.cancel(t('Nic nie zainstalowano.', 'Nothing was installed.'));
-        return planned;
-      }
-    }
-    const backups = new Set<string>();
+    if (decision === 'stop') return planned;
+
     options.signal?.throwIfAborted();
-    await installPlan(
+    await new InstallRun({
       planned,
       options,
       platform,
-      backups,
-      {
+      draft,
+      references: credentials.references,
+      importPath: shared.importPath,
+      reportNotes: {
         skips,
         compatibility,
         issues: [],
         actions: [...credentials.reminders, ...credentials.notes],
       },
-      draft,
-      credentials.references,
-      importPath,
-    );
+    }).start();
     return planned;
   }
+}
+
+type Placement = Awaited<ReturnType<typeof choosePlacement>>;
+
+function placementSkips(placement: Placement, platform: NodeJS.Platform): string[] {
+  return [
+    ...placement
+      .skippedDependencies()
+      .map(({ id, requires }) =>
+        t(`Pominięto ${id}. Wymaga ${requires.id}.`, `Skipped ${id}. Requires ${requires.id}.`),
+      ),
+    ...placement
+      .skippedPlatform()
+      .map((item) =>
+        t(
+          `Pominięto na ${platform} — ${itemLabel(item)}`,
+          `Skipped on ${platform}: ${itemLabel(item)} (${item.platforms?.join(', ')} only)`,
+        ),
+      ),
+  ];
+}
+
+async function reportNothingToSetUp(skips: readonly string[], interactive: boolean) {
+  const title = t('Brak elementów do skonfigurowania.', 'Nothing to set up.');
+  for (const skip of skips) p.log.info(skip);
+  if (interactive) await p.details(skips.join('\n'), title);
+  p.outro(title);
+}
+
+/** In the home directory ./.claude is ~/.claude, and project hooks there point at $CLAUDE_PROJECT_DIR, which breaks in every other project. */
+function rejectHomeProject(
+  planned: readonly PlannedItem[],
+  options: RunOptions,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  const projectCategories = [
+    ...new Set(
+      planned.filter(({ target }) => target.scope === 'project').map(({ item }) => item.category),
+    ),
+  ];
+  if (projectCategories.length === 0 || !isHomeDir(options.projectDir, env)) return false;
+
+  const globalAdvice =
+    options.scope === 'project' || options.projectItems
+      ? ''
+      : `, or install them globally: --global ${projectCategories.join(',')}`;
+  p.cancel(
+    t(
+      'Nie można instalować ustawień projektu w katalogu domowym. Uruchom setup-ai z katalogu projektu.',
+      `Project items cannot go to your home directory. Run setup-ai from a project${globalAdvice}`,
+    ),
+  );
+  process.exitCode = 1;
+  return true;
+}
+
+/** Without a usable shared document, the items that need it are left out and the rest goes on. */
+function placeSharedInstructions(planned: PlannedItem[]): {
+  planned: PlannedItem[];
+  skips: string[];
+  importPath?: string;
+} {
+  try {
+    return { planned, skips: [], importPath: prepareSharedProject(planned) };
+  } catch (error) {
+    if (planned.some(({ target }) => target.strictProject)) throw error;
+    const skip =
+      t('Pominięto wspólne instrukcje projektu — ', 'Skipping shared project instructions: ') +
+      messageOf(error);
+    p.log.info(skip);
+    return {
+      planned: planned.filter(({ target }) => !target.projectDocument?.shared),
+      skips: [skip],
+    };
+  }
+}
+
+function preflightConfiguredProject(
+  planned: readonly PlannedItem[],
+  { dryRun, projectDir }: RunOptions,
+  platform: NodeJS.Platform,
+) {
+  if (!dryRun || existsSync(projectDir)) preflightWrites(planned, projectDir, platform);
+}
+
+async function resolveCredentials(
+  planned: PlannedItem[],
+  { interactive, dryRun }: RunOptions,
+  env: NodeJS.ProcessEnv,
+) {
+  if (interactive) p.stage(() => t('Wymagania', 'Requirements'), 'requirements');
+  const gaps = await sharedProfileBlockers(planned, env);
+  const gapReasons = [...new Set(gaps.values())];
+  const choices = await credentialChoices(planned, {
+    interactive,
+    dryRun,
+    env,
+    coverage: (entry) => [affectedBySkip(planned, entry), ...gapReasons].filter(Boolean).join('\n'),
+  });
+  if (choices.action !== 'continue') return { ...choices, planned, skips: [], notices: [] };
+
+  const excluded = credentialExclusions(planned, choices.skipped, choices.deferred);
+  if (interactive) for (const entry of gaps.keys()) excluded.add(entry);
+  const kept = planned.filter((entry) => !excluded.has(entry));
+  return {
+    ...choices,
+    planned: kept,
+    skips: [...excluded].map(
+      ({ item, target }) =>
+        `${t('Pominięto ', 'Skipped ') + itemLabel(item)} · ${targetLabel(target)}`,
+    ),
+    notices: [
+      ...choices.notes,
+      ...gapReasons,
+      ...(await requirements(kept, env, choices.references)),
+    ],
+  };
+}
+
+function testRuleNotices(planned: readonly PlannedItem[], options: RunOptions): string[] {
+  const notices: string[] = [];
+  if (usesLegacyTestWriting(options))
+    notices.push(
+      t(
+        'Stary wpis test-writing wybiera teraz Testy razem z pluginem w tym samym zakresie.',
+        'Legacy test-writing now selects Tests together with the plugin in the same scope.',
+      ),
+    );
+  const ruleFilterDropsTests =
+    options.only?.includes('engineering-plugins') &&
+    options.rules &&
+    !options.rules.includes('tests') &&
+    !planned.some(({ item }) => item.id === 'tests');
+  if (ruleFilterDropsTests)
+    notices.push(
+      t(
+        'Filtr reguł pomija Testy. Razem z nimi pominięto plugin test-writing. Dodaj tests do listy reguł, aby zainstalować oba elementy.',
+        'The rule filter excludes Tests and its test-writing plugin. Add tests to the rule list to install both.',
+      ),
+    );
+  return notices;
+}
+
+async function collectAnswers(
+  selected: PlannedItem[],
+  placement: Placement,
+  options: RunOptions,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  draft: AnswerDraft,
+) {
+  const asks = options.interactive && !options.dryRun;
+  if (options.interactive) p.stage(() => t('Konfiguracja', 'Configuration'), 'configuration');
+  const notices = await configureCollegium(selected, env, asks, options);
+
+  let planned = selected;
+  if (options.answersDir) {
+    const files = answerFiles(options.answersDir);
+    planned = await withAnswers(planned, options, files, placement.configs, env, platform, draft);
+    planned = await withModelSettings(planned, options, files.models, draft);
+    if (asks) planned = await withPersonalSection(planned, options, files.personal, draft);
+  }
+  planned = await withProjectAnswers(planned, draft, asks);
+  preflightConfiguredProject(planned, options, platform);
+
+  const skips = evalSkips(placement, draft);
+  const hasPersonal = (entries: readonly PlannedItem[]) =>
+    entries.some(({ item }) => item.id === PERSONAL_SECTION);
+  if (hasPersonal(selected) && !hasPersonal(planned))
+    skips.unshift(
+      t(
+        'Pominięto sekcję osobistą zgodnie z wyborem w konfiguracji.',
+        'Personal section skipped during configuration.',
+      ),
+    );
+  return { planned, notices, skips };
+}
+
+function evalSkips({ agents, selection }: Placement, draft: AnswerDraft): string[] {
+  return (['global', 'project'] as const).flatMap((scope) => {
+    const items = selection[scope === 'global' ? 'globalItems' : 'projectItems'];
+    if (!items?.includes('evals')) return [];
+    return agents
+      .filter((agent) => draft[scope].evals[agent] === null)
+      .map((agent) =>
+        t(
+          `Pominięto Evals dla ${agent} (${scopeLabel(scope)}) zgodnie z wyborem.`,
+          `Skipped Evals for ${agent} (${scope}) by choice.`,
+        ),
+      );
+  });
+}
+
+async function confirmPlan(
+  { interactive, dryRun }: RunOptions,
+  summary: () => string,
+): Promise<'install' | 'back' | 'stop'> {
+  if (dryRun) {
+    await presentText(interactive, summary(), 'Plan');
+    p.outro(t('Symulacja zakończona. Nic nie zapisano.', 'Dry run: nothing was written.'));
+    return 'stop';
+  }
+  if (!interactive) {
+    p.note(summary(), 'Plan');
+    return 'install';
+  }
+
+  const choice = await p.select({
+    context: summary,
+    message: () => t('Przejrzyj plan przed zapisem', 'Review the plan before writing'),
+    options: [
+      { value: 'install', label: () => t('Zainstaluj', 'Install') },
+      { value: 'back', label: () => t('Wstecz do katalogu', 'Back to catalog') },
+      { value: 'cancel', label: () => t('Anuluj', 'Cancel') },
+    ],
+    initialValue: 'install',
+    escapeValue: 'back',
+  });
+  if (choice === 'install' || choice === 'back') return choice;
+  p.cancel(t('Nic nie zainstalowano.', 'Nothing was installed.'));
+  return 'stop';
 }
 
 function affectedBySkip(planned: readonly PlannedItem[], entry: PlannedItem) {
@@ -705,176 +787,229 @@ async function presentText(interactive: boolean, content: string, title: string)
 
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
-async function installPlan(
-  planned: PlannedItem[],
-  options: RunOptions,
-  platform: NodeJS.Platform,
-  backups: Set<string>,
-  reportNotes: ReportNotes,
-  draft: AnswerDraft,
-  references: ReadonlyMap<PlannedItem, ReadonlyMap<string, string>>,
-  importPath?: string,
-) {
-  const abort = new AbortController();
-  const onStopSignal = () => abort.abort();
-  const signal = options.signal ? AbortSignal.any([options.signal, abort.signal]) : abort.signal;
-  const results: Results = new Map();
-  const title = ({ item, target }: PlannedItem) => `${itemLabel(item)} (${targetLabel(target)})`;
-  const commandsDone = new Set<Item>();
-  const commands = planned.filter((entry) => entry.commandCopies);
-  for (;;) {
-    if (options.interactive) p.stage(() => t('Instalacja', 'Installation'), 'installation');
-    preflightWrites(planned, options.projectDir, platform);
-    if (importPath) assertProjectWrites(options.projectDir, [importPath]);
-    let last: Item | undefined;
-    for (const name of STOP_SIGNALS) process.once(name, onStopSignal);
-    const answerFailures: string[] = [];
-    try {
-      for (const [path, error] of await commitAnswerDraft(draft, backups, signal)) {
-        const message =
-          t(`Zapis odpowiedzi w ${path}`, `Save answers to ${path}`) +
-          ' — ' +
-          cleanDiagnostic(messageOf(error));
-        answerFailures.push(message);
-        p.log.error(message);
-      }
-      await execute(planned, results, {
-        blockers: await installationBlockers(planned, options.env ?? process.env, results),
-        signal,
-        log: (line) => p.log.message(line),
-        start(entry) {
-          if (options.interactive) installProgress({ planned, results, current: entry, title });
-          const { item, target } = entry;
-          if (last !== item)
-            p.log.step(
-              planned.filter((p) => p.item === item).length > 1
-                ? `${itemLabel(item)} (${scopeLabel(target.scope)})`
-                : title(entry),
-            );
-          last = item;
-        },
-        failed: (entry, reason) => p.log.error(`${title(entry)}: ${reason}`),
-        async run(entry, successfulPlugins, log) {
-          const { item, target } = entry;
-          const copies = commands.find((c) => c.item === item)?.commandCopies;
-          if (copies && !commandsDone.has(item)) {
-            await installBundledCommands(copies, backups);
-            commandsDone.add(item);
-          }
-          if (importPath && target.projectDocument?.shared) {
-            await updateClaudeMd(importPath, [PROJECT_IMPORT_SECTION], backups);
-            importPath = undefined;
-          }
-          await installItem(
-            item,
-            target,
-            {
-              log,
-              interactive: options.interactive,
-              withTerminal: withPlainTerminal,
-              signal,
-              backups,
-              successfulPlugins,
-              oppReferences: references.get(entry),
-            },
-            platform,
-          );
-        },
+const entryTitle = ({ item, target }: PlannedItem) => `${itemLabel(item)} (${targetLabel(target)})`;
+
+interface InstallPlan {
+  planned: PlannedItem[];
+  options: RunOptions;
+  platform: NodeJS.Platform;
+  draft: AnswerDraft;
+  references: ReadonlyMap<PlannedItem, ReadonlyMap<string, string>>;
+  reportNotes: ReportNotes;
+  importPath?: string;
+}
+
+/** One confirmed plan, installed and retried until the user finishes. */
+class InstallRun {
+  private planned: PlannedItem[];
+  private references: InstallPlan['references'];
+  private reportNotes: ReportNotes;
+  private importPath?: string;
+  private lastStarted?: Item;
+  private readonly options: RunOptions;
+  private readonly platform: NodeJS.Platform;
+  private readonly draft: AnswerDraft;
+  private readonly commands: readonly PlannedItem[];
+  private readonly commandsDone = new Set<Item>();
+  private readonly results: Results = new Map();
+  private readonly backups = new Set<string>();
+  private readonly abort = new AbortController();
+  private readonly signal: AbortSignal;
+
+  constructor(plan: InstallPlan) {
+    this.planned = plan.planned;
+    this.references = plan.references;
+    this.reportNotes = plan.reportNotes;
+    this.importPath = plan.importPath;
+    this.options = plan.options;
+    this.platform = plan.platform;
+    this.draft = plan.draft;
+    this.commands = plan.planned.filter((entry) => entry.commandCopies);
+    const outer = plan.options.signal;
+    this.signal = outer ? AbortSignal.any([outer, this.abort.signal]) : this.abort.signal;
+  }
+
+  async start() {
+    for (;;) {
+      const answerFailures = await this.attemptInstall();
+      if (this.signal.aborted) return this.stopInterrupted();
+
+      const summary = await summarizeAttempt(
+        this.results,
+        this.backups,
+        answerFailures,
+        this.reportNotes,
+      );
+      const retry = await showReport({
+        ...summary,
+        results: this.results,
+        interactive: this.options.interactive,
+        signal: this.signal,
       });
+      if (retry && !this.signal.aborted && (await this.prepareRetry())) continue;
+      return finishRun(summary);
+    }
+  }
+
+  private async attemptInstall(): Promise<string[]> {
+    const { interactive, projectDir, env = process.env } = this.options;
+    if (interactive) p.stage(() => t('Instalacja', 'Installation'), 'installation');
+    preflightWrites(this.planned, projectDir, this.platform);
+    if (this.importPath) assertProjectWrites(projectDir, [this.importPath]);
+
+    this.lastStarted = undefined;
+    const onStopSignal = () => this.abort.abort();
+    for (const name of STOP_SIGNALS) process.once(name, onStopSignal);
+    try {
+      const answerFailures = await this.saveAnswers();
+      await execute(this.planned, this.results, {
+        blockers: await installationBlockers(this.planned, env, this.results),
+        signal: this.signal,
+        log: (line) => p.log.message(line),
+        start: (entry) => this.announce(entry),
+        failed: (entry, reason) => p.log.error(`${entryTitle(entry)}: ${reason}`),
+        run: (entry, successfulPlugins, log) => this.installEntry(entry, successfulPlugins, log),
+      });
+      return answerFailures;
     } finally {
       for (const name of STOP_SIGNALS) process.off(name, onStopSignal);
     }
-    if (signal.aborted) {
-      const retained = [...backups].filter((path) => existsSync(path));
-      p.cancel(
-        t(
-          'Przerwano. Zapisane pliki są kompletne. Pozostałe pominięto.',
-          'Interrupted; files already written are complete, the rest was skipped.',
-        ) +
-          '\n' +
-          report(results, title, retained, reportNotes, true),
-      );
-      if (options.interactive) {
-        process.exitCode = 130;
-        return;
-      }
-      process.exit(130);
+  }
+
+  private async saveAnswers(): Promise<string[]> {
+    const failures: string[] = [];
+    for (const [path, error] of await commitAnswerDraft(this.draft, this.backups, this.signal)) {
+      const message =
+        t(`Zapis odpowiedzi w ${path}`, `Save answers to ${path}`) +
+        ' — ' +
+        cleanDiagnostic(messageOf(error));
+      failures.push(message);
+      p.log.error(message);
     }
-    const { failed, retained, notes, errors } = await summarizeAttempt(
-      results,
-      title,
-      backups,
-      answerFailures,
-      reportNotes,
+    return failures;
+  }
+
+  private announce(entry: PlannedItem) {
+    const { planned, results } = this;
+    if (this.options.interactive)
+      installProgress({ planned, results, current: entry, title: entryTitle });
+    const { item, target } = entry;
+    if (this.lastStarted !== item)
+      p.log.step(
+        planned.filter((other) => other.item === item).length > 1
+          ? `${itemLabel(item)} (${scopeLabel(target.scope)})`
+          : entryTitle(entry),
+      );
+    this.lastStarted = item;
+  }
+
+  private async installEntry(entry: PlannedItem, successfulPlugins: ReadonlySet<string>, log: Log) {
+    const { item, target } = entry;
+    const copies = this.commands.find((command) => command.item === item)?.commandCopies;
+    if (copies && !this.commandsDone.has(item)) {
+      await installBundledCommands(copies, this.backups);
+      this.commandsDone.add(item);
+    }
+    if (this.importPath && target.projectDocument?.shared) {
+      await updateClaudeMd(this.importPath, [PROJECT_IMPORT_SECTION], this.backups);
+      this.importPath = undefined;
+    }
+    await installItem(
+      item,
+      target,
+      {
+        log,
+        interactive: this.options.interactive,
+        withTerminal: withPlainTerminal,
+        signal: this.signal,
+        backups: this.backups,
+        successfulPlugins,
+        oppReferences: this.references.get(entry),
+      },
+      this.platform,
     );
-    const retry = await showReport({
-      results,
-      title,
-      retained,
-      notes,
-      errors,
-      interactive: options.interactive,
-      signal,
+  }
+
+  private stopInterrupted() {
+    const retained = [...this.backups].filter((path) => existsSync(path));
+    p.cancel(
+      t(
+        'Przerwano. Zapisane pliki są kompletne. Pozostałe pominięto.',
+        'Interrupted; files already written are complete, the rest was skipped.',
+      ) +
+        '\n' +
+        report(this.results, entryTitle, retained, this.reportNotes, true),
+    );
+    if (!this.options.interactive) process.exit(130);
+    process.exitCode = 130;
+  }
+
+  /** Asks again for the missing credentials; false when the user gives up on the retry. */
+  private async prepareRetry(): Promise<boolean> {
+    const { env = process.env } = this.options;
+    const pending = [...this.results]
+      .filter(([, result]) => !isComplete(result))
+      .map(([entry]) => entry);
+    p.stage(() => t('Wymagania', 'Requirements'), 'requirements');
+    const decision = await credentialChoices(pending, {
+      interactive: true,
+      dryRun: false,
+      env,
+      retry: true,
+      coverage: (entry) => affectedBySkip(this.planned, entry),
     });
-    if (retry && !signal.aborted) {
-      const pending = [...results]
-        .filter(([, result]) => !isComplete(result))
-        .map(([entry]) => entry);
-      const env = options.env ?? process.env;
-      p.stage(() => t('Wymagania', 'Requirements'), 'requirements');
-      const decision = await credentialChoices(pending, {
-        interactive: true,
-        dryRun: false,
-        env,
-        retry: true,
-        coverage: (entry) => affectedBySkip(planned, entry),
-      });
-      if (decision.action === 'continue') {
-        references = decision.references;
-        const excluded = credentialExclusions(planned, decision.skipped, decision.deferred);
-        planned = planned.filter((entry) => !excluded.has(entry));
-        reportNotes = {
-          ...reportNotes,
-          skips: [...reportNotes.skips, ...[...excluded].map(title)],
-          actions: [...new Set([...reportNotes.actions, ...decision.reminders, ...decision.notes])],
-        };
-        const notes = await requirements(
-          pending.filter((entry) => !excluded.has(entry)),
-          env,
-          references,
-        );
-        for (const entry of pending) results.delete(entry);
-        if (notes.length) await p.details(notes.join('\n'), t('Wymagania', 'Requirements'));
-        continue;
-      }
-    }
-    if (errors) {
-      process.exitCode = 1;
-      p.cancel(
-        failed.length
-          ? t(
-              `Błędy instalacji — ${failed.join(', ')}`,
-              `Done with errors in: ${failed.join(', ')}`,
-            )
-          : t(
-              'Zainstalowano, ale nie udało się usunąć części kopii zapasowych.',
-              'Installed, but could not remove some backups.',
-            ),
-      );
-    } else p.outro(t('Gotowe.', 'Done.'));
-    return;
+    if (decision.action !== 'continue') return false;
+
+    this.references = decision.references;
+    const excluded = credentialExclusions(this.planned, decision.skipped, decision.deferred);
+    this.planned = this.planned.filter((entry) => !excluded.has(entry));
+    const { skips, actions } = this.reportNotes;
+    this.reportNotes = {
+      ...this.reportNotes,
+      skips: [...skips, ...[...excluded].map(entryTitle)],
+      actions: [...new Set([...actions, ...decision.reminders, ...decision.notes])],
+    };
+    const notes = await requirements(
+      pending.filter((entry) => !excluded.has(entry)),
+      env,
+      this.references,
+    );
+    for (const entry of pending) this.results.delete(entry);
+    if (notes.length) await p.details(notes.join('\n'), t('Wymagania', 'Requirements'));
+    return true;
   }
 }
 
-type ResultTitle = (entry: PlannedItem) => string;
+function finishRun({ failed, errors }: AttemptSummary) {
+  if (!errors) {
+    p.outro(t('Gotowe.', 'Done.'));
+    return;
+  }
+  process.exitCode = 1;
+  p.cancel(
+    failed.length
+      ? t(`Błędy instalacji — ${failed.join(', ')}`, `Done with errors in: ${failed.join(', ')}`)
+      : t(
+          'Zainstalowano, ale nie udało się usunąć części kopii zapasowych.',
+          'Installed, but could not remove some backups.',
+        ),
+  );
+}
+
+interface AttemptSummary {
+  failed: string[];
+  retained: string[];
+  notes: ReportNotes;
+  errors: boolean;
+}
+
 async function summarizeAttempt(
   results: Results,
-  title: ResultTitle,
   backups: Set<string>,
   answerFailures: readonly string[],
   reportNotes: ReportNotes,
-) {
-  const failed = [...results].filter(([, r]) => !isComplete(r)).map(([entry]) => title(entry));
+): Promise<AttemptSummary> {
+  const failed = [...results].filter(([, r]) => !isComplete(r)).map(([entry]) => entryTitle(entry));
   failed.push(...answerFailures);
   const leftovers = failed.length ? [] : await removeInstallBackups(backups);
   for (const { path, error } of leftovers)
@@ -905,18 +1040,13 @@ async function summarizeAttempt(
   return { failed, retained, notes, errors };
 }
 
-interface ReportOptions {
+interface ReportOptions extends AttemptSummary {
   results: Results;
-  title: ResultTitle;
-  retained: readonly string[];
-  notes: ReportNotes;
-  errors: boolean;
   interactive: boolean;
   signal: AbortSignal;
 }
 async function showReport({
   results,
-  title,
   retained,
   notes,
   errors,
@@ -926,7 +1056,7 @@ async function showReport({
   const heading = () =>
     errors ? t('Instalacja z błędami', 'Installation errors') : t('Podsumowanie', 'Summary');
   if (!interactive) {
-    p.note(report(results, title, retained, notes, true), heading());
+    p.note(report(results, entryTitle, retained, notes, true), heading());
     return false;
   }
 
@@ -935,7 +1065,7 @@ async function showReport({
   do {
     const action = await p.select({
       message: heading,
-      context: () => report(results, title, retained, notes),
+      context: () => report(results, entryTitle, retained, notes),
       initialValue: 'finish',
       options: [
         ...(errors ? [{ value: 'retry', label: () => t('Ponów nieudane', 'Retry failed') }] : []),
@@ -944,7 +1074,7 @@ async function showReport({
       ],
     });
     if (action === 'details')
-      await p.details(() => report(results, title, retained, notes, true), heading);
+      await p.details(() => report(results, entryTitle, retained, notes, true), heading);
     else {
       retry = action === 'retry';
       break;

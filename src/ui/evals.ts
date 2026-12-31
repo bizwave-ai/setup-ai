@@ -1,4 +1,4 @@
-import { type AppOptions, text as draw, truncate } from 'tui';
+import { type AppOptions, text as draw, type Frame, type Key, truncate } from 'tui';
 import { answered } from '../answers.ts';
 import type { Agent, Scope } from '../catalog/types.ts';
 import {
@@ -33,6 +33,7 @@ type Rows = Record<Agent, EvalRow>;
 
 const GRID_TOP = 6;
 const BUTTONS_TOP = 10;
+const LEAVE_CELL_KEYS = ['enter', 'tab', 'up', 'down', 'left', 'right', 'home', 'end'];
 
 function fieldLabel(field: EvalField) {
   switch (field) {
@@ -83,132 +84,75 @@ export function evalGrid(
   onEdit?: () => void,
 ): AppOptions {
   let draft: string | undefined;
+
   function activate() {
     const agent = agents[at.row];
     const field = EVAL_FIELDS[at.column] ?? EVAL_FIELDS[0];
     finish(agent ? { agent, field } : (buttons[at.row - agents.length] ?? 'continue'));
   }
+
+  /** Types into the selected limit. Undefined means the key is not an edit and moves the cursor. */
+  function editLimit(key: Key): boolean | undefined {
+    const { name, mouse } = key;
+    const agent = agents[at.row];
+    const field = EVAL_FIELDS[at.column];
+    if (!agent || !(field === 'fiveHour' || field === 'weekly')) return undefined;
+    if (name === 'char' && !key.ctrl && !key.alt && /^[0-9.,%]+$/.test(key.text)) {
+      draft = (draft ?? '') + key.text;
+      return true;
+    }
+    if (name === 'backspace' || name === 'delete') {
+      draft = name === 'delete' ? '' : (draft ?? rows[agent][field]).slice(0, -1);
+      return true;
+    }
+    if (draft === undefined) return undefined;
+    if (name === 'escape') {
+      draft = undefined;
+      return true;
+    }
+    const leavesCell =
+      name === 'mouse' ? mouse?.action === 'press' : LEAVE_CELL_KEYS.includes(name);
+    if (!leavesCell) return false;
+    if (!validEvalLimit(draft)) return true;
+    rows[agent] = { ...rows[agent], [field]: draft, skip: false };
+    draft = undefined;
+    onEdit?.();
+    return name === 'enter' ? true : undefined;
+  }
+
+  function clickCell(mouse: NonNullable<Key['mouse']>, columns: number) {
+    const { available, left, limit, outer } = evalGridLayout(columns);
+    const row = mouse.y - GRID_TOP;
+    if (row >= 0 && row < agents.length) {
+      const x = mouse.x - 2 - left;
+      at.row = row;
+      at.column = x < outer ? 0 : x < outer + limit ? 1 : x < outer + 2 * limit ? 2 : 3;
+      if (x >= 0 && (at.column === 0 || at.column === 3)) activate();
+    } else if (mouse.y === BUTTONS_TOP || mouse.y === BUTTONS_TOP + 1) {
+      const rightHalf = Number(mouse.x >= 2 + Math.floor(available / 2));
+      const index = (mouse.y - BUTTONS_TOP) * 2 + rightHalf;
+      if (buttons[index]) {
+        at.row = agents.length + index;
+        activate();
+      }
+    }
+  }
+
   return {
     mouse: true,
     view(f) {
-      const w = f.rect.columns;
-      const { available, left, columns } = evalGridLayout(w);
-      let x = 2 + left;
       if (!fits(f)) return;
       header(f, stageTitle(), `Evals · ${scopeName(scope)}`);
-      for (const [i, field] of EVAL_FIELDS.entries()) {
-        const width = columns[i] ?? 1;
-        draw(
-          f,
-          x,
-          5,
-          truncate(
-            field === 'weekly' && width >= 11 ? t('Tydzień %', 'Weekly %') : fieldLabel(field),
-            width - 1,
-          ),
-          f.theme.heading,
-        );
-        x += width;
-      }
-      for (const [i, agent] of agents.entries()) {
-        x = 2 + left;
-        const row = rows[agent];
-        const label = `${at.row === i ? '›' : ' '} ${AGENT_LABELS[agent]}`;
-        draw(
-          f,
-          2,
-          GRID_TOP + i,
-          truncate(label, left - 1),
-          at.row === i ? f.theme.primary : f.theme.muted,
-        );
-        for (const [j, field] of EVAL_FIELDS.entries()) {
-          const width = columns[j] ?? 1;
-          const cell = row.skip ? '×' : row[field].split('\n')[0] || '—';
-          const selected = at.row === i && at.column === j;
-          draw(
-            f,
-            x,
-            GRID_TOP + i,
-            truncate(selected ? (draft ?? cell).padEnd(width - 1) : cell, width - 1),
-            selected ? { inverse: true, bold: true } : undefined,
-          );
-          x += width;
-        }
-      }
-      for (const [i, button] of buttons.entries()) {
-        const slot = Math.floor(available / 2);
-        draw(
-          f,
-          2 + (i % 2) * slot,
-          BUTTONS_TOP + Math.floor(i / 2),
-          truncate(`[ ${buttonLabel(button)} ]`, slot - 1),
-          at.row === agents.length + i ? { inverse: true, bold: true } : f.theme.primary,
-        );
-      }
-      const source = agents[at.lastAgentRow];
-      const copyHelp =
-        buttons.includes('copy') && at.row === agents.length + buttons.indexOf('copy') && source
-          ? t(`Kopiuj z ${AGENT_LABELS[source]}`, `Copy from ${AGENT_LABELS[source]}`)
-          : '';
-      draw(
-        f,
-        2,
-        9,
-        truncate(
-          (draft !== undefined && !validEvalLimit(draft) ? limitHint() : '') ||
-            notice ||
-            (agents[at.row] && [1, 2].includes(at.column)
-              ? t('Wpisz 0–100 · Tab zatwierdza', 'Type 0–100 · Tab saves')
-              : '') ||
-            copyHelp ||
-            t('Pusty wiersz używa domyślnych zasad.', 'An empty row uses the default rules.'),
-          available,
-        ),
-        f.theme.info,
-      );
-      draw(
-        f,
-        2,
-        f.rect.rows - 2,
-        truncate(
-          t('↑↓ wiersz  ←→/Tab pole  Enter wybierz', '↑↓ row  ←→/Tab field  Enter select'),
-          available,
-        ),
-        f.theme.muted,
-      );
+      drawRows(f, agents, rows, at, draft);
+      drawButtons(f, buttons, at.row - agents.length);
+      drawHelp(f, gridHelp(agents, buttons, at, draft, notice));
     },
     keys(key, f) {
       const { name, shift, mouse } = key;
       if (key.event === 'release') return false;
-      const agent = agents[at.row];
-      const field = EVAL_FIELDS[at.column];
-      if (agent && (field === 'fiveHour' || field === 'weekly')) {
-        if (name === 'char' && !key.ctrl && !key.alt && /^[0-9.,%]+$/.test(key.text)) {
-          draft = (draft ?? '') + key.text;
-          return true;
-        }
-        if (name === 'backspace' || name === 'delete') {
-          draft = name === 'delete' ? '' : (draft ?? rows[agent][field]).slice(0, -1);
-          return true;
-        }
-        if (draft !== undefined) {
-          if (name === 'escape') {
-            draft = undefined;
-            return true;
-          }
-          if (
-            name === 'mouse'
-              ? mouse?.action !== 'press'
-              : !['enter', 'tab', 'up', 'down', 'left', 'right', 'home', 'end'].includes(name)
-          )
-            return false;
-          if (!validEvalLimit(draft)) return true;
-          rows[agent] = { ...rows[agent], [field]: draft, skip: false };
-          draft = undefined;
-          onEdit?.();
-          if (name === 'enter') return true;
-        }
-      }
+      const edited = editLimit(key);
+      if (edited !== undefined) return edited;
+
       const count = agents.length + buttons.length;
       if (name === 'up' || name === 'down') {
         at.row = (at.row + (name === 'up' ? -1 : 1) + count) % count;
@@ -224,28 +168,91 @@ export function evalGrid(
         }
       } else if (name === 'enter' && key.alone) activate();
       else if (name === 'escape' && key.alone) finish(null);
-      else if (name === 'mouse' && mouse?.action === 'press' && mouse.button === 'left') {
-        const width = f.rect.columns - 4;
-        const row = mouse.y - GRID_TOP;
-        if (row >= 0 && row < agents.length) {
-          const { left, limit, outer } = evalGridLayout(f.rect.columns);
-          const x = mouse.x - 2 - left;
-          at.row = row;
-          at.column = x < outer ? 0 : x < outer + limit ? 1 : x < outer + 2 * limit ? 2 : 3;
-          if (x >= 0 && (at.column === 0 || at.column === 3)) activate();
-        } else if (mouse.y === BUTTONS_TOP || mouse.y === BUTTONS_TOP + 1) {
-          const index = (mouse.y - BUTTONS_TOP) * 2 + Number(mouse.x >= 2 + Math.floor(width / 2));
-          if (buttons[index]) {
-            at.row = agents.length + index;
-            activate();
-          }
-        }
-      } else return false;
+      else if (name === 'mouse' && mouse?.action === 'press' && mouse.button === 'left')
+        clickCell(mouse, f.rect.columns);
+      else return false;
       if (at.row < agents.length) at.lastAgentRow = at.row;
       return true;
     },
   };
 }
+
+function drawRows(
+  f: Frame,
+  agents: readonly Agent[],
+  rows: Rows,
+  at: Cell,
+  draft: string | undefined,
+) {
+  const { left, columns } = evalGridLayout(f.rect.columns);
+  let x = 2 + left;
+  for (const [i, field] of EVAL_FIELDS.entries()) {
+    const width = columns[i] ?? 1;
+    const label =
+      field === 'weekly' && width >= 11 ? t('Tydzień %', 'Weekly %') : fieldLabel(field);
+    draw(f, x, GRID_TOP - 1, truncate(label, width - 1), f.theme.heading);
+    x += width;
+  }
+
+  for (const [i, agent] of agents.entries()) {
+    const row = rows[agent];
+    const active = at.row === i;
+    const label = `${active ? '›' : ' '} ${AGENT_LABELS[agent]}`;
+    draw(f, 2, GRID_TOP + i, truncate(label, left - 1), active ? f.theme.primary : f.theme.muted);
+    x = 2 + left;
+    for (const [j, field] of EVAL_FIELDS.entries()) {
+      const width = columns[j] ?? 1;
+      const cell = row.skip ? '×' : row[field].split('\n')[0] || '—';
+      const selected = active && at.column === j;
+      draw(
+        f,
+        x,
+        GRID_TOP + i,
+        truncate(selected ? (draft ?? cell).padEnd(width - 1) : cell, width - 1),
+        selected ? { inverse: true, bold: true } : undefined,
+      );
+      x += width;
+    }
+  }
+}
+
+function drawButtons(f: Frame, buttons: readonly Button[], focused: number) {
+  const slot = Math.floor(evalGridLayout(f.rect.columns).available / 2);
+  for (const [i, button] of buttons.entries())
+    draw(
+      f,
+      2 + (i % 2) * slot,
+      BUTTONS_TOP + Math.floor(i / 2),
+      truncate(`[ ${buttonLabel(button)} ]`, slot - 1),
+      i === focused ? { inverse: true, bold: true } : f.theme.primary,
+    );
+}
+
+function drawHelp(f: Frame, help: string) {
+  const { available } = evalGridLayout(f.rect.columns);
+  draw(f, 2, BUTTONS_TOP - 1, truncate(help, available), f.theme.info);
+  const keys = t('↑↓ wiersz  ←→/Tab pole  Enter wybierz', '↑↓ row  ←→/Tab field  Enter select');
+  draw(f, 2, f.rect.rows - 2, truncate(keys, available), f.theme.muted);
+}
+
+function gridHelp(
+  agents: readonly Agent[],
+  buttons: readonly Button[],
+  at: Cell,
+  draft: string | undefined,
+  notice: string,
+): string {
+  if (draft !== undefined && !validEvalLimit(draft)) return limitHint();
+  if (notice) return notice;
+  if (agents[at.row] && [1, 2].includes(at.column))
+    return t('Wpisz 0–100 · Tab zatwierdza', 'Type 0–100 · Tab saves');
+  const source = agents[at.lastAgentRow];
+  if (buttons[at.row - agents.length] === 'copy' && source)
+    return t(`Kopiuj z ${AGENT_LABELS[source]}`, `Copy from ${AGENT_LABELS[source]}`);
+  return t('Pusty wiersz używa domyślnych zasad.', 'An empty row uses the default rules.');
+}
+
+type ClaudeInterview = (draft: string) => Promise<EvalInterviewChoice>;
 
 export async function askEvals(
   agents: readonly Agent[],
@@ -255,7 +262,7 @@ export async function askEvals(
     interviewClaude,
   }: {
     initial?: EvalDrafts;
-    interviewClaude?: (draft: string) => Promise<EvalInterviewChoice>;
+    interviewClaude?: ClaudeInterview;
   } = {},
 ): Promise<EvalDrafts> {
   const rows: Rows = {
@@ -286,20 +293,8 @@ export async function askEvals(
     );
     notice = '';
     if (action === 'continue') {
-      const answers: EvalDrafts = Object.fromEntries(
-        agents.map((agent) => [agent, renderEvalRow(rows[agent])]),
-      );
-      const preview = await evalSection(agents, answers);
-      p.note(
-        preview ?? t('Zasady Evals zostały pominięte.', 'Evals rules were skipped.'),
-        t('Podgląd instrukcji Evals', 'Evals instructions preview'),
-      );
-      if (
-        answered(
-          await p.confirm({ message: () => t('Użyć tych zasad Evals?', 'Use these Evals rules?') }),
-        )
-      )
-        return answers;
+      const answers = await reviewAnswers(agents, rows);
+      if (answers) return answers;
     } else if (action === 'copy') {
       const activeAgent = agents[at.lastAgentRow];
       if (!activeAgent) continue;
@@ -311,35 +306,66 @@ export async function askEvals(
       beforeCopy = undefined;
       notice = t('Cofnięto kopiowanie.', 'Copy undone.');
     } else if (action === 'claude' && interviewClaude) {
-      const result = await interviewClaude(renderEvalRow(rows.claude) ?? rows.claude.notes);
-      if (result.action === 'accept') rows.claude = newEvalRow(evalBody(result.body));
-      if (result.action === 'edit') {
-        const value = await p.text({
-          message: () => t('Instrukcje Evals dla Claude', 'Claude Evals instructions'),
-          multiline: true,
-          initialValue: evalBody(result.draft),
-        });
-        if (value !== null) rows.claude = newEvalRow(evalBody(value));
-      }
-      if (result.action === 'default') rows.claude = newEvalRow();
-      if (result.action === 'skip') rows.claude = { ...rows.claude, skip: true };
+      await applyInterview(rows, interviewClaude);
       beforeCopy = undefined;
     } else if (typeof action === 'object') {
-      const { agent, field } = action;
-      const percent = field === 'fiveHour' || field === 'weekly';
-      const value = await p.text({
-        message: () => `${AGENT_LABELS[agent]} · ${fieldLabel(field)}`,
-        placeholder: percent ? '70' : undefined,
-        initialValue: rows[agent][field],
-        multiline: field === 'notes',
-        validate: percent
-          ? (input) => (validEvalLimit(input) ? undefined : limitHint())
-          : undefined,
-      });
-      if (value !== null) {
-        rows[agent] = { ...rows[agent], [field]: value.trim(), skip: false };
-        beforeCopy = undefined;
-      }
+      if (await editField(rows, action.agent, action.field)) beforeCopy = undefined;
     }
   }
+}
+
+async function reviewAnswers(
+  agents: readonly Agent[],
+  rows: Rows,
+): Promise<EvalDrafts | undefined> {
+  const answers: EvalDrafts = Object.fromEntries(
+    agents.map((agent) => [agent, renderEvalRow(rows[agent])]),
+  );
+  const preview = await evalSection(agents, answers);
+  p.note(
+    preview ?? t('Zasady Evals zostały pominięte.', 'Evals rules were skipped.'),
+    t('Podgląd instrukcji Evals', 'Evals instructions preview'),
+  );
+  const accepted = answered(
+    await p.confirm({ message: () => t('Użyć tych zasad Evals?', 'Use these Evals rules?') }),
+  );
+  return accepted ? answers : undefined;
+}
+
+async function applyInterview(rows: Rows, interviewClaude: ClaudeInterview) {
+  const result = await interviewClaude(renderEvalRow(rows.claude) ?? rows.claude.notes);
+  switch (result.action) {
+    case 'accept':
+      rows.claude = newEvalRow(evalBody(result.body));
+      break;
+    case 'default':
+      rows.claude = newEvalRow();
+      break;
+    case 'skip':
+      rows.claude = { ...rows.claude, skip: true };
+      break;
+    case 'edit': {
+      const value = await p.text({
+        message: () => t('Instrukcje Evals dla Claude', 'Claude Evals instructions'),
+        multiline: true,
+        initialValue: evalBody(result.draft),
+      });
+      if (value !== null) rows.claude = newEvalRow(evalBody(value));
+    }
+  }
+}
+
+/** Returns whether the user confirmed a value. */
+async function editField(rows: Rows, agent: Agent, field: EvalField): Promise<boolean> {
+  const percent = field === 'fiveHour' || field === 'weekly';
+  const value = await p.text({
+    message: () => `${AGENT_LABELS[agent]} · ${fieldLabel(field)}`,
+    placeholder: percent ? '70' : undefined,
+    initialValue: rows[agent][field],
+    multiline: field === 'notes',
+    validate: percent ? (input) => (validEvalLimit(input) ? undefined : limitHint()) : undefined,
+  });
+  if (value === null) return false;
+  rows[agent] = { ...rows[agent], [field]: value.trim(), skip: false };
+  return true;
 }
