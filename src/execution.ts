@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from 'node:util';
+import { BROWSER_RUNTIME } from './dependencies.ts';
 import { messageOf } from './errors.ts';
 import type { Log } from './installers/types.ts';
 import type { PlannedItem } from './selection.ts';
@@ -32,7 +33,7 @@ export function cleanDiagnostic(text: string) {
 
 function forSameReaders(entry: PlannedItem, provider: PlannedItem) {
   const { target } = entry;
-  if (provider.item.id === 'agent-browser-runtime') return true;
+  if (provider.item.id === BROWSER_RUNTIME) return true;
   if (target.scope !== provider.target.scope) return false;
   if (target.scope === 'project') {
     if (entry.target.projectDocument?.shared) return true;
@@ -61,68 +62,88 @@ interface Attempt {
 export async function execute(planned: readonly PlannedItem[], results: Results, attempt: Attempt) {
   const visited = new Set<PlannedItem>();
   const visiting = new Set<PlannedItem>();
+
   async function visit(entry: PlannedItem): Promise<void> {
     if (visited.has(entry) || isComplete(results.get(entry))) return;
     if (visiting.has(entry)) throw new Error(`Dependency cycle: ${entry.item.id}`);
     visiting.add(entry);
-    const dependencies = entry.requiredItems ?? [];
-    const coverage = entry.item.kind === 'files' ? (entry.item.coveredByPlugin ?? []) : [];
-    const successfulPlugins = new Set<string>();
-    const missing: string[] = [];
-    for (const id of new Set([
-      ...dependencies.map((req) => req.id),
-      ...coverage.map((c) => c.plugin),
-    ])) {
-      const providers = planned.filter(
-        (p) =>
-          p.item.id === id &&
-          forSameReaders(entry, p) &&
-          (id !== 'test-writing' || p.target.agent === 'claude'),
-      );
-      for (const provider of providers) await visit(provider);
-      if (providers.length && providers.every((p) => isComplete(results.get(p)))) {
-        if (providers[0]?.item.kind === 'plugin') successfulPlugins.add(id);
-      } else if (dependencies.some((req) => req.id === id)) missing.push(id);
-    }
+    const { successfulPlugins, missing } = await visitProviders(entry, planned, results, visit);
     visiting.delete(entry);
     visited.add(entry);
-    const details: string[] = [];
+
     if (attempt.signal.aborted) {
-      results.set(entry, { status: 'interrupted', details });
+      results.set(entry, { status: 'interrupted', details: [] });
       return;
     }
     const block = attempt.blockers?.get(entry);
     if (missing.length || block) {
       const reason = block ?? t('Zablokowano przez ', 'Blocked by ') + missing.join(', ');
-      results.set(entry, { status: 'blocked', reason, details });
+      results.set(entry, { status: 'blocked', reason, details: [] });
       attempt.failed(entry, reason);
       return;
     }
-    attempt.start(entry);
-    try {
-      let changed = false;
-      let available = false;
-      await attempt.run(entry, successfulPlugins, (line, outcome) => {
-        if (outcome === 'unchanged') available = true;
-        else if (outcome !== 'info') changed = true;
-        const safe = cleanDiagnostic(line);
-        details.push(safe);
-        if (details.length > MAX_DETAIL_LINES) details.shift();
-        attempt.log(safe);
-      });
-
-      results.set(entry, { status: available && !changed ? 'available' : 'installed', details });
-    } catch (error) {
-      const reason = cleanDiagnostic(messageOf(error));
-      results.set(entry, {
-        status: attempt.signal.aborted ? 'interrupted' : 'failed',
-        reason,
-        details,
-      });
-      attempt.failed(entry, reason);
-    }
+    await runAttempt(entry, successfulPlugins, results, attempt);
   }
+
   for (const entry of planned) await visit(entry);
+}
+
+/** Runs what an entry depends on first, and tells which required items did not complete. */
+async function visitProviders(
+  entry: PlannedItem,
+  planned: readonly PlannedItem[],
+  results: Results,
+  visit: (provider: PlannedItem) => Promise<void>,
+) {
+  const required = new Set((entry.requiredItems ?? []).map(({ id }) => id));
+  const coverage = entry.item.kind === 'files' ? (entry.item.coveredByPlugin ?? []) : [];
+  const successfulPlugins = new Set<string>();
+  const missing: string[] = [];
+  for (const id of new Set([...required, ...coverage.map(({ plugin }) => plugin)])) {
+    const providers = planned.filter(
+      (p) =>
+        p.item.id === id &&
+        forSameReaders(entry, p) &&
+        (id !== 'test-writing' || p.target.agent === 'claude'),
+    );
+    for (const provider of providers) await visit(provider);
+    if (providers.length && providers.every((p) => isComplete(results.get(p)))) {
+      if (providers[0]?.item.kind === 'plugin') successfulPlugins.add(id);
+    } else if (required.has(id)) missing.push(id);
+  }
+  return { successfulPlugins, missing };
+}
+
+async function runAttempt(
+  entry: PlannedItem,
+  successfulPlugins: ReadonlySet<string>,
+  results: Results,
+  attempt: Attempt,
+) {
+  const details: string[] = [];
+  attempt.start(entry);
+  try {
+    let changed = false;
+    let available = false;
+    await attempt.run(entry, successfulPlugins, (line, outcome) => {
+      if (outcome === 'unchanged') available = true;
+      else if (outcome !== 'info') changed = true;
+      const safe = cleanDiagnostic(line);
+      details.push(safe);
+      if (details.length > MAX_DETAIL_LINES) details.shift();
+      attempt.log(safe);
+    });
+
+    results.set(entry, { status: available && !changed ? 'available' : 'installed', details });
+  } catch (error) {
+    const reason = cleanDiagnostic(messageOf(error));
+    results.set(entry, {
+      status: attempt.signal.aborted ? 'interrupted' : 'failed',
+      reason,
+      details,
+    });
+    attempt.failed(entry, reason);
+  }
 }
 
 /** Evaluate each dependency against the original readers, before removing any provider. */

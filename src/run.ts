@@ -419,50 +419,6 @@ export async function run(options: RunOptions): Promise<PlannedItem[]> {
   return p.withSession((signal) => configure({ ...options, signal }));
 }
 
-function previewChanges(
-  planned: readonly PlannedItem[],
-  agents: readonly Agent[],
-  projectDir: string,
-  platform: NodeJS.Platform,
-  draft: AnswerDraft,
-  personalPath: string | undefined,
-  notes: readonly string[],
-  importPath?: string,
-) {
-  const preview = [
-    ...(draft.personal && personalPath && draft.writes.has(personalPath) ? [draft.personal] : []),
-    planSummary(planned, agents, projectDir, platform, importPath),
-    ...[...draft.writes.keys()].map((path) => t('Zapisz odpowiedzi · ', 'Save answers · ') + path),
-  ];
-  const projectPlugins = planned.filter(
-    ({ item, target }) => item.kind === 'plugin' && target.scope === 'project',
-  );
-  if (projectPlugins.length) {
-    preview.push(
-      t(
-        'Pluginy projektu używają marketplace i pamięci podręcznej użytkownika. Po instalacji otwórz nową sesję.',
-        'Project plugins use the agent’s marketplace and user cache. Open a new session after setup.',
-      ) +
-        (projectPlugins.some(({ target }) => target.agent === 'claude')
-          ? t(
-              ' W otwartej sesji Claude Code uruchom /reload-plugins.',
-              ' In an open Claude Code session, run /reload-plugins.',
-            )
-          : ''),
-    );
-  }
-  return [...preview, ...notes].join('\n');
-}
-
-function affectedBySkip(planned: readonly PlannedItem[], entry: PlannedItem) {
-  const affected = [...credentialExclusions(planned, new Set([entry]), new Set())]
-    .filter((p) => p !== entry)
-    .map((p) => itemLabel(p.item));
-  return affected.length
-    ? t('Pominięcie serwera pominie też ', 'Skipping this server also skips ') + affected.join(', ')
-    : '';
-}
-
 async function configure(options: RunOptions): Promise<PlannedItem[]> {
   p.intro('setup-ai');
   const draft = createAnswerDraft();
@@ -537,7 +493,7 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
     }
     if (!options.dryRun || existsSync(options.projectDir))
       preflightWrites(planned, options.projectDir, platform);
-    if (options.interactive) p.stage(() => t('Wymagania', 'Requirements'), 4);
+    if (options.interactive) p.stage(() => t('Wymagania', 'Requirements'), 'requirements');
     const gaps = await sharedProfileBlockers(planned, env);
     const credentials = await credentialChoices(planned, {
       interactive: options.interactive,
@@ -596,7 +552,7 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
     if (notices.length) {
       await presentText(options.interactive, notices.join('\n'), t('Wymagania', 'Requirements'));
     }
-    if (options.interactive) p.stage(() => t('Konfiguracja', 'Configuration'), 5);
+    if (options.interactive) p.stage(() => t('Konfiguracja', 'Configuration'), 'configuration');
     notices.push(
       ...(await configureCollegium(planned, env, options.interactive && !options.dryRun, options)),
     );
@@ -636,7 +592,7 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
       }
     }
     await attachEmbedding(planned, options, machine);
-    if (options.interactive) p.stage(() => t('Przegląd zmian', 'Review changes'), 6);
+    if (options.interactive) p.stage(() => t('Przegląd zmian', 'Review changes'), 'review');
     const compatibility = agentSkips(planned, placement.agents);
     for (const skip of [...skips, ...compatibility]) p.log.info(skip);
     const summary = () =>
@@ -698,6 +654,50 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
   }
 }
 
+function affectedBySkip(planned: readonly PlannedItem[], entry: PlannedItem) {
+  const affected = [...credentialExclusions(planned, new Set([entry]), new Set())]
+    .filter((p) => p !== entry)
+    .map((p) => itemLabel(p.item));
+  return affected.length
+    ? t('Pominięcie serwera pominie też ', 'Skipping this server also skips ') + affected.join(', ')
+    : '';
+}
+
+function previewChanges(
+  planned: readonly PlannedItem[],
+  agents: readonly Agent[],
+  projectDir: string,
+  platform: NodeJS.Platform,
+  draft: AnswerDraft,
+  personalPath: string | undefined,
+  notes: readonly string[],
+  importPath?: string,
+) {
+  const preview = [
+    ...(draft.personal && personalPath && draft.writes.has(personalPath) ? [draft.personal] : []),
+    planSummary(planned, agents, projectDir, platform, importPath),
+    ...[...draft.writes.keys()].map((path) => t('Zapisz odpowiedzi · ', 'Save answers · ') + path),
+  ];
+  const projectPlugins = planned.filter(
+    ({ item, target }) => item.kind === 'plugin' && target.scope === 'project',
+  );
+  if (projectPlugins.length) {
+    preview.push(
+      t(
+        'Pluginy projektu używają marketplace i pamięci podręcznej użytkownika. Po instalacji otwórz nową sesję.',
+        'Project plugins use the agent’s marketplace and user cache. Open a new session after setup.',
+      ) +
+        (projectPlugins.some(({ target }) => target.agent === 'claude')
+          ? t(
+              ' W otwartej sesji Claude Code uruchom /reload-plugins.',
+              ' In an open Claude Code session, run /reload-plugins.',
+            )
+          : ''),
+    );
+  }
+  return [...preview, ...notes].join('\n');
+}
+
 async function presentText(interactive: boolean, content: string, title: string) {
   if (interactive) await p.details(content, title);
   else p.note(content, title);
@@ -723,7 +723,7 @@ async function installPlan(
   const commandsDone = new Set<Item>();
   const commands = planned.filter((entry) => entry.commandCopies);
   for (;;) {
-    if (options.interactive) p.stage(() => t('Instalacja', 'Installation'), 7);
+    if (options.interactive) p.stage(() => t('Instalacja', 'Installation'), 'installation');
     preflightWrites(planned, options.projectDir, platform);
     if (importPath) assertProjectWrites(options.projectDir, [importPath]);
     let last: Item | undefined;
@@ -821,7 +821,7 @@ async function installPlan(
         .filter(([, result]) => !isComplete(result))
         .map(([entry]) => entry);
       const env = options.env ?? process.env;
-      p.stage(() => t('Wymagania', 'Requirements'), 4);
+      p.stage(() => t('Wymagania', 'Requirements'), 'requirements');
       const decision = await credentialChoices(pending, {
         interactive: true,
         dryRun: false,
@@ -930,7 +930,7 @@ async function showReport({
     return false;
   }
 
-  p.stage(heading, 8);
+  p.stage(heading, 'summary');
   let retry = false;
   do {
     const action = await p.select({

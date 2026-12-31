@@ -15,6 +15,46 @@ interface Options {
   coverage?: (entry: PlannedItem) => string;
 }
 
+/** Only collect references. Opp runs after final confirmation for the matching registration. */
+export async function credentialChoices(planned: readonly PlannedItem[], options: Options) {
+  const findings = await mcpFindings(planned);
+  const skipped = new Set<PlannedItem>();
+  const deferred = new Set<PlannedItem>();
+  const references = new Map<PlannedItem, ReadonlyMap<string, string>>();
+  const notes = await webFetchWarnings(findings, options.env);
+  const reminders = new Set<string>();
+  const result = { skipped, deferred, references, notes, reminders };
+  for (const finding of findings) {
+    const { entry, missing, runtime, blocking } = finding;
+    if (!blocking && !(runtime && missing.length)) continue;
+    const initial =
+      entry.item.id === 'firecrawl' && !runtime && !finding.unreadable
+        ? options.env.SETUP_AI_FIRECRAWL_REF
+        : undefined;
+    if (options.interactive && !options.dryRun) {
+      const { action, reference } = await choose(finding, options, initial);
+      if (action === 'back' || action === 'cancel' || !action)
+        return { ...result, action: action ?? 'cancel' };
+      if (action === 'skip') {
+        skipped.add(entry);
+        continue;
+      }
+      if (reference) references.set(entry, reference);
+    } else if (initial) references.set(entry, new Map([['FIRECRAWL_API_KEY', initial]]));
+    if (runtime && missing.length) {
+      deferred.add(entry);
+      for (const variable of missing)
+        reminders.add(
+          t(
+            `Ustaw ${variable} przed uruchomieniem agenta.`,
+            `Set ${variable} before launching the agent.`,
+          ),
+        );
+    }
+  }
+  return { ...result, action: 'continue' };
+}
+
 async function webFetchWarnings(findings: McpFinding[], env: NodeJS.ProcessEnv) {
   const dirs = new Set<string>();
   for (const { entry, agent, scope } of findings) {
@@ -46,25 +86,6 @@ async function webFetchWarnings(findings: McpFinding[], env: NodeJS.ProcessEnv) 
     }
   }
   return warnings;
-}
-
-function explanation({ entry, runtime, unreadable }: McpFinding) {
-  const path = entry.target.mcpConfig;
-  if (unreadable)
-    return t(
-      `Nie można odczytać konfiguracji MCP. Sprawdź ${path}.`,
-      `Could not read the MCP configuration. Check ${path}.`,
-    );
-  if (runtime)
-    return t(
-      'Plik będzie zawierał odwołanie do zmiennej. Ustaw ją przed uruchomieniem agenta.',
-      'The file will reference the variable. Set it before launching the agent.',
-    );
-  const url = entry.item.kind === 'mcp' ? entry.item.server.url : '';
-  return t(
-    `Claude zapisze klucz jawnym tekstem w ${path}. Klucz trafi do ${url}.`,
-    `Claude will store the key in plaintext in ${path}. It will be sent to ${url}.`,
-  );
 }
 
 async function choose(finding: McpFinding, options: Options, initial?: string) {
@@ -107,42 +128,21 @@ async function choose(finding: McpFinding, options: Options, initial?: string) {
   }
 }
 
-/** Only collect references. Opp runs after final confirmation for the matching registration. */
-export async function credentialChoices(planned: readonly PlannedItem[], options: Options) {
-  const findings = await mcpFindings(planned);
-  const skipped = new Set<PlannedItem>();
-  const deferred = new Set<PlannedItem>();
-  const references = new Map<PlannedItem, ReadonlyMap<string, string>>();
-  const notes = await webFetchWarnings(findings, options.env);
-  const reminders = new Set<string>();
-  const result = { skipped, deferred, references, notes, reminders };
-  for (const finding of findings) {
-    const { entry, missing, runtime, blocking } = finding;
-    if (!blocking && !(runtime && missing.length)) continue;
-    const initial =
-      entry.item.id === 'firecrawl' && !runtime && !finding.unreadable
-        ? options.env.SETUP_AI_FIRECRAWL_REF
-        : undefined;
-    if (options.interactive && !options.dryRun) {
-      const { action, reference } = await choose(finding, options, initial);
-      if (action === 'back' || action === 'cancel' || !action)
-        return { ...result, action: action ?? 'cancel' };
-      if (action === 'skip') {
-        skipped.add(entry);
-        continue;
-      }
-      if (reference) references.set(entry, reference);
-    } else if (initial) references.set(entry, new Map([['FIRECRAWL_API_KEY', initial]]));
-    if (runtime && missing.length) {
-      deferred.add(entry);
-      for (const variable of missing)
-        reminders.add(
-          t(
-            `Ustaw ${variable} przed uruchomieniem agenta.`,
-            `Set ${variable} before launching the agent.`,
-          ),
-        );
-    }
-  }
-  return { ...result, action: 'continue' };
+function explanation({ entry, runtime, unreadable }: McpFinding) {
+  const path = entry.target.mcpConfig;
+  if (unreadable)
+    return t(
+      `Nie można odczytać konfiguracji MCP. Sprawdź ${path}.`,
+      `Could not read the MCP configuration. Check ${path}.`,
+    );
+  if (runtime)
+    return t(
+      'Plik będzie zawierał odwołanie do zmiennej. Ustaw ją przed uruchomieniem agenta.',
+      'The file will reference the variable. Set it before launching the agent.',
+    );
+  const url = entry.item.kind === 'mcp' ? entry.item.server.url : '';
+  return t(
+    `Claude zapisze klucz jawnym tekstem w ${path}. Klucz trafi do ${url}.`,
+    `Claude will store the key in plaintext in ${path}. It will be sent to ${url}.`,
+  );
 }

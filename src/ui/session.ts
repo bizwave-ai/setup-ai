@@ -13,6 +13,7 @@ import {
 } from './layout.ts';
 import { switchLocale, t } from './locale.ts';
 import { drawProgress, type InstallProgress } from './progress.ts';
+import { stepProgress, type WizardStep } from './steps.ts';
 
 export const terminalStreams = { input: process.stdin, output: process.stdout };
 
@@ -35,7 +36,7 @@ class TerminalSession {
   private scene?: Scene;
   private activity?: string;
   installation?: InstallProgress;
-  private stage?: { label: StageLabel; step?: number };
+  private stage?: { label: StageLabel; step?: WizardStep };
   finalMessage?: string;
   private transcript: Message[] = [];
   private pendingNotes: Message[] = [];
@@ -105,7 +106,7 @@ class TerminalSession {
     });
   }
 
-  setStage(label: StageLabel, step?: number) {
+  setStage(label: StageLabel, step?: WizardStep) {
     this.installation = undefined;
     this.stage = { label, step };
     this.activity = undefined;
@@ -116,7 +117,7 @@ class TerminalSession {
     if (!this.stage) return t('Konfiguracja', 'Configuration');
     const { label, step } = this.stage;
     const name = typeof label === 'string' ? label : label();
-    return step ? `${step}/8   ${name}` : name;
+    return step ? `${stepProgress(step)}   ${name}` : name;
   }
 
   record(message: Message, note: boolean) {
@@ -257,7 +258,7 @@ export function setActivity(message?: string) {
   return true;
 }
 
-export function stage(label: StageLabel, step?: number) {
+export function stage(label: StageLabel, step?: WizardStep) {
   session?.setStage(label, step);
 }
 

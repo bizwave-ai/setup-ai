@@ -159,6 +159,59 @@ async function assertPrivateDestination(target: Target) {
   );
 }
 
+/** Reads the missing keys through opp, unless the existing registration already works. */
+async function resolveHeaders(
+  item: McpItem,
+  target: Target,
+  existing: Json | undefined,
+  { oppReferences, signal }: InstallContext,
+) {
+  const fromEnv = headerValues(item);
+  if (!oppReferences || !fromEnv.missing.length || compatibleClaudeServer(item, existing))
+    return fromEnv;
+
+  await assertPrivateDestination(target);
+  const resolved = new Map<string, string>();
+  for (const variable of new Set(fromEnv.missing)) {
+    const reference = oppReferences.get(variable);
+    if (reference) resolved.set(variable, await readOpp(reference, signal));
+  }
+  return headerValues(item, resolved);
+}
+
+async function replaceRegistration(
+  name: string,
+  server: Json,
+  target: Target,
+  { oppReferences, signal }: InstallContext,
+  registered: boolean,
+) {
+  const options = { cwd: target.projectDir, env: target.env, signal, nodePath: false };
+  if (registered) {
+    // The Claude CLI cannot replace a server atomically. Preserve the pre-run state.
+    signal?.throwIfAborted();
+    const path = await realpath(target.mcpConfig);
+    await copyBackup(path, path + BACKUP_SUFFIX);
+    await exec({ cmd: 'claude', args: ['mcp', 'remove', '-s', 'user', name] }, options);
+  }
+
+  try {
+    await exec(
+      { cmd: 'claude', args: ['mcp', 'add-json', '-s', 'user', name, '-'] },
+      { ...options, stdin: JSON.stringify(server) },
+    );
+  } catch (error) {
+    if (!oppReferences) throw error;
+    signal?.throwIfAborted();
+    throw new Error(
+      t(
+        `Nie udało się zarejestrować ${name} w Claude. Sprawdź CLI i uprawnienia.`,
+        `Failed to register ${name} with Claude. Check the CLI and permissions.`,
+      ),
+    );
+  }
+}
+
 export class McpInstaller implements Installer<McpItem> {
   plan(item: McpItem, target: Target): Change[] {
     const { name, url, headers = {} } = item.server;
@@ -178,24 +231,12 @@ export class McpInstaller implements Installer<McpItem> {
     }
   }
 
-  private async installClaude(
-    item: McpItem,
-    target: Target,
-    { log, signal, backups, oppReferences }: InstallContext,
-  ): Promise<void> {
+  private async installClaude(item: McpItem, target: Target, ctx: InstallContext): Promise<void> {
+    const { log, backups } = ctx;
     const { name, url } = item.server;
     const current = (await readJson(target.mcpConfig))?.mcpServers as Json | undefined;
     const existing = current?.[name] as Json | undefined;
-    let { headers, missing } = headerValues(item);
-    if (oppReferences && missing.length && !compatibleClaudeServer(item, existing)) {
-      await assertPrivateDestination(target);
-      const resolved = new Map<string, string>();
-      for (const variable of new Set(missing)) {
-        const reference = oppReferences.get(variable);
-        if (reference) resolved.set(variable, await readOpp(reference, signal));
-      }
-      ({ headers, missing } = headerValues(item, resolved));
-    }
+    const { headers, missing } = await resolveHeaders(item, target, existing, ctx);
     await trackExistingBackup(target.mcpConfig, backups);
 
     if (missing.length > 0) {
@@ -232,29 +273,7 @@ export class McpInstaller implements Installer<McpItem> {
     }
 
     if (Object.keys(headers).length) await assertPrivateDestination(target);
-    const options = { cwd: target.projectDir, env: target.env, signal, nodePath: false };
-    if (existing) {
-      // The Claude CLI cannot replace a server atomically. Preserve the pre-run state.
-      signal?.throwIfAborted();
-      const path = await realpath(target.mcpConfig);
-      await copyBackup(path, path + BACKUP_SUFFIX);
-      await exec({ cmd: 'claude', args: ['mcp', 'remove', '-s', 'user', name] }, options);
-    }
-    try {
-      await exec(
-        { cmd: 'claude', args: ['mcp', 'add-json', '-s', 'user', name, '-'] },
-        { ...options, stdin: JSON.stringify(next) },
-      );
-    } catch (error) {
-      if (!oppReferences) throw error;
-      signal?.throwIfAborted();
-      throw new Error(
-        t(
-          `Nie udało się zarejestrować ${name} w Claude. Sprawdź CLI i uprawnienia.`,
-          `Failed to register ${name} with Claude. Check the CLI and permissions.`,
-        ),
-      );
-    }
+    await replaceRegistration(name, next, target, ctx, Boolean(existing));
     log(
       t(
         `${existing ? 'Zaktualizowano' : 'Zarejestrowano'} ${name}`,

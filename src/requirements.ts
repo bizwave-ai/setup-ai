@@ -1,6 +1,7 @@
 import { accessSync, constants } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import type { Agent, Scope } from './catalog/types.ts';
+import { BROWSER_RUNTIME } from './dependencies.ts';
 import { credentialExclusions, isComplete, type Results } from './execution.ts';
 import { inspectMcp } from './installers/mcp.ts';
 import type { PlannedItem } from './selection.ts';
@@ -76,67 +77,16 @@ export async function requirements(
         'One Password Service Account — protection hooks are not selected.',
       ),
     );
-  if (selected('agent-browser-runtime'))
+  if (selected(BROWSER_RUNTIME))
     notes.add(
       t(
         'Agent Browser może pobrać Chromium do katalogu użytkownika (kilkaset MB).',
         'Agent Browser may download Chromium into your home directory (several hundred MB).',
       ),
     );
-  for (const finding of await mcpFindings(planned)) {
-    const { entry, server, profile, agent, missing, registered, conflict, runtime } = finding;
-    const label = `${server} · ${profile ?? agent}`;
-    if (finding.unreadable) {
-      notes.add(
-        label +
-          t(
-            ' — sprawdź konfigurację MCP. Nie udało się jej odczytać.',
-            ' — could not read MCP configuration. Check the file.',
-          ),
-      );
-      continue;
-    }
-    if (conflict)
-      notes.add(
-        label +
-          t(
-            ' — inny URL w konfiguracji. Rejestracja zmieni adres.',
-            ' — existing URL differs. Registration will change it.',
-          ),
-      );
-    const vars = missing.join(', ');
-    const usesEnv =
-      entry.item.kind === 'mcp' &&
-      Object.values(entry.item.server.headers ?? {}).some((spec) => process.env[spec.env]?.trim());
-    if (references?.has(entry) || (!runtime && usesEnv && !missing.length)) {
-      notes.add(
-        label +
-          t(
-            ' — Claude zapisze klucz jawnym tekstem w ',
-            ' — Claude will store the key in plaintext in ',
-          ) +
-          entry.target.mcpConfig,
-      );
-    } else if (missing.length && (runtime || !registered)) {
-      notes.add(
-        label +
-          ' — ' +
-          (runtime
-            ? t(`ustaw ${vars} przed uruchomieniem.`, `set ${vars} before launch.`)
-            : t(
-                `brak ${vars}. Rejestracja i zależne reguły są zablokowane.`,
-                `missing ${vars}. Registration and dependent rules are blocked.`,
-              )),
-      );
-    }
-    if (!runtime && !registered && !available('claude', env))
-      notes.add(
-        t(
-          'Brak Claude Code w PATH. Rejestracja MCP wymaga CLI.',
-          'Claude Code is missing from PATH. Registering MCP requires the CLI.',
-        ),
-      );
-  }
+  for (const finding of await mcpFindings(planned))
+    for (const note of mcpFindingNotes(finding, env, references?.has(finding.entry) ?? false))
+      notes.add(note);
   if (selected('firecrawl') && selected('claude-no-web-fetch'))
     notes.add(
       t(
@@ -145,6 +95,67 @@ export async function requirements(
       ),
     );
   return [...notes];
+}
+
+function mcpFindingNotes(
+  { entry, server, profile, agent, missing, registered, conflict, runtime, unreadable }: McpFinding,
+  env: NodeJS.ProcessEnv,
+  hasReference: boolean,
+): string[] {
+  const label = `${server} · ${profile ?? agent}`;
+  if (unreadable)
+    return [
+      label +
+        t(
+          ' — sprawdź konfigurację MCP. Nie udało się jej odczytać.',
+          ' — could not read MCP configuration. Check the file.',
+        ),
+    ];
+
+  const notes: string[] = [];
+  if (conflict)
+    notes.push(
+      label +
+        t(
+          ' — inny URL w konfiguracji. Rejestracja zmieni adres.',
+          ' — existing URL differs. Registration will change it.',
+        ),
+    );
+
+  const vars = missing.join(', ');
+  const usesEnv =
+    entry.item.kind === 'mcp' &&
+    Object.values(entry.item.server.headers ?? {}).some((spec) => process.env[spec.env]?.trim());
+  if (hasReference || (!runtime && usesEnv && !missing.length)) {
+    notes.push(
+      label +
+        t(
+          ' — Claude zapisze klucz jawnym tekstem w ',
+          ' — Claude will store the key in plaintext in ',
+        ) +
+        entry.target.mcpConfig,
+    );
+  } else if (missing.length && (runtime || !registered)) {
+    notes.push(
+      label +
+        ' — ' +
+        (runtime
+          ? t(`ustaw ${vars} przed uruchomieniem.`, `set ${vars} before launch.`)
+          : t(
+              `brak ${vars}. Rejestracja i zależne reguły są zablokowane.`,
+              `missing ${vars}. Registration and dependent rules are blocked.`,
+            )),
+    );
+  }
+
+  if (!runtime && !registered && !available('claude', env))
+    notes.push(
+      t(
+        'Brak Claude Code w PATH. Rejestracja MCP wymaga CLI.',
+        'Claude Code is missing from PATH. Registering MCP requires the CLI.',
+      ),
+    );
+  return notes;
 }
 
 /** Unselected CCS profiles can still read the same instructions. Inspect them without registering servers. */

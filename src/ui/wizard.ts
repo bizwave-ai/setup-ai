@@ -17,6 +17,7 @@ import {
 import { scopeName, switchLocale, t } from './locale.ts';
 import { draw, geometry, type Line, show } from './screen.ts';
 import { cancelSession } from './session.ts';
+import { stepProgress } from './steps.ts';
 
 type Entry = Group['entries'][number];
 type Direction = 'left' | 'right' | 'tab';
@@ -340,7 +341,7 @@ export function wizard(
       const totals = count
         ? `${scopeName('project')} ${count.projectItems.length}${mixed ? ` · ${scopeName('global')} ${count.globalItems.length}` : ''}`
         : '';
-      const progress = stage === 'agents' ? '1/8' : catalogPage ? '3/8' : '2/8';
+      const progress = stepProgress(stage === 'instances' ? 'scope' : stage);
       const heading = [title, ...path.map((p) => t(...p.group.titles))].join('  /  ');
       const selected = rows[Math.min(at, rows.length - 1)];
       if (expanded && selected) {
@@ -411,8 +412,14 @@ export function wizard(
       const rows = lines();
       const { width, start, count } = geometry(f, at, rows.length);
       if (m && (m.action === 'move' || m.action === 'press')) {
-        const index = start + m.y - 5;
-        if (m.x < 2 || m.x >= width + 2 || m.y < 5 || m.y >= 5 + count || !rows[index])
+        const index = start + m.y - BODY_TOP;
+        if (
+          m.x < 2 ||
+          m.x >= width + 2 ||
+          m.y < BODY_TOP ||
+          m.y >= BODY_TOP + count ||
+          !rows[index]
+        )
           return false;
         at = index;
         if (m.action === 'press' && m.button === 'left') {

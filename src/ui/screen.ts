@@ -1,5 +1,5 @@
 import { type Frame, paint, text, truncate, widthOf, wrap } from 'tui';
-import { type Action, actions, fits, header } from './layout.ts';
+import { type Action, actions, BODY_TOP, fits, header } from './layout.ts';
 
 export { header } from './layout.ts';
 export { show } from './session.ts';
@@ -44,7 +44,7 @@ export function draw(f: Frame, page: Page) {
     theme.info,
   );
   for (const [i, row] of lines.slice(start, start + count).entries()) {
-    const y = 5 + i;
+    const y = BODY_TOP + i;
     const focus = i + start === index;
     const style = focus ? { bold: true, inverse: true } : undefined;
     if (focus) paint(f, { x: 2, y, columns: width, rows: 1 }, style);
@@ -54,8 +54,8 @@ export function draw(f: Frame, page: Page) {
   }
   const x = wide ? width + 6 : 2;
   const dx = Math.max(1, w - x - 2);
-  let y = wide ? 5 : 6 + Math.min(count, lines.length);
-  if (wide) for (let i = 5; i < h - 6; i++) text(f, width + 3, i, '│', theme.border);
+  let y = wide ? BODY_TOP : BODY_TOP + 1 + Math.min(count, lines.length);
+  if (wide) for (let i = BODY_TOP; i < h - 6; i++) text(f, width + 3, i, '│', theme.border);
   if (selected) {
     if (wide) {
       text(f, x, y++, truncate(selected.title, dx), theme.primary);

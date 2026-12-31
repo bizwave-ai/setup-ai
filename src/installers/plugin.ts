@@ -126,6 +126,50 @@ async function installOmp(item: PluginItem, target: Target, ctx: InstallContext)
   }
 }
 
+async function installCodex(item: PluginItem, target: Target, ctx: InstallContext): Promise<void> {
+  if (target.scope !== 'global') throw new Error('Codex plugins require user scope');
+  const options = { cwd: target.projectDir, env: target.env, signal: ctx.signal };
+  const run = (command: Command) => exec(command, { ...options, onLine: ctx.log });
+
+  const raw = await capture(
+    { cmd: 'codex', args: ['plugin', 'marketplace', 'list', '--json'] },
+    options,
+  );
+  const { marketplaces } = JSON.parse(raw) as { marketplaces: KnownMarketplace[] };
+  if (!marketplaces.some((m) => m.name === item.marketplace.name))
+    await run(addMarketplace(item, target));
+  await run(installPlugin(item, target));
+}
+
+/** A separate idempotent install keeps a rejected configuration distinct from an install failure. */
+async function configureInstalledPlugin(item: PluginItem, target: Target, ctx: InstallContext) {
+  const [configure] = configuration(item, target);
+  if (!configure || !item.collegium) return;
+  const { changes, pending } = item.collegium;
+
+  try {
+    await exec(configure, {
+      cwd: target.projectDir,
+      env: target.env,
+      signal: ctx.signal,
+      onLine: ctx.log,
+    });
+    const saved = await savedCollegium(target.dir);
+    const confirmed = Object.entries(changes).every(
+      ([key, value]) => saved[key as keyof typeof saved] === value,
+    );
+    if (confirmed) return;
+  } catch {
+    ctx.signal?.throwIfAborted();
+  }
+
+  Object.assign(pending, changes);
+  ctx.log(
+    t('Nie potwierdzono konfiguracji Collegium.', 'Could not verify Collegium configuration.'),
+    'info',
+  );
+}
+
 async function listJson<T>(
   subcommand: string[],
   target: Target,
@@ -182,22 +226,11 @@ export class PluginInstaller implements Installer<PluginItem> {
       logWrite(ctx.log, result, path, ' ');
     }
     if (target.agent === 'omp') return installOmp(item, target, ctx);
+    if (target.agent === 'codex') return installCodex(item, target, ctx);
     const { log, signal } = ctx;
     const run = (command: Command) =>
       exec(command, { cwd: target.projectDir, env: target.env, signal, onLine: log });
 
-    if (target.agent === 'codex') {
-      if (target.scope !== 'global') throw new Error('Codex plugins require user scope');
-      const raw = await capture(
-        { cmd: 'codex', args: ['plugin', 'marketplace', 'list', '--json'] },
-        { cwd: target.projectDir, env: target.env, signal },
-      );
-      const { marketplaces } = JSON.parse(raw) as { marketplaces: KnownMarketplace[] };
-      if (!marketplaces.some((m) => m.name === item.marketplace.name))
-        await run(addMarketplace(item, target));
-      await run(installPlugin(item, target));
-      return;
-    }
     // A non-strict project must declare the marketplace itself; a strict one already did so above.
     const marketplaceReady =
       target.scope === 'global' || target.strictProject
@@ -234,26 +267,6 @@ export class PluginInstaller implements Installer<PluginItem> {
       log(t(`Plugin ${id} jest już zainstalowany.`, `${id} already installed`), 'unchanged');
     else await run(installPlugin(item, target));
 
-    // A separate idempotent install keeps a rejected configuration distinct from an install failure.
-    const [configure] = configuration(item, target);
-    if (configure && item.collegium) {
-      try {
-        await run(configure);
-        const saved = await savedCollegium(target.dir);
-        if (
-          Object.entries(item.collegium.changes).every(
-            ([key, value]) => saved[key as keyof typeof saved] === value,
-          )
-        )
-          return;
-      } catch {
-        signal?.throwIfAborted();
-      }
-      Object.assign(item.collegium.pending, item.collegium.changes);
-      log(
-        t('Nie potwierdzono konfiguracji Collegium.', 'Could not verify Collegium configuration.'),
-        'info',
-      );
-    }
+    await configureInstalledPlugin(item, target, ctx);
   }
 }

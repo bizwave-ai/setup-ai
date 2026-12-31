@@ -25,6 +25,75 @@ interface Flags {
   collegiumOmp?: Choice;
 }
 
+export async function configureCollegium(
+  planned: readonly PlannedItem[],
+  env: NodeJS.ProcessEnv,
+  interactive: boolean,
+  flags: Flags = {},
+) {
+  const notices: string[] = [];
+  for (const entry of planned) {
+    const { item, target } = entry;
+    if (item.kind !== 'plugin' || item.id !== 'collegium' || target.agent !== 'claude') continue;
+    const { existing, issues } = await inspect(target, env);
+    const profile = profileName(target);
+    const changes: BackendValues = {};
+    const pending: CollegiumPlan['pending'] = {};
+    const info = [
+      t('Collegium wymaga włączonych mods w Claude Code.', 'Collegium requires Claude Code mods.'),
+      ...issues,
+    ];
+    const context = [...info];
+    for (const key of BACKENDS) {
+      const current = existing[key];
+      const missing = !available(key, env);
+      const note = missing ? t(`Brak ${key} w PATH.`, `${key} missing from PATH.`) : '';
+      if (note) context.push(note);
+      const flag = key === 'codex' ? flags.collegiumCodex : flags.collegiumOmp;
+      const choice =
+        flag ??
+        (interactive
+          ? answered(
+              await p.select({
+                message: () =>
+                  t(
+                    `Collegium · ${profile} · delegowanie do ${key}`,
+                    `Collegium · ${profile} · delegate to ${key}`,
+                  ),
+                context: () => [warning(key), note, ...info].filter(Boolean).join('\n'),
+                initialValue: 'keep',
+                options: [
+                  {
+                    value: 'keep',
+                    label: () =>
+                      current === undefined
+                        ? t('Ustaw później', 'Set up later')
+                        : t(
+                            `Zachowaj (${current ? 'wł.' : 'wył.'})`,
+                            `Keep (${current ? 'on' : 'off'})`,
+                          ),
+                  },
+                  { value: 'off', label: () => t('Wyłącz', 'Disable') },
+                  { value: 'on', label: () => t('Zezwól', 'Allow') },
+                ],
+              }),
+            )
+          : 'keep');
+      if (choice === 'keep') {
+        if (current === undefined) pending[key] = 'later';
+      } else if (current !== (choice === 'on')) {
+        const enable = choice === 'on';
+        if (enable) context.push(warning(key));
+        if (issues.length || (enable && missing)) pending[key] = enable;
+        else changes[key] = enable;
+      }
+    }
+    entry.item = { ...item, collegium: { changes, pending } };
+    notices.push(`Collegium · ${profile} — ${context.join(' ')}`, ...collegiumActions([entry]));
+  }
+  return notices;
+}
+
 /** Where an organization deploys the settings a user cannot override. */
 function managedSettingsDir(platform = process.platform): string {
   if (platform === 'darwin') return '/Library/Application Support/ClaudeCode';
@@ -123,75 +192,6 @@ function warning(key: Backend) {
         'OMP wysyła kod do dostawcy modelu. Przy zapisie może wykonać dowolne polecenie bez piaskownicy.',
         'OMP sends code to its model provider. Write runs can execute arbitrary commands without a sandbox.',
       );
-}
-
-export async function configureCollegium(
-  planned: readonly PlannedItem[],
-  env: NodeJS.ProcessEnv,
-  interactive: boolean,
-  flags: Flags = {},
-) {
-  const notices: string[] = [];
-  for (const entry of planned) {
-    const { item, target } = entry;
-    if (item.kind !== 'plugin' || item.id !== 'collegium' || target.agent !== 'claude') continue;
-    const { existing, issues } = await inspect(target, env);
-    const profile = profileName(target);
-    const changes: BackendValues = {};
-    const pending: CollegiumPlan['pending'] = {};
-    const info = [
-      t('Collegium wymaga włączonych mods w Claude Code.', 'Collegium requires Claude Code mods.'),
-      ...issues,
-    ];
-    const context = [...info];
-    for (const key of BACKENDS) {
-      const current = existing[key];
-      const missing = !available(key, env);
-      const note = missing ? t(`Brak ${key} w PATH.`, `${key} missing from PATH.`) : '';
-      if (note) context.push(note);
-      const flag = key === 'codex' ? flags.collegiumCodex : flags.collegiumOmp;
-      const choice =
-        flag ??
-        (interactive
-          ? answered(
-              await p.select({
-                message: () =>
-                  t(
-                    `Collegium · ${profile} · delegowanie do ${key}`,
-                    `Collegium · ${profile} · delegate to ${key}`,
-                  ),
-                context: () => [warning(key), note, ...info].filter(Boolean).join('\n'),
-                initialValue: 'keep',
-                options: [
-                  {
-                    value: 'keep',
-                    label: () =>
-                      current === undefined
-                        ? t('Ustaw później', 'Set up later')
-                        : t(
-                            `Zachowaj (${current ? 'wł.' : 'wył.'})`,
-                            `Keep (${current ? 'on' : 'off'})`,
-                          ),
-                  },
-                  { value: 'off', label: () => t('Wyłącz', 'Disable') },
-                  { value: 'on', label: () => t('Zezwól', 'Allow') },
-                ],
-              }),
-            )
-          : 'keep');
-      if (choice === 'keep') {
-        if (current === undefined) pending[key] = 'later';
-      } else if (current !== (choice === 'on')) {
-        const enable = choice === 'on';
-        if (enable) context.push(warning(key));
-        if (issues.length || (enable && missing)) pending[key] = enable;
-        else changes[key] = enable;
-      }
-    }
-    entry.item = { ...item, collegium: { changes, pending } };
-    notices.push(`Collegium · ${profile} — ${context.join(' ')}`, ...collegiumActions([entry]));
-  }
-  return notices;
 }
 
 export function collegiumActions(entries: readonly PlannedItem[]) {

@@ -9,6 +9,7 @@ import {
 } from './catalog/catalog.ts';
 import type { Agent, CategoryId, FilesItem, Item, Scope } from './catalog/types.ts';
 import {
+  BROWSER_RUNTIME,
   type ItemRef,
   reconcilePlacement,
   requiredItems,
@@ -375,9 +376,7 @@ export function placementChoices(
         return (
           leaf !== undefined &&
           agentsAt(leaf, scope).length > 0 &&
-          (id !== 'agent-browser-runtime' ||
-            exact.global === undefined ||
-            exact.global.includes(id)) &&
+          (id !== BROWSER_RUNTIME || exact.global === undefined || exact.global.includes(id)) &&
           (!explicit.has(id) || selected.get(id) === scope)
         );
       },
