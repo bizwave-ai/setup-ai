@@ -37,8 +37,7 @@ export async function configureCollegium(
     if (item.kind !== 'plugin' || item.id !== 'collegium' || target.agent !== 'claude') continue;
     const { existing, issues } = await inspect(target, env);
     const profile = profileName(target);
-    const changes: BackendValues = {};
-    const pending: CollegiumPlan['pending'] = {};
+    const plan: CollegiumPlan = { changes: {}, pending: {} };
     const info = [
       t('Collegium wymaga włączonych mods w Claude Code.', 'Collegium requires Claude Code mods.'),
       ...issues,
@@ -52,46 +51,67 @@ export async function configureCollegium(
       const flag = key === 'codex' ? flags.collegiumCodex : flags.collegiumOmp;
       const choice =
         flag ??
-        (interactive
-          ? answered(
-              await p.select({
-                message: () =>
-                  t(
-                    `Collegium · ${profile} · delegowanie do ${key}`,
-                    `Collegium · ${profile} · delegate to ${key}`,
-                  ),
-                context: () => [warning(key), note, ...info].filter(Boolean).join('\n'),
-                initialValue: 'keep',
-                options: [
-                  {
-                    value: 'keep',
-                    label: () =>
-                      current === undefined
-                        ? t('Ustaw później', 'Set up later')
-                        : t(
-                            `Zachowaj (${current ? 'wł.' : 'wył.'})`,
-                            `Keep (${current ? 'on' : 'off'})`,
-                          ),
-                  },
-                  { value: 'off', label: () => t('Wyłącz', 'Disable') },
-                  { value: 'on', label: () => t('Zezwól', 'Allow') },
-                ],
-              }),
-            )
-          : 'keep');
-      if (choice === 'keep') {
-        if (current === undefined) pending[key] = 'later';
-      } else if (current !== (choice === 'on')) {
-        const enable = choice === 'on';
-        if (enable) context.push(warning(key));
-        if (issues.length || (enable && missing)) pending[key] = enable;
-        else changes[key] = enable;
-      }
+        (interactive ? await askBackendConsent(key, profile, current, [note, ...info]) : 'keep');
+      if (choice === 'on' && !current) context.push(warning(key));
+      recordChoice(plan, key, { choice, current, canEnable: !missing, canSave: !issues.length });
     }
-    entry.item = { ...item, collegium: { changes, pending } };
+    entry.item = { ...item, collegium: plan };
     notices.push(`Collegium · ${profile} — ${context.join(' ')}`, ...collegiumActions([entry]));
   }
   return notices;
+}
+
+async function askBackendConsent(
+  key: Backend,
+  profile: string,
+  current: boolean | undefined,
+  notes: readonly string[],
+): Promise<Choice | 'keep'> {
+  return answered(
+    await p.select<Choice | 'keep'>({
+      message: () =>
+        t(
+          `Collegium · ${profile} · delegowanie do ${key}`,
+          `Collegium · ${profile} · delegate to ${key}`,
+        ),
+      context: () => [warning(key), ...notes].filter(Boolean).join('\n'),
+      initialValue: 'keep',
+      options: [
+        {
+          value: 'keep',
+          label: () =>
+            current === undefined
+              ? t('Ustaw później', 'Set up later')
+              : t(`Zachowaj (${current ? 'wł.' : 'wył.'})`, `Keep (${current ? 'on' : 'off'})`),
+        },
+        { value: 'off', label: () => t('Wyłącz', 'Disable') },
+        { value: 'on', label: () => t('Zezwól', 'Allow') },
+      ],
+    }),
+  );
+}
+
+interface BackendChoice {
+  choice: Choice | 'keep';
+  current: boolean | undefined;
+  canEnable: boolean;
+  canSave: boolean;
+}
+
+/** Sorts a choice into what setup saves itself and what the user has to configure by hand. */
+function recordChoice(
+  { changes, pending }: CollegiumPlan,
+  key: Backend,
+  { choice, current, canEnable, canSave }: BackendChoice,
+) {
+  if (choice === 'keep') {
+    if (current === undefined) pending[key] = 'later';
+    return;
+  }
+  const enable = choice === 'on';
+  if (current === enable) return;
+  if (canSave && (!enable || canEnable)) changes[key] = enable;
+  else pending[key] = enable;
 }
 
 /** Where an organization deploys the settings a user cannot override. */
@@ -107,43 +127,59 @@ async function inspect(target: Target, env: NodeJS.ProcessEnv) {
   let existing: BackendValues = {};
   try {
     existing = await savedCollegium(dir);
-    for (const folder of new Set([dir, target.dir, managedSettingsDir()])) {
-      for (const name of ['settings.json', 'settings.local.json', 'managed-settings.json']) {
-        const path = join(folder, name);
-        const raw = await readIfExists(path);
-        if (!raw) continue;
-        const settings = JSON.parse(raw.toString());
-        if (settings.disableAllHooks === true || settings.allowManagedModsOnly === true)
-          issues.push(
-            t(
-              `Sprawdź ograniczenia mods i hooków w ${path}.`,
-              `Check mod and hook restrictions in ${path}.`,
-            ),
-          );
-      }
-    }
-    const settings = lstatSync(join(dir, 'settings.json'), { throwIfNoEntry: false });
-    const sharesSettings =
-      settings?.isSymbolicLink() ||
-      (settings?.nlink ?? 0) > 1 ||
-      findConfigDirs(env).some(
-        (cfg) => cfg.agent === 'claude' && cfg.dir !== dir && filesDir(cfg.dir) === filesDir(dir),
-      );
-    if (target.scope === 'global' && sharesSettings)
-      issues.push(
+    for (const folder of new Set([dir, target.dir, managedSettingsDir()]))
+      for (const name of ['settings.json', 'settings.local.json', 'managed-settings.json'])
+        issues.push(...(await settingsIssues(join(folder, name))));
+    if (target.scope === 'global') issues.push(...sharedProfileIssue(dir, env));
+  } catch {
+    issues.push(t('Nie udało się odczytać ustawień Claude.', 'Could not read Claude settings.'));
+  }
+  issues.push(...(await cliIssues({ ...env, ...target.env })));
+  // Even with --scope project, Claude saves --config in the user's settings.
+  if (target.scope === 'project')
+    issues.push(
+      t(
+        'Claude zapisuje te zgody dla całego profilu. W projekcie przygotujemy tylko instrukcję ręczną.',
+        'Claude saves consent for the whole profile. Project setup will only provide manual instructions.',
+      ),
+    );
+  return { existing, issues };
+}
+
+async function settingsIssues(path: string): Promise<string[]> {
+  const raw = await readIfExists(path);
+  if (!raw) return [];
+  const settings = JSON.parse(raw.toString());
+  if (settings.disableAllHooks !== true && settings.allowManagedModsOnly !== true) return [];
+  return [
+    t(
+      `Sprawdź ograniczenia mods i hooków w ${path}.`,
+      `Check mod and hook restrictions in ${path}.`,
+    ),
+  ];
+}
+
+function sharedProfileIssue(dir: string, env: NodeJS.ProcessEnv): string[] {
+  const settings = lstatSync(join(dir, 'settings.json'), { throwIfNoEntry: false });
+  const sharesSettings =
+    settings?.isSymbolicLink() ||
+    (settings?.nlink ?? 0) > 1 ||
+    findConfigDirs(env).some(
+      (cfg) => cfg.agent === 'claude' && cfg.dir !== dir && filesDir(cfg.dir) === filesDir(dir),
+    );
+  return sharesSettings
+    ? [
         t(
           'Profil ma współdzielone ustawienia.',
           'This profile shares settings with other profiles.',
         ),
-      );
-  } catch {
-    issues.push(t('Nie udało się odczytać ustawień Claude.', 'Could not read Claude settings.'));
-  }
-  const options = {
-    nodePath: false,
-    env: { ...env, ...target.env },
-    signal: AbortSignal.timeout(3000),
-  };
+      ]
+    : [];
+}
+
+async function cliIssues(env: NodeJS.ProcessEnv): Promise<string[]> {
+  const issues: string[] = [];
+  const options = { nodePath: false, env, signal: AbortSignal.timeout(3000) };
   try {
     const version = await capture({ cmd: 'claude', args: ['--version'] }, options);
     const match = version.match(/(\d+)\.(\d+)\.(\d+)/);
@@ -170,15 +206,7 @@ async function inspect(target: Target, env: NodeJS.ProcessEnv) {
       ),
     );
   }
-  // Even with --scope project, Claude saves --config in the user's settings.
-  if (target.scope === 'project')
-    issues.push(
-      t(
-        'Claude zapisuje te zgody dla całego profilu. W projekcie przygotujemy tylko instrukcję ręczną.',
-        'Claude saves consent for the whole profile. Project setup will only provide manual instructions.',
-      ),
-    );
-  return { existing, issues };
+  return issues;
 }
 
 function profileName(target: Target) {
