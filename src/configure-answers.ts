@@ -493,17 +493,15 @@ function withSections(
       next = { ...item, claudeMd: item.claudeMd.flatMap(replace) };
       replaced.set(item, next);
     }
-    if (
+    const isEmptyItem =
       !next.claudeMd?.length &&
       !next.files.length &&
       !next.settings &&
       !next.hooks?.length &&
       !next.directories?.length &&
       !next.bundledCommands?.length &&
-      !next.projectOpCommands?.length
-    ) {
-      return [];
-    }
+      !next.projectOpCommands?.length;
+    if (isEmptyItem) return [];
     return [{ ...entry, item: next }];
   });
 }

@@ -14,6 +14,8 @@ const backends = ['codex', 'omp'] as const;
 type Backend = (typeof backends)[number];
 type Values = Partial<Record<Backend, boolean>>;
 type Choice = 'on' | 'off';
+const MIN_CLAUDE_VERSION = [2, 1, 327] as const;
+
 interface Flags {
   collegiumCodex?: Choice;
   collegiumOmp?: Choice;
@@ -53,14 +55,13 @@ async function inspect(target: Target, env: NodeJS.ProcessEnv) {
       }
     }
     const settings = lstatSync(join(dir, 'settings.json'), { throwIfNoEntry: false });
-    if (
-      target.scope === 'global' &&
-      (settings?.isSymbolicLink() ||
-        (settings?.nlink ?? 0) > 1 ||
-        findConfigDirs(env).some(
-          (cfg) => cfg.agent === 'claude' && cfg.dir !== dir && filesDir(cfg.dir) === filesDir(dir),
-        ))
-    )
+    const sharesSettings =
+      settings?.isSymbolicLink() ||
+      (settings?.nlink ?? 0) > 1 ||
+      findConfigDirs(env).some(
+        (cfg) => cfg.agent === 'claude' && cfg.dir !== dir && filesDir(cfg.dir) === filesDir(dir),
+      );
+    if (target.scope === 'global' && sharesSettings)
       issues.push(
         t(
           'Profil ma współdzielone ustawienia.',
@@ -79,11 +80,11 @@ async function inspect(target: Target, env: NodeJS.ProcessEnv) {
     const version = await capture({ cmd: 'claude', args: ['--version'] }, options);
     const match = version.match(/(\d+)\.(\d+)\.(\d+)/);
     if (!match) throw new Error();
-    if (
-      Number(match[1]) < 2 ||
-      (Number(match[1]) === 2 &&
-        (Number(match[2]) < 1 || (Number(match[2]) === 1 && Number(match[3]) < 327)))
-    )
+    const parts = match.slice(1).map(Number);
+    const differing = MIN_CLAUDE_VERSION.findIndex((minimum, i) => parts[i] !== minimum);
+    const isOutdated =
+      differing >= 0 && (parts[differing] ?? 0) < (MIN_CLAUDE_VERSION[differing] ?? 0);
+    if (isOutdated)
       issues.push(
         t(
           'Zaktualizuj Claude Code do 2.1.327 lub nowszej wersji.',

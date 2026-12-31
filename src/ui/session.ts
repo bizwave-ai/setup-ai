@@ -190,6 +190,7 @@ class TerminalSession {
 function formatMessage({ title, content }: Message) {
   return title ? `${title}\n${content}` : content;
 }
+
 function visible(value: string) {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: logs must not emit terminal controls
   return stripVTControlCharacters(value).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
@@ -219,28 +220,34 @@ export function record(content: string, title?: string, note = false) {
   session.record({ content: visible(content), title: title && visible(title) }, note);
   return true;
 }
+
 export function takeNotes() {
   return session?.takeNotes() ?? '';
 }
+
 export function installProgress(progress: InstallProgress) {
   if (!session) return;
   session.installation = progress;
   session.app.redraw();
 }
+
 export function setActivity(message?: string) {
   if (!session) return false;
   session.progress(message && visible(message));
   return true;
 }
+
 export function stage(label: StageLabel, step?: number) {
   session?.setStage(label, step);
 }
+
 export function finishWith(message: string) {
   if (!session) return false;
   session.finalMessage = visible(message);
   session.record({ content: session.finalMessage }, false);
   return true;
 }
+
 export function cancelSession(message: string): never {
   const title = `× ${message}`;
   if (!session) {

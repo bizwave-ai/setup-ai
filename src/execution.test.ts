@@ -17,21 +17,25 @@ let home: string;
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'setup-ai-execution-'));
 });
+
 afterEach(async () => {
   vi.unstubAllEnvs();
   await rm(home, { recursive: true, force: true });
 });
+
 function plan(globalItems: string[], agents: ('claude' | 'codex' | 'omp')[] = ['claude']) {
   return resolveItems({ categories: [], global: [], agents, globalItems, projectItems: [] }, home, {
     HOME: home,
   });
 }
+
 const attempt = {
   signal: new AbortController().signal,
   start: vi.fn(),
   log: vi.fn(),
   failed: vi.fn(),
 };
+
 describe('per-target execution', () => {
   it('blocks only the shared rule and retries its failed provider before writing it', async () => {
     const work = join(home, '.ccs/instances/work');
@@ -66,6 +70,7 @@ describe('per-target execution', () => {
       'web-search-rule',
     ]);
   });
+
   it('keeps WebFetch available if the shared Firecrawl rule cannot be installed', async () => {
     const planned = resolveItems(
       {
@@ -88,6 +93,7 @@ describe('per-target execution', () => {
       [...results].find(([entry]) => entry.item.id === 'claude-no-web-fetch')?.[1].status,
     ).toBe('blocked');
   });
+
   it('requires Firecrawl in unselected instances sharing CLAUDE.md', async () => {
     const work = join(home, '.ccs/instances/work');
     await mkdir(work, { recursive: true });
@@ -138,6 +144,7 @@ describe('per-target execution', () => {
     expect(covered).toEqual([false]);
     expect([...results.values()].map((r) => r.status)).toContain('failed');
   });
+
   it('respects interruption before starting dependent operations', async () => {
     const results: Results = new Map();
     const controller = new AbortController();
@@ -146,6 +153,7 @@ describe('per-target execution', () => {
     expect(run).toHaveBeenCalledTimes(1);
     expect([...results.values()].at(-1)?.status).toBe('interrupted');
   });
+
   it('checks registrations and warns about fallback without exposing key material', async () => {
     vi.stubEnv('FIRECRAWL_API_KEY', undefined);
     const items = plan(['firecrawl', 'claude-no-web-fetch'], ['claude', 'codex']);

@@ -14,6 +14,7 @@ const context: Context = {
   platform: 'darwin',
   personalExists: false,
 };
+
 function setup(overrides: Partial<Selection> = {}) {
   const done = vi.fn();
   const app = createTestApp({
@@ -40,6 +41,7 @@ it('covers every selectable item exactly once and has bilingual previews', () =>
     ).toBe(true);
   }
 });
+
 it('keeps the plugins after disabling rules and removes the entire group together', () => {
   const { press, done } = setup();
   press('down', 'enter', 'space', 'end');
@@ -49,6 +51,7 @@ it('keeps the plugins after disabling rules and removes the entire group togethe
   press('escape', 'space', 'space', 'end');
   expect(done.mock.calls[1]?.[0].projectItems).not.toContain('fd3');
 });
+
 it('disables the rule with a notice when a plugin moves, then repairs its dependencies', () => {
   const { press, done, screen } = setup();
   press('down', 'enter', 'down', 'enter', 'right');
@@ -60,6 +63,7 @@ it('disables the rule with a notice when a plugin moves, then repairs its depend
   expect(done.mock.calls[1]?.[0].projectItems).toEqual(expect.arrayContaining(['ai-sdlc', 'fd3']));
   expect(done.mock.calls[1]?.[0].globalItems).not.toContain('fd3');
 });
+
 it('disables the rule when the plugin group is switched off', () => {
   const { press, done } = setup();
   press('down', 'enter', 'down', 'space', 'end');
@@ -68,6 +72,7 @@ it('disables the rule when the plugin group is switched off', () => {
   expect(project).not.toContain('tester');
   expect(project).toContain('anti-slop');
 });
+
 it('uses one assignment even when the profile starts globally', () => {
   const { press, done } = setup({ globalItems: ['how-i-work'], projectItems: [] });
   press('enter', 'left', 'end');
@@ -75,6 +80,7 @@ it('uses one assignment even when the profile starts globally', () => {
     expect.objectContaining({ projectItems: ['how-i-work'], globalItems: [] }),
   );
 });
+
 it('keeps project restrictions, mouse selection, locale switching and compact layout', () => {
   const { app, screen, press, done } = setup({ agents: ['codex'], scope: 'project' });
   expect(screen()).not.toContain('AI SDLC');
@@ -86,6 +92,7 @@ it('keeps project restrictions, mouse selection, locale switching and compact la
   press('f2', 'right', 'end');
   expect(done.mock.calls[0]?.[0].globalItems).toEqual([]);
 });
+
 it('uses a placeholder only after Tab, then keeps the cursor after the suggestion', () => {
   const done = vi.fn();
   const app = createTestApp({
@@ -100,6 +107,7 @@ it('uses a placeholder only after Tab, then keeps the cursor after the suggestio
   app.press('enter');
   expect(done).toHaveBeenLastCalledWith('pl, en, fr');
 });
+
 it('edits one language without changing the others', () => {
   const done = vi.fn();
   const app = createTestApp({ ...languageGrid(['pl', 'en'], done), columns: 80, rows: 15 });
@@ -118,6 +126,7 @@ it('edits one language without changing the others', () => {
     },
   });
 });
+
 it('respects locale precedence', () => {
   expect(detectLocale({ LC_MESSAGES: 'pl_PL.UTF-8', LANG: 'en_US' })).toBe('pl');
   expect(detectLocale({ LC_ALL: 'C', LANG: 'pl' })).toBe('en');

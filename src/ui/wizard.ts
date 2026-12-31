@@ -1,5 +1,6 @@
 import { type AppOptions, text, truncate } from 'tui';
 import { ALL_AGENTS } from '../catalog/catalog.ts';
+import type { Scope } from '../catalog/types.ts';
 import { AGENT_LABELS, type Selection, selectedAgents } from '../selection.ts';
 import { type Context, catalog, choices, describe, type Group } from './catalog.ts';
 import {
@@ -16,6 +17,20 @@ import { draw, geometry, type Line, show } from './screen.ts';
 import { cancelSession } from './session.ts';
 
 type Entry = Group['entries'][number];
+type Direction = 'left' | 'right' | 'tab';
+
+const CHECKBOX_END = 8;
+
+function requestedScope(
+  direction: Direction | undefined,
+  preferred: Scope | undefined,
+): Scope | undefined {
+  if (direction === 'tab') return preferred === 'project' ? 'global' : 'project';
+  if (direction === 'left') return 'project';
+  if (direction === 'right') return 'global';
+  return undefined;
+}
+
 const mark = (checked: boolean) => (checked ? '[✓]' : '[ ]');
 function folder(g: Group): Line {
   const n = g.entries.filter((e) => e.scope).length;
@@ -246,7 +261,7 @@ export function wizard(
     at = Math.min(at, lines().length);
     notice = t('Cofnięto zmianę wyboru.', 'Selection change undone.');
   }
-  function toggle(direction?: 'left' | 'right' | 'tab') {
+  function toggle(direction?: Direction) {
     if (stage === 'agents') {
       if (direction) return;
       const agent = ALL_AGENTS[at];
@@ -261,16 +276,7 @@ export function wizard(
       const entry = current()?.entries[at];
       const group = groups()?.[at];
       if ((!group && !entry) || (group && direction)) return;
-      const scope =
-        direction === 'tab'
-          ? entry?.preferred === 'project'
-            ? 'global'
-            : 'project'
-          : direction === 'left'
-            ? 'project'
-            : direction === 'right'
-              ? 'global'
-              : undefined;
+      const scope = requestedScope(direction, entry?.preferred);
       if (scope && entry && !entry.targets[scope]) {
         notice = entry.targets.project
           ? t(
@@ -417,7 +423,7 @@ export function wizard(
         at = index;
         if (m.action === 'press' && m.button === 'left') {
           notice = '';
-          if (m.x < 8) toggle();
+          if (m.x < CHECKBOX_END) toggle();
           else enterRow();
         }
         return true;

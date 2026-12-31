@@ -33,16 +33,21 @@ function line(prefix: string, value: string, error = false) {
   const text = `${prefix} ${value}`;
   if (!record(text)) (error ? console.error : console.log)(text);
 }
+
 export const intro = (title: string) => line('◆', title);
+
 export const outro = (title: string) => {
   if (!finishWith(`✓ ${title}`)) line('✓', title);
 };
+
 export const cancel = (title: string) => {
   if (!finishWith(`× ${title}`)) line('×', title);
 };
+
 export const note = (content: string, title: string) => {
   if (!record(content, title, true)) console.log(`\n◆ ${title}\n${content}\n`);
 };
+
 export const log = {
   info: (s: string) => line(' ', s),
   message: (s: string) => line(' ', s),
@@ -54,6 +59,7 @@ export const log = {
   warn: (s: string) => line('!', s, true),
   success: (s: string) => line('✓', s),
 };
+
 export function spinner({ message }: { message: string }) {
   if (!setActivity(message)) return inlineSpinner({ message, ...terminalStreams });
   return {
@@ -195,6 +201,7 @@ export function select<T extends string>(options: Select<T>) {
   const context = takeNotes();
   return show<T | null>((finish) => selectView(options, options.context ?? context, finish));
 }
+
 export async function confirm({
   message,
   initialValue = true,
@@ -247,6 +254,7 @@ interface Field {
   validate?: (value: string) => string | undefined;
   multiline?: boolean;
 }
+
 export function input(
   options: Field,
   finish: (value: string | null) => void,
@@ -336,6 +344,7 @@ export function input(
     },
   };
 }
+
 export function text(options: Field) {
   const context = takeNotes();
   return show<string | null>((finish) => input(options, finish, context));
@@ -429,6 +438,7 @@ export function languageGrid(
     },
   };
 }
+
 export function assignLanguages(languages: string[]) {
   return show<LanguageAnswers | null>((finish) => languageGrid(languages, finish));
 }

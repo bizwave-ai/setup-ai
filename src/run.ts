@@ -583,12 +583,12 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
           'Legacy test-writing now selects Tests together with the plugin in the same scope.',
         ),
       );
-    if (
+    const ruleFilterDropsTests =
       options.only?.includes('engineering-plugins') &&
       options.rules &&
       !options.rules.includes('tests') &&
-      !planned.some(({ item }) => item.id === 'tests')
-    ) {
+      !planned.some(({ item }) => item.id === 'tests');
+    if (ruleFilterDropsTests) {
       notices.push(
         t(
           'Filtr reguł pomija Testy. Razem z nimi pominięto plugin test-writing. Dodaj tests do listy reguł, aby zainstalować oba elementy.',
@@ -923,11 +923,14 @@ async function showReport({
 }: ReportOptions) {
   const heading = () =>
     errors ? t('Instalacja z błędami', 'Installation errors') : t('Podsumowanie', 'Summary');
-  if (interactive) p.stage(heading, 8);
+  if (!interactive) {
+    p.note(report(results, title, retained, notes, true), heading());
+    return false;
+  }
+
+  p.stage(heading, 8);
   let retry = false;
   do {
-    if (!interactive) p.note(report(results, title, retained, notes, true), heading());
-    if (!interactive) break;
     const action = await p.select({
       message: heading,
       context: () => report(results, title, retained, notes),

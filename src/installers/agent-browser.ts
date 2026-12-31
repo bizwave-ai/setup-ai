@@ -9,6 +9,7 @@ import type { Change, InstallContext } from './types.ts';
 const DOCTOR = { cmd: 'agent-browser', args: ['doctor', '--offline', '--json'] };
 const REPAIR = { cmd: 'agent-browser', args: ['install', '--with-deps'] };
 const REPAIR_COMMAND = [REPAIR.cmd, ...REPAIR.args].join(' ');
+const PROBE_TIMEOUT_MS = 8000;
 const MISSING_LIBRARY = /error while loading shared libraries:|cannot open shared object file/i;
 
 interface LaunchFailure {
@@ -106,8 +107,8 @@ export async function checkAgentBrowser(
     env: relevantEnv,
     nodePath: false,
     signal: signal
-      ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
-      : AbortSignal.timeout(8000),
+      ? AbortSignal.any([signal, AbortSignal.timeout(PROBE_TIMEOUT_MS)])
+      : AbortSignal.timeout(PROBE_TIMEOUT_MS),
   };
   try {
     await capture({ cmd: 'agent-browser', args: ['--version'] }, options);

@@ -30,6 +30,9 @@ type GridAction = { agent: Agent; field: EvalField } | Button;
 
 type Rows = Record<Agent, EvalRow>;
 
+const GRID_TOP = 6;
+const BUTTONS_TOP = 10;
+
 function fieldLabel(field: EvalField) {
   switch (field) {
     case 'account':
@@ -125,7 +128,7 @@ export function evalGrid(
         draw(
           f,
           2,
-          6 + i,
+          GRID_TOP + i,
           truncate(label, left - 1),
           at.row === i ? f.theme.primary : f.theme.muted,
         );
@@ -136,7 +139,7 @@ export function evalGrid(
           draw(
             f,
             x,
-            6 + i,
+            GRID_TOP + i,
             truncate(selected ? (draft ?? cell).padEnd(width - 1) : cell, width - 1),
             selected ? { inverse: true, bold: true } : undefined,
           );
@@ -148,7 +151,7 @@ export function evalGrid(
         draw(
           f,
           2 + (i % 2) * slot,
-          10 + Math.floor(i / 2),
+          BUTTONS_TOP + Math.floor(i / 2),
           truncate(`[ ${buttonLabel(button)} ]`, slot - 1),
           at.row === agents.length + i ? { inverse: true, bold: true } : f.theme.primary,
         );
@@ -233,15 +236,15 @@ export function evalGrid(
       else if (name === 'escape' && key.alone) finish(null);
       else if (name === 'mouse' && mouse?.action === 'press' && mouse.button === 'left') {
         const width = f.rect.columns - 4;
-        const row = mouse.y - 6;
+        const row = mouse.y - GRID_TOP;
         if (row >= 0 && row < agents.length) {
           const { left, limit, outer } = evalGridLayout(f.rect.columns);
           const x = mouse.x - 2 - left;
           at.row = row;
           at.column = x < outer ? 0 : x < outer + limit ? 1 : x < outer + 2 * limit ? 2 : 3;
           if (x >= 0 && (at.column === 0 || at.column === 3)) activate();
-        } else if (mouse.y === 10 || mouse.y === 11) {
-          const index = (mouse.y - 10) * 2 + Number(mouse.x >= 2 + Math.floor(width / 2));
+        } else if (mouse.y === BUTTONS_TOP || mouse.y === BUTTONS_TOP + 1) {
+          const index = (mouse.y - BUTTONS_TOP) * 2 + Number(mouse.x >= 2 + Math.floor(width / 2));
           if (buttons[index]) {
             at.row = agents.length + index;
             activate();

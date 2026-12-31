@@ -19,6 +19,7 @@ export interface Context {
   personalExists: boolean;
   readiness?: SelectionReadiness;
 }
+
 export function choices(c: Context, selection: Selection) {
   return placementChoices(
     selection,
@@ -29,7 +30,9 @@ export function choices(c: Context, selection: Selection) {
     c.readiness,
   );
 }
+
 type Row = ReturnType<ReturnType<typeof placementChoices>['rows']>[number];
+
 interface Entry {
   id: string;
   item: Item;
@@ -38,11 +41,13 @@ interface Entry {
   preferred: Scope;
   extraDetails?: () => string[];
 }
+
 export interface Group {
   titles: [string, string];
   entries: Entry[];
   children?: Group[];
 }
+
 function groups(all: Entry[]) {
   const rule = all.filter((e) => e.id === 'ai-sdlc');
   const plugins = rule.length
@@ -190,6 +195,7 @@ export function catalog(context: Context, selection: Selection) {
     result: () => ({ ...selection, globalItems: ids('global'), projectItems: ids('project') }),
   };
 }
+
 export function describe(entry: Entry) {
   const { id, item, targets, scope, preferred } = entry;
   const { title, detail } = preview(id, item.label);

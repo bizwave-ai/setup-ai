@@ -4,13 +4,18 @@ import type { PlannedItem } from './selection.ts';
 import { filesDir, sharesInstructions } from './target.ts';
 import { t } from './ui/locale.ts';
 
+const MAX_DETAIL_LINES = 100;
+
 type Status = 'installed' | 'available' | 'failed' | 'blocked' | 'interrupted';
+
 export interface Result {
   status: Status;
   reason?: string;
   details: string[];
 }
+
 export type Results = Map<PlannedItem, Result>;
+
 export function isComplete(result?: Result) {
   return result?.status === 'installed' || result?.status === 'available';
 }
@@ -101,7 +106,7 @@ export async function execute(planned: readonly PlannedItem[], results: Results,
         else if (outcome !== 'info') changed = true;
         const safe = cleanDiagnostic(line);
         details.push(safe);
-        if (details.length > 100) details.shift();
+        if (details.length > MAX_DETAIL_LINES) details.shift();
         attempt.log(safe);
       });
 

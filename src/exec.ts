@@ -15,6 +15,8 @@ export interface ExecOptions {
   stdinMode?: 'inherit' | 'ignore';
 }
 
+const KILL_GRACE_MS = 500;
+
 /** Runs a command, streams its stdout and stderr lines, and throws on a non-zero exit. */
 export async function exec(command: Command, options: ExecOptions = {}): Promise<string[]> {
   return withProcess(command, options, async (proc) => {
@@ -67,7 +69,7 @@ async function withProcess<T>(
             }
           };
           send('SIGTERM');
-          escalation = setTimeout(() => send('SIGKILL'), 500);
+          escalation = setTimeout(() => send('SIGKILL'), KILL_GRACE_MS);
         })
       : undefined;
   try {

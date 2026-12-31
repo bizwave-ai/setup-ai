@@ -5,11 +5,18 @@ umask 077
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 fixtures=0
 reference=
+item_id_pattern='^[a-zA-Z2-7]{26}$'
+op_uri_pattern='^op://[^/]+/[^/]+/[^/]+(/[^/]+)?$'
+
+is_valid_reference() {
+  [[ $1 != *[[:cntrl:]]* ]] && [[ $1 =~ $item_id_pattern || $1 =~ $op_uri_pattern ]]
+}
+
 while (( $# )); do
   case "$1" in
     --fixtures) fixtures=1; shift ;;
     --firecrawl-id|--firecrawl-ref)
-      if [[ ! ${2:-} =~ ^[a-zA-Z2-7]{26}$ && ! ${2:-} =~ ^op://[^/]+/[^/]+/[^/]+(/[^/]+)?$ || ${2:-} == *[[:cntrl:]]* ]]; then
+      if ! is_valid_reference "${2:-}"; then
         echo 'Expected a 26-character 1Password item UUID' >&2
         exit 2
       fi

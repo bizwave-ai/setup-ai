@@ -1,6 +1,6 @@
 import { createTestApp } from 'tui';
 import { expect, it, vi } from 'vitest';
-import type { Results } from './execution.ts';
+import type { Result, Results } from './execution.ts';
 import { report } from './report.ts';
 import { resolveItems } from './selection.ts';
 import { locale, switchLocale, t } from './ui/locale.ts';
@@ -28,18 +28,20 @@ it.each(['pl', 'en'])(
         const project = entry.target.scope === 'project';
         const n = project ? 34 : entry.item.id === 'firecrawl' ? 29 : 1;
         for (let i = 0; i < n; i++) {
-          const failed = !project && i === n - 1;
+          const isLast = !project && i === n - 1;
+          const isBlocked = isLast && n === 1;
+          const isFailed = isLast && n > 1;
+          const isAvailable = project && i < 2;
+          let status: Result['status'] = 'installed';
+          let reason: string | undefined;
+          if (isBlocked) [status, reason] = ['blocked', 'firecrawl'];
+          if (isFailed) [status, reason] = ['failed', 'FIRECRAWL_API_KEY'];
+          if (isAvailable) status = 'available';
           results.set(
             { ...entry },
             {
-              status: failed
-                ? n === 1
-                  ? 'blocked'
-                  : 'failed'
-                : project && i < 2
-                  ? 'available'
-                  : 'installed',
-              reason: failed ? (n === 1 ? 'firecrawl' : 'FIRECRAWL_API_KEY') : undefined,
+              status,
+              reason,
               details: ['diagnostic'],
             },
           );

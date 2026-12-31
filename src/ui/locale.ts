@@ -7,10 +7,13 @@ export function detectLocale(env: NodeJS.ProcessEnv) {
     Intl.DateTimeFormat().resolvedOptions().locale;
   return /^pl(?:$|[-_.@])/i.test(value) ? 'pl' : 'en';
 }
+
 export let locale = detectLocale(process.env);
+
 export function switchLocale() {
   locale = locale === 'pl' ? 'en' : 'pl';
 }
+
 export function t(pl: string, en: string) {
   return locale === 'pl' ? pl : en;
 }

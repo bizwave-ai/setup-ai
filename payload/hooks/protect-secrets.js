@@ -128,19 +128,21 @@ function opCommandPattern() {
       names.add(match[1]);
     }
   } catch { /* No global wrappers. */ }
-  // Project hooks live at <root>/.<agent>/hooks, independently of the tool's cwd.
-  if (process.argv[1]) {
-    const file = path.resolve(path.dirname(process.argv[1]), '../../.agents/1password-commands.json');
-    try {
-      const commands = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (Array.isArray(commands)) {
-        for (const name of commands) {
-          if (typeof name === 'string' && /^[a-z][a-z0-9_]*$/.test(name)) names.add(name);
-        }
-      }
-    } catch { /* No project wrappers. */ }
-  }
+  for (const name of projectCommandNames()) names.add(name);
   return `(?:${[...names].join('|')})`;
+}
+
+function projectCommandNames() {
+  if (!process.argv[1]) return [];
+  // Project hooks live at <root>/.<agent>/hooks, independently of the tool's cwd.
+  const file = path.resolve(path.dirname(process.argv[1]), '../../.agents/1password-commands.json');
+  try {
+    const commands = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!Array.isArray(commands)) return [];
+    return commands.filter((name) => typeof name === 'string' && /^[a-z][a-z0-9_]*$/.test(name));
+  } catch {
+    return []; // No project wrappers.
+  }
 }
 
 const OP_COMMAND_PATTERN = opCommandPattern();
