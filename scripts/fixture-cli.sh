@@ -2,12 +2,35 @@
 # Offline fixture for scripts/test-omp.sh. Never record arguments, stdin or credentials.
 set -eu
 name=${0##*/}
+# Fail closed if a CLI received the fake value anywhere except its stdin.
+sentinel='fc-fixture-''secret-769'
+if [[ $* == *"$sentinel"* || $(export -p) == *"$sentinel"* ]]; then
+  : > "$HOME/.fixture-leak"
+  exit 1
+fi
 case "$name $*" in
+  'opp item get '*' --fields type=concealed --format json --reveal')
+    printf '.\n' >> "$HOME/.fixture-reads"
+    if [[ $3 == abcdefghijklmnopqrstuvwxyz ]]; then : > "$HOME/.fixture-retry"; fi
+    printf '{"type":"CONCEALED","value":"%s"}\n' "$sentinel" ;;
+  'opp read op://'*)
+    printf '.\n' >> "$HOME/.fixture-reads"
+    case "$2" in
+      op://fixture/firecrawl/denied) echo 'Authorization denied' >&2; exit 1 ;;
+      op://fixture/firecrawl/empty) exit 0 ;;
+      op://fixture/firecrawl/retry) : > "$HOME/.fixture-retry" ;;
+    esac
+    printf '%s\n' "$sentinel" ;;
   'claude --version') echo '2.1.358 (fixture)' ;;
   'claude auth status'*) echo '{"loggedIn":false}'; exit 1 ;;
   'claude -p'*) exit 1 ;;
   'claude plugin '*'list --json') echo '[]' ;;
   'claude mcp add-json'*|'claude mcp remove'*)
+    if [[ $2 == add-json && $5 == firecrawl && -f $HOME/.fixture-retry && ! -f $HOME/.fixture-failed ]]; then
+      : > "$HOME/.fixture-failed"
+      echo 'Firecrawl registration failed once' >&2
+      exit 1
+    fi
     node --input-type=module -e '
       import fs from "node:fs";
       import path from "node:path";
