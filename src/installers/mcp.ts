@@ -1,10 +1,18 @@
+import { realpath } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { McpItem } from '../catalog/types.ts';
 import { exec } from '../exec.ts';
-import { readIfExists, trackExistingBackup, writeFileAtomic } from '../fs.ts';
+import {
+  BACKUP_SUFFIX,
+  copyBackup,
+  readIfExists,
+  trackExistingBackup,
+  writeFileAtomic,
+} from '../fs.ts';
 import type { Target } from '../target.ts';
 import { tableAt, upsertTable } from '../toml.ts';
-import type { Change, InstallContext, Installer } from './types.ts';
+import { t } from '../ui/locale.ts';
+import type { Change, InstallContext, Installer, Log } from './types.ts';
 
 type Json = Record<string, unknown>;
 
@@ -12,10 +20,36 @@ async function readJson(path: string): Promise<Json | undefined> {
   const raw = await readIfExists(path);
   if (!raw) return undefined;
   try {
-    return JSON.parse(raw.toString('utf8')) as Json;
+    const config = JSON.parse(raw.toString('utf8'));
+    if (
+      !config ||
+      typeof config !== 'object' ||
+      Array.isArray(config) ||
+      ('mcpServers' in config &&
+        (!config.mcpServers ||
+          typeof config.mcpServers !== 'object' ||
+          Array.isArray(config.mcpServers)))
+    )
+      throw new Error('Expected an MCP configuration object');
+    return config as Json;
   } catch (error) {
     throw new Error(`${path} is not valid JSON; fix it and run again`, { cause: error });
   }
+}
+
+function compatibleClaudeServer(item: McpItem, existing?: Json) {
+  if (existing?.url !== item.server.url || existing.type !== 'http') return false;
+  const headers = existing.headers as Json | undefined;
+  return Object.entries(item.server.headers ?? {}).every(([name, spec]) => {
+    if (spec.optional) return true;
+    const value = headers?.[name];
+    const prefix = spec.prefix ?? '';
+    return (
+      typeof value === 'string' &&
+      value.startsWith(prefix) &&
+      value.slice(prefix.length).trim().length > 0
+    );
+  });
 }
 
 function headerValues(item: McpItem): { headers: Record<string, string>; missing: string[] } {
@@ -37,13 +71,19 @@ function wantedHeaders(item: McpItem) {
 }
 
 /** Codex and oh-my-pi read the key from the environment at start-up, so the file holds no secret. */
-function remindOfVars(item: McpItem, agent: string, log: (line: string) => void): void {
+function remindOfVars(item: McpItem, agent: string, log: Log): void {
   const unset = wantedHeaders(item)
     .map(([, spec]) => spec.env)
     .filter((name) => !process.env[name]);
   if (unset.length > 0) {
     const vars = unset.map((name) => `$${name}`).join(', ');
-    log(`${agent} reads ${vars} when it starts; set it in the environment ${agent} runs in`);
+    log(
+      t(
+        `Ustaw ${vars} przed uruchomieniem ${agent}.`,
+        `${agent} reads ${vars} when it starts; set it in the environment ${agent} runs in`,
+      ),
+      'info',
+    );
   }
 }
 
@@ -63,7 +103,7 @@ function codexTable(item: McpItem): Json {
   return table;
 }
 
-function ompServer(item: McpItem): Json {
+function jsonServer(item: McpItem): Json {
   const headers = Object.fromEntries(
     wantedHeaders(item).map(([header, spec]) => [header, `${spec.prefix ?? ''}\${${spec.env}}`]),
   );
@@ -75,40 +115,50 @@ function ompServer(item: McpItem): Json {
 }
 
 export class McpInstaller implements Installer<McpItem> {
-  plan(item: McpItem): Change[] {
+  plan(item: McpItem, target: Target): Change[] {
     const { name, url, headers = {} } = item.server;
     const secretVars = Object.values(headers).map((header) => header.env);
-    return [{ type: 'register-mcp-server', name, url, secretVars }];
+    return [{ type: 'register-mcp-server', path: target.mcpConfig, name, url, secretVars }];
   }
 
   install(item: McpItem, target: Target, ctx: InstallContext): Promise<void> {
     switch (target.agent) {
       case 'claude':
+        if (target.scope === 'project') return this.installJson(item, target, ctx);
         return this.installClaude(item, target, ctx);
       case 'codex':
         return this.installCodex(item, target, ctx);
       case 'omp':
-        return this.installOmp(item, target, ctx);
+        return this.installJson(item, target, ctx);
     }
   }
 
   private async installClaude(
     item: McpItem,
     target: Target,
-    { log, signal }: InstallContext,
+    { log, signal, backups }: InstallContext,
   ): Promise<void> {
     const { name, url } = item.server;
     const current = (await readJson(target.mcpConfig))?.mcpServers as Json | undefined;
     const existing = current?.[name] as Json | undefined;
     const { headers, missing } = headerValues(item);
+    await trackExistingBackup(target.mcpConfig, backups);
 
     if (missing.length > 0) {
       const vars = missing.map((v) => `$${v}`).join(', ');
-      if (existing?.url === url) {
-        log(`${name} is already registered; set ${vars} to update its key`);
+      if (compatibleClaudeServer(item, existing)) {
+        log(
+          t(
+            `Serwer ${name} już istnieje. Ustaw ${vars}, aby zaktualizować klucz.`,
+            `${name} is already registered; set ${vars} to update its key`,
+          ),
+          'unchanged',
+        );
         return;
       }
-      throw new Error(`set ${vars} to register ${name}`);
+      throw new Error(
+        t(`Ustaw ${vars}, aby zarejestrować ${name}.`, `set ${vars} to register ${name}`),
+      );
     }
 
     // Fields the user added, such as alwaysLoad, stay.
@@ -119,19 +169,31 @@ export class McpInstaller implements Installer<McpItem> {
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
     };
     if (existing && isDeepStrictEqual(existing, next)) {
-      log(`${name} is already registered`);
+      log(
+        t(`Serwer ${name} jest już zarejestrowany.`, `${name} is already registered`),
+        'unchanged',
+      );
       return;
     }
 
     const options = { cwd: target.projectDir, env: target.env, signal };
     if (existing) {
+      // The Claude CLI cannot replace a server atomically. Preserve the pre-run state.
+      signal?.throwIfAborted();
+      const path = await realpath(target.mcpConfig);
+      await copyBackup(path, path + BACKUP_SUFFIX);
       await exec({ cmd: 'claude', args: ['mcp', 'remove', '-s', 'user', name] }, options);
     }
     await exec(
       { cmd: 'claude', args: ['mcp', 'add-json', '-s', 'user', name, '-'] },
       { ...options, stdin: JSON.stringify(next) },
     );
-    log(`${existing ? 'updated' : 'registered'} ${name}`);
+    log(
+      t(
+        `${existing ? 'Zaktualizowano' : 'Zarejestrowano'} ${name}`,
+        `${existing ? 'updated' : 'registered'} ${name}`,
+      ),
+    );
   }
 
   private async installCodex(item: McpItem, target: Target, { log, backups }: InstallContext) {
@@ -142,7 +204,10 @@ export class McpInstaller implements Installer<McpItem> {
     // smol-toml builds prototype-less objects, which isDeepStrictEqual tells apart from plain ones.
     if (existing && JSON.stringify(existing) === JSON.stringify(next)) {
       await trackExistingBackup(target.mcpConfig, backups);
-      log(`${name} is already registered`);
+      log(
+        t(`Serwer ${name} jest już zarejestrowany.`, `${name} is already registered`),
+        'unchanged',
+      );
     } else {
       await writeFileAtomic(
         target.mcpConfig,
@@ -150,20 +215,28 @@ export class McpInstaller implements Installer<McpItem> {
         undefined,
         backups,
       );
-      log(`${existing ? 'updated' : 'registered'} ${name} in ${target.mcpConfig}`);
+      log(
+        t(
+          `${existing ? 'Zaktualizowano' : 'Zarejestrowano'} ${name} w ${target.mcpConfig}`,
+          `${existing ? 'updated' : 'registered'} ${name} in ${target.mcpConfig}`,
+        ),
+      );
     }
     remindOfVars(item, 'Codex', log);
   }
 
-  private async installOmp(item: McpItem, target: Target, { log, backups }: InstallContext) {
+  private async installJson(item: McpItem, target: Target, { log, backups }: InstallContext) {
     const { name } = item.server;
     const config = (await readJson(target.mcpConfig)) ?? {};
     const servers = (config.mcpServers ?? {}) as Json;
     const existing = servers[name] as Json | undefined;
-    const next = { ...existing, ...ompServer(item) };
+    const next = { ...existing, ...jsonServer(item) };
     if (existing && isDeepStrictEqual(existing, next)) {
       await trackExistingBackup(target.mcpConfig, backups);
-      log(`${name} is already registered`);
+      log(
+        t(`Serwer ${name} jest już zarejestrowany.`, `${name} is already registered`),
+        'unchanged',
+      );
     } else {
       const doc = { ...config, mcpServers: { ...servers, [name]: next } };
       await writeFileAtomic(
@@ -172,8 +245,31 @@ export class McpInstaller implements Installer<McpItem> {
         undefined,
         backups,
       );
-      log(`${existing ? 'updated' : 'registered'} ${name} in ${target.mcpConfig}`);
+      log(
+        t(
+          `${existing ? 'Zaktualizowano' : 'Zarejestrowano'} ${name} w ${target.mcpConfig}`,
+          `${existing ? 'updated' : 'registered'} ${name} in ${target.mcpConfig}`,
+        ),
+      );
     }
-    remindOfVars(item, 'oh-my-pi', log);
+    remindOfVars(item, target.agent === 'claude' ? 'Claude Code' : 'oh-my-pi', log);
   }
+}
+
+/** Only return public metadata. The server config and resolved headers can contain secrets. */
+export async function inspectMcp(item: McpItem, target: Target) {
+  const { name, url } = item.server;
+  const { missing } = headerValues(item);
+  const existing =
+    target.agent === 'codex'
+      ? tableAt((await readIfExists(target.mcpConfig))?.toString('utf8') ?? '', 'mcp_servers', name)
+      : (((await readJson(target.mcpConfig))?.mcpServers as Json | undefined)?.[name] as
+          | Json
+          | undefined);
+  return {
+    missing,
+    registered:
+      target.agent === 'claude' ? compatibleClaudeServer(item, existing) : existing?.url === url,
+    conflict: !!existing && existing.url !== url,
+  };
 }

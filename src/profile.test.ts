@@ -215,3 +215,15 @@ describe('parseProfile', () => {
     expect(() => parseProfile(raw, path)).toThrow(`${path}: ${message}`);
   });
 });
+
+it('keeps personal skills out of projects unless explicitly requested', () => {
+  const { items } = parseProfile(
+    JSON.stringify({ skills: [{ name: 'mine', source: 'owner/private' }] }),
+    path,
+  );
+  const scope = { scope: 'project', global: [], categories: [], personal: items } as const;
+  expect(resolveItems(scope, '/proj', { HOME: '/tmp/home' })).toEqual([]);
+  expect(
+    resolveItems({ ...scope, projectItems: ['skill-mine'] }, '/proj', { HOME: '/tmp/home' }),
+  ).toMatchObject([{ item: { id: 'skill-mine' }, target: { scope: 'project' } }]);
+});

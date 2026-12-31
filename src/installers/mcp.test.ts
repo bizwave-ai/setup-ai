@@ -52,9 +52,10 @@ describe('McpInstaller', () => {
   it('names the secret variables in the plan, not their values', () => {
     vi.stubEnv('TEST_FC_KEY', 'fc-secret');
 
-    expect(installer.plan(item)).toEqual([
+    expect(installer.plan(item, target)).toEqual([
       {
         type: 'register-mcp-server',
+        path: target.mcpConfig,
         name: 'firecrawl',
         url: 'https://mcp.example/mcp',
         secretVars: ['TEST_FC_KEY'],
@@ -119,11 +120,40 @@ describe('McpInstaller', () => {
   });
 
   it('keeps a registered server when its key is not set', async () => {
-    await writeState({ firecrawl: { type: 'http', url: 'https://mcp.example/mcp' } });
+    await writeState({
+      firecrawl: {
+        type: 'http',
+        url: 'https://mcp.example/mcp',
+        headers: { Authorization: 'Bearer stored-key' },
+      },
+    });
 
     await installer.install(item, target, { log });
 
     expect(exec).not.toHaveBeenCalled();
+  });
+
+  it('does not trust an unauthenticated registration on the correct URL', async () => {
+    await writeState({ firecrawl: { type: 'http', url: item.server.url } });
+    await expect(installer.install(item, target, { log })).rejects.toThrow('set $TEST_FC_KEY');
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it('keeps the original registration for recovery when replacing a server fails', async () => {
+    vi.stubEnv('TEST_FC_KEY', 'new-key');
+    await writeState({
+      firecrawl: {
+        type: 'http',
+        url: item.server.url,
+        headers: { Authorization: 'Bearer original-key' },
+      },
+    });
+    const old = await readFile(target.mcpConfig, 'utf8');
+    const backups = new Set<string>();
+    vi.mocked(exec).mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('offline'));
+    await expect(installer.install(item, target, { log, backups })).rejects.toThrow('offline');
+    expect(await readFile(target.mcpConfig + BACKUP_SUFFIX, 'utf8')).toEqual(old);
+    expect(backups.size).toBe(1);
   });
 
   it('asks for the missing key when the server moved to another URL', async () => {
