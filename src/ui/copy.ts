@@ -323,8 +323,8 @@ export const copy: Record<string, [string, string, string, string]> = {
   'personal-section': [
     'Osobiste instrukcje',
     'Personal instructions',
-    'Dodaje personal.md do instrukcji globalnych. Jeśli go brakuje, Claude przeprowadzi wywiad.',
-    'Add personal.md to global instructions. Claude interviews you if it is missing.',
+    'Dodaje personal.md do instrukcji globalnych. Jeśli go brakuje, wpiszesz je samodzielnie albo poprosisz o wywiad z Claude.',
+    'Add personal.md to global instructions. If it is missing, write it yourself or ask Claude to interview you.',
   ],
 };
 export function preview(id: string, label: string) {

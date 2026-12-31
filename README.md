@@ -115,7 +115,7 @@ only if you want to apply them across that profile.
 | Context & tool use      | Context-saving and after-compaction rules, fast-jev-compaction, and tool-call hygiene                                 | Tool-call hygiene has shared guidance and agent-specific sections. Other choices are global and Claude-only.                                                                                                                                                                                                                                               |
 | Engineering plugins     | fd3, code-review, dev-kit, pr-proof, tester, Collegium, code-story and anti-slop from `grixu/cc-toolkit`              | Claude Code and oh-my-pi support project installs. Codex supports code-review globally. test-writing gives Claude the detailed testing rules, so Claude skips the Tests rule file when both go to the same scope; Codex and oh-my-pi still get it.                                                                                                         |
 | Code search (zvec-grep) | The `zg` CLI and the code-index plugin                                                                                | Index each repo later with `/code-index:setup`. Setup asks about the model only when installing `zg` globally.                                                                                                                                                                                                                                             |
-| MCP servers             | context7, and firecrawl with a rule to search the web with it                                                         | Global Claude registration requires `$FIRECRAWL_API_KEY` unless a compatible registration exists. Codex and oh-my-pi read the variable at launch. context7 works without `$CONTEXT7_API_KEY`, at a lower rate limit.                                                                                                                                       |
+| MCP servers             | context7, and firecrawl with a rule to search the web with it                                                         | Global Claude registration requires `$FIRECRAWL_API_KEY`, or a key setup reads through `opp`, unless a compatible registration exists. Codex and oh-my-pi read the variable at launch. context7 works without `$CONTEXT7_API_KEY`, at a lower rate limit.                                                                                                  |
 | Skills                  | writing-for-agents, retro, teach, wait-what, humanizer, agent-browser, fireworks-tech-graph and three Obsidian skills | Choose project or global scope per skill. The Agent Browser skill requires its CLI and Chromium. Install the runtime alone globally or use an existing working installation. Linux system libraries may require sudo.                                                                                                                                      |
 | Security hooks          | Hooks that block dangerous commands and protect secrets, and a 1Password rule                                         | Claude uses PreToolUse. OMP uses a TypeScript adapter. Codex handles Bash and apply_patch in trusted projects after you approve hooks in `/hooks`.                                                                                                                                                                                                         |
 | Conveniences            | stop-sound (macOS only) and a status line                                                                             | The status line is global only.                                                                                                                                                                                                                                                                                                                            |
@@ -150,7 +150,8 @@ Use `--interview` to rewrite an existing section in an interactive install.
 When you select Language, 1Password or Running evals for a project, the wizard
 asks for team preferences. These answers go directly into shared instructions
 after confirmation. Project setup can describe existing 1Password commands.
-The security hooks read shared wrapper names from `.agents/1password-commands.json`.
+Security hooks installed in the project read shared wrapper names from
+`.agents/1password-commands.json`. Global hooks do not read the project's file.
 Project setup never requests token values or changes shell startup files.
 Each selected agent has separate eval rules. Leave its answer blank to use its defaults.
 
@@ -215,8 +216,9 @@ every item succeeded; a run that fails or is interrupted leaves them for recover
 
 ## Run it without prompts
 
-Each question has a flag. With `--yes`, or when output is not a terminal, the CLI never
-prompts.
+Each question has a flag, except the one about a missing MCP key. For Firecrawl,
+`SETUP_AI_FIRECRAWL_REF` answers it. With `--yes`, or when output is not a terminal, the
+CLI never prompts.
 
 | Flag                                                              | Effect                                                                                                         |
 | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -251,7 +253,8 @@ Category ids: `engineering-rules`, `engineering-plugins`, `process-flow`,
 
 Grouping does not change category IDs or scope. For example, `--only process-flow --rules
 plan-first` installs the plan-first rule without Plannotator or engineering rules. Rules
-from disabled categories do not enable them, and `--rules` does not filter other items.
+from disabled categories do not enable them, and `--rules` does not filter other items,
+except the test-writing plugin, which installs with Tests.
 
 ## Keep your choices in a profile
 
@@ -286,8 +289,9 @@ To use `--scope project` with a profile that selects `globalItems`, also pass
 Personal items default to global installation. A project may explicitly opt into a profile skill with `--project-items skill-my-skill`. Use `--project-items mcp-my-server` for a profile MCP server. Personal plugins stay global. Each goes to every selected
 agent that supports its kind; add `"agents": ["claude"]` to an entry to limit it.
 Plugins go to Claude Code and oh-my-pi, never
-Codex. Header values come from the named environment variables at install time, so the
-profile never holds a key.
+Codex. The profile never holds a key: global Claude registration takes header values from the
+named environment variables at install time, and the other targets read the variables when
+the agent starts, so keep them set there.
 
 ## Develop
 

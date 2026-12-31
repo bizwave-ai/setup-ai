@@ -35,7 +35,8 @@ for working on this repo.
 
 ## Design rules
 
-- Every prompt has a flag/config equivalent plus `--yes`; when `!process.stdout.isTTY`,
+- Every prompt has a flag/config equivalent plus `--yes`, except the missing MCP key question,
+  which only `SETUP_AI_FIRECRAWL_REF` answers, for Firecrawl; when `!process.stdout.isTTY`,
   never prompt. Agents and CI run this CLI too.
 - Handle cancellation after every prompt; on Ctrl+C during a task, kill the child process
   and leave no half-written files (write to a temp file, then rename; back up before
