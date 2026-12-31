@@ -118,3 +118,27 @@ export async function execute(planned: readonly PlannedItem[], results: Results,
   }
   for (const entry of planned) await visit(entry);
 }
+
+/** Evaluate each dependency against the original readers, before removing any provider. */
+export function credentialExclusions(
+  planned: readonly PlannedItem[],
+  skipped: ReadonlySet<PlannedItem>,
+  deferred: ReadonlySet<PlannedItem>,
+) {
+  const excluded = new Set(skipped);
+  for (const entry of planned) {
+    if (entry.item.id !== 'claude-no-web-fetch') continue;
+    if ([...deferred].some((p) => p.item.id === 'firecrawl' && forSameReaders(entry, p)))
+      excluded.add(entry);
+  }
+  for (const provider of excluded) {
+    for (const entry of planned) {
+      if (
+        entry.requiredItems?.some((req) => req.id === provider.item.id) &&
+        forSameReaders(entry, provider)
+      )
+        excluded.add(entry);
+    }
+  }
+  return excluded;
+}

@@ -2,9 +2,15 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanDiagnostic, execute, operationId, type Results } from './execution.ts';
+import {
+  cleanDiagnostic,
+  credentialExclusions,
+  execute,
+  operationId,
+  type Results,
+} from './execution.ts';
 import { report } from './report.ts';
-import { requirements, uncheckedReaders } from './requirements.ts';
+import { installationBlockers, requirements, uncheckedReaders } from './requirements.ts';
 import { type PlannedItem, resolveItems } from './selection.ts';
 
 let home: string;
@@ -161,4 +167,109 @@ describe('per-target execution', () => {
     vi.stubEnv('FIRECRAWL_API_KEY', 'fc-test-only');
     expect(cleanDiagnostic('Bearer elsewhere fc-test-only')).toBe('Bearer [redacted] [redacted]');
   });
+});
+
+it('removes a shared rule and its WebFetch change even when a different project reader skips Firecrawl', () => {
+  const planned = resolveItems(
+    {
+      categories: [],
+      global: [],
+      agents: ['claude', 'codex', 'omp'],
+      projectItems: ['firecrawl', 'claude-no-web-fetch'],
+    },
+    home,
+    { HOME: home },
+  );
+  const skipped = new Set(
+    planned.filter((e) => e.item.id === 'firecrawl' && e.target.agent === 'omp'),
+  );
+  const excluded = credentialExclusions(planned, skipped, new Set());
+  expect(planned.filter((e) => !excluded.has(e)).map((e) => [e.item.id, e.target.agent])).toEqual([
+    ['firecrawl', 'claude'],
+    ['firecrawl', 'codex'],
+  ]);
+  const deferred = new Set(planned.filter((e) => e.item.id === 'firecrawl'));
+  expect([...credentialExclusions(planned, new Set(), deferred)].map((e) => e.item.id)).toEqual([
+    'claude-no-web-fetch',
+  ]);
+});
+
+it('limits exclusions to profiles sharing the affected instructions', async () => {
+  const work = join(home, '.ccs/instances/work');
+  await mkdir(work, { recursive: true });
+  const items = plan(['firecrawl', 'claude-no-web-fetch'], ['claude', 'codex', 'omp']);
+  const skipped = new Set(
+    items.filter((e) => e.item.id === 'firecrawl' && e.target.name === 'work'),
+  );
+  const exclusions = () => [...credentialExclusions(items, skipped, new Set())];
+  expect(exclusions().map((e) => e.target.dir)).toEqual([work, work, work]);
+  await mkdir(join(home, '.claude'));
+  await writeFile(join(home, '.claude/CLAUDE.md'), '');
+  await symlink(join(home, '.claude/CLAUDE.md'), join(work, 'CLAUDE.md'));
+  expect(
+    exclusions()
+      .map((e) => e.item.id)
+      .sort(),
+  ).toEqual([
+    'claude-no-web-fetch',
+    'claude-no-web-fetch',
+    'firecrawl',
+    'web-search-rule',
+    'web-search-rule',
+  ]);
+});
+
+it('rechecks successful Firecrawl registrations before retrying only WebFetch', async () => {
+  vi.stubEnv('FIRECRAWL_API_KEY', undefined);
+  const items = plan(['firecrawl', 'claude-no-web-fetch']);
+  const results: Results = new Map();
+  for (const entry of items)
+    if (entry.item.id !== 'claude-no-web-fetch')
+      results.set(entry, { status: 'installed', details: [] });
+  const retry = async () => installationBlockers(items, { HOME: home }, results);
+  expect([...(await retry()).keys()].map((e) => e.item.id)).toEqual(['claude-no-web-fetch']);
+  await writeFile(
+    join(home, '.claude.json'),
+    JSON.stringify({
+      mcpServers: {
+        firecrawl: {
+          type: 'http',
+          url: 'https://mcp.firecrawl.dev/v2/mcp',
+          headers: { Authorization: 'Bearer stored-key' },
+        },
+      },
+    }),
+  );
+  expect((await retry()).size).toBe(0);
+});
+
+it('allows retrying a failed search rule for a deferred runtime key', async () => {
+  vi.stubEnv('FIRECRAWL_API_KEY', undefined);
+  const items = resolveItems(
+    {
+      categories: [],
+      global: [],
+      agents: ['claude'],
+      projectItems: ['firecrawl', 'claude-no-web-fetch'],
+    },
+    home,
+    { HOME: home },
+  );
+  await writeFile(
+    join(home, '.mcp.json'),
+    JSON.stringify({
+      mcpServers: {
+        firecrawl: {
+          type: 'http',
+          url: 'https://mcp.firecrawl.dev/v2/mcp',
+          headers: { Authorization: `Bearer \${FIRECRAWL_API_KEY}` },
+        },
+      },
+    }),
+  );
+  const results: Results = new Map();
+  for (const entry of items)
+    if (entry.item.id === 'firecrawl') results.set(entry, { status: 'installed', details: [] });
+  const blocked = await installationBlockers(items, { HOME: home }, results);
+  expect([...blocked.keys()].map((e) => e.item.id)).toEqual(['claude-no-web-fetch']);
 });

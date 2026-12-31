@@ -1,7 +1,7 @@
 import { accessSync, constants } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { capture } from './exec.ts';
-import { readIfExists } from './fs.ts';
+import type { Agent, Scope } from './catalog/types.ts';
+import { complete, credentialExclusions, type Results } from './execution.ts';
 import { inspectMcp } from './installers/mcp.ts';
 import type { PlannedItem } from './selection.ts';
 import { findConfigDirs, globalTarget, sharesInstructions } from './target.ts';
@@ -23,77 +23,50 @@ export function available(name: string, env: NodeJS.ProcessEnv) {
   );
 }
 
-async function collegiumRequirements(env: NodeJS.ProcessEnv, planned: readonly PlannedItem[]) {
-  const notes = [
-    t(
-      'Collegium wymaga włączonych mods w Claude Code. Po instalacji wybierz /plugin configure collegium. Włączenie delegowania przekazuje kod dostawcy wybranego modelu.',
-      'Collegium requires Claude Code mods. Use /plugin configure collegium after installation. Enabling delegation sends code to the selected model provider.',
-    ),
-  ];
-  const targets = planned.filter((e) => e.item.id === 'collegium').map((e) => e.target);
-  const dirs = new Set(targets.map((target) => target.dir));
-  if (targets.some((t) => t.scope === 'project')) dirs.add(findConfigDirs(env)[0]?.dir ?? '');
-  for (const dir of dirs) {
-    if (!dir) continue;
-    for (const file of ['settings.json', 'settings.local.json', 'managed-settings.json']) {
-      const path = join(dir, file);
-      try {
-        const content = await readIfExists(path);
-        if (!content) continue;
-        const settings = JSON.parse(content.toString('utf8'));
-        if (settings.disableAllHooks === true || settings.allowManagedModsOnly === true)
-          notes.push(
-            t(
-              `Sprawdź ${path}. Ograniczenia mods lub hooków mogą blokować Collegium.`,
-              `Check ${path}. Mod or hook restrictions can block Collegium.`,
-            ),
-          );
-      } catch {
-        notes.push(
-          t(
-            `Nie udało się sprawdzić ustawień mods w ${path}.`,
-            `Could not inspect mod settings in ${path}.`,
-          ),
-        );
-      }
-    }
-  }
-  if (!['codex', 'omp'].some((cmd) => available(cmd, env)))
-    notes.push(
-      t(
-        'Brak Codexa i OMP w PATH. Collegium wymaga przynajmniej jednego z nich.',
-        'Collegium needs either codex or omp on PATH.',
-      ),
-    );
-  try {
-    const version = await capture(
-      { cmd: 'claude', args: ['--version'] },
-      { nodePath: false, env: { ...env, ...targets[0]?.env }, signal: AbortSignal.timeout(3000) },
-    );
-    const match = version.match(/(\d+)\.(\d+)\.(\d+)/);
-    if (!match) throw new Error();
-    const major = Number(match[1]),
-      minor = Number(match[2]),
-      patch = Number(match[3]);
-    if (major < 2 || (major === 2 && (minor < 1 || (minor === 1 && patch < 327))))
-      notes.push(
-        t(
-          'Zaktualizuj Claude Code do co najmniej 2.1.327.',
-          'Update Claude Code to 2.1.327 or later.',
-        ),
-      );
-  } catch {
-    notes.push(
-      t(
-        'Nie udało się potwierdzić wersji Claude Code (wymagana 2.1.327+).',
-        'Could not verify Claude Code version (requires 2.1.327+).',
-      ),
-    );
-  }
-  return notes;
+export interface McpFinding {
+  entry: PlannedItem;
+  server: string;
+  agent: Agent;
+  profile?: string;
+  scope: Scope;
+  missing: string[];
+  registered: boolean;
+  conflict: boolean;
+  unreadable: boolean;
+  runtime: boolean;
+  blocking: boolean;
 }
 
-export async function requirements(planned: readonly PlannedItem[], env: NodeJS.ProcessEnv) {
+export async function mcpFindings(planned: readonly PlannedItem[]): Promise<McpFinding[]> {
+  const findings: McpFinding[] = [];
+  for (const entry of planned) {
+    const { item, target } = entry;
+    if (item.kind !== 'mcp') continue;
+    const { agent, scope, name: profile } = target;
+    const runtime = agent !== 'claude' || scope === 'project';
+    const state = await inspectMcp(item, target).then(
+      (result) => ({ ...result, unreadable: false }),
+      () => ({ missing: [], registered: false, conflict: false, unreadable: true }),
+    );
+    findings.push({
+      entry,
+      server: item.server.name,
+      agent,
+      profile,
+      scope,
+      runtime,
+      ...state,
+      blocking: state.unreadable || (!runtime && !state.registered && state.missing.length > 0),
+    });
+  }
+  return findings;
+}
+
+export async function requirements(
+  planned: readonly PlannedItem[],
+  env: NodeJS.ProcessEnv,
+  references?: ReadonlyMap<PlannedItem, ReadonlyMap<string, string>>,
+) {
   const notes = new Set<string>();
   const selected = (id: string) => planned.some(({ item }) => item.id === id);
   if (selected('1password-rule') && !selected('security-hooks'))
@@ -110,43 +83,10 @@ export async function requirements(planned: readonly PlannedItem[], env: NodeJS.
         'Agent Browser may download Chromium into your home directory (several hundred MB).',
       ),
     );
-  if (selected('collegium'))
-    for (const note of await collegiumRequirements(env, planned)) notes.add(note);
-  for (const { item, target } of planned) {
-    if (item.kind !== 'mcp') continue;
-    const claudeUser = target.agent === 'claude' && target.scope === 'global';
-    const label = `${item.server.name} · ${target.name ?? target.agent}`;
-    try {
-      const { missing, conflict, registered } = await inspectMcp(item, target);
-      if (conflict)
-        notes.add(
-          label +
-            t(
-              ' — inny URL w konfiguracji. Rejestracja zmieni adres.',
-              ' — existing URL differs. Registration will change it.',
-            ),
-        );
-      if (missing.length && !(claudeUser && registered)) {
-        const vars = missing.join(', ');
-        notes.add(
-          label +
-            ' — ' +
-            (claudeUser
-              ? t(
-                  `brak ${vars}. Rejestracja i zależne reguły są zablokowane.`,
-                  `missing ${vars}. Registration and dependent rules are blocked.`,
-                )
-              : t(`ustaw ${vars} przed uruchomieniem.`, `set ${vars} before launch.`)),
-        );
-      }
-      if (claudeUser && !registered && !available('claude', env))
-        notes.add(
-          t(
-            'Brak Claude Code w PATH. Rejestracja MCP wymaga CLI.',
-            'Claude Code is missing from PATH. Registering MCP requires the CLI.',
-          ),
-        );
-    } catch {
+  for (const finding of await mcpFindings(planned)) {
+    const { entry, server, profile, agent, missing, registered, conflict, runtime } = finding;
+    const label = `${server} · ${profile ?? agent}`;
+    if (finding.unreadable) {
       notes.add(
         label +
           t(
@@ -154,7 +94,48 @@ export async function requirements(planned: readonly PlannedItem[], env: NodeJS.
             ' — could not read MCP configuration. Check the file.',
           ),
       );
+      continue;
     }
+    if (conflict)
+      notes.add(
+        label +
+          t(
+            ' — inny URL w konfiguracji. Rejestracja zmieni adres.',
+            ' — existing URL differs. Registration will change it.',
+          ),
+      );
+    const vars = missing.join(', ');
+    const usesEnv =
+      entry.item.kind === 'mcp' &&
+      Object.values(entry.item.server.headers ?? {}).some((spec) => process.env[spec.env]?.trim());
+    if (references?.has(entry) || (!runtime && usesEnv && !missing.length)) {
+      notes.add(
+        label +
+          t(
+            ' — Claude zapisze klucz jawnym tekstem w ',
+            ' — Claude will store the key in plaintext in ',
+          ) +
+          entry.target.mcpConfig,
+      );
+    } else if (missing.length && (runtime || !registered)) {
+      notes.add(
+        label +
+          ' — ' +
+          (runtime
+            ? t(`ustaw ${vars} przed uruchomieniem.`, `set ${vars} before launch.`)
+            : t(
+                `brak ${vars}. Rejestracja i zależne reguły są zablokowane.`,
+                `missing ${vars}. Registration and dependent rules are blocked.`,
+              )),
+      );
+    }
+    if (!runtime && !registered && !available('claude', env))
+      notes.add(
+        t(
+          'Brak Claude Code w PATH. Rejestracja MCP wymaga CLI.',
+          'Claude Code is missing from PATH. Registering MCP requires the CLI.',
+        ),
+      );
   }
   if (selected('firecrawl') && selected('claude-no-web-fetch'))
     notes.add(
@@ -208,4 +189,35 @@ export async function uncheckedReaders(planned: readonly PlannedItem[], env: Nod
       );
   }
   return blocks;
+}
+
+/** A user may have edited or removed a successful registration while correcting a failed rule. */
+export async function installationBlockers(
+  planned: readonly PlannedItem[],
+  env: NodeJS.ProcessEnv,
+  results: Results,
+) {
+  const blockers = await uncheckedReaders(planned, env);
+  if (!results.size) return blockers;
+  const previous = planned.filter(
+    (entry) => entry.item.id === 'firecrawl' && complete(results.get(entry)),
+  );
+  for (const finding of await mcpFindings(previous)) {
+    if (finding.registered && (!finding.runtime || !finding.missing.length)) continue;
+    const provider = new Set([finding.entry]);
+    const affected = finding.registered
+      ? credentialExclusions(planned, new Set(), provider)
+      : credentialExclusions(planned, provider, new Set());
+    for (const entry of affected) {
+      if (complete(results.get(entry))) continue;
+      blockers.set(
+        entry,
+        t(
+          'Sprawdź rejestrację i klucz Firecrawl dla ',
+          'Check the Firecrawl registration and key for ',
+        ) + (finding.profile ?? finding.agent),
+      );
+    }
+  }
+  return blockers;
 }
