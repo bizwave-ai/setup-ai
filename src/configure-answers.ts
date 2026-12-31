@@ -233,12 +233,10 @@ export async function withPersonalSection(
   draft: AnswerDraft,
 ): Promise<PlannedItem[]> {
   const entries = planned.filter(({ item }) => item.id === PERSONAL_SECTION);
-  if (!entries.length || !options.interactive || options.dryRun) return planned;
-  const existing = existsSync(path);
-  if (existing && !options.reinterview?.includes('personal')) return planned;
+  if (!entries.length || !globalAnswerWanted(options, 'personal', path)) return planned;
 
   while (draft.personal === undefined) {
-    const initial = existing ? (await readFile(path, 'utf8')).trim() : '';
+    const initial = existsSync(path) ? (await readFile(path, 'utf8')).trim() : '';
     const env = interviewEnv(options, entries);
     const choice = await claudeSection(options, env, 'personal', initial);
     let section: string | null = null;
@@ -631,11 +629,7 @@ async function modelAnswers(
     : undefined;
   if (options.models) return withModelFlags(saved ?? {}, options.models);
 
-  const ask =
-    options.interactive &&
-    !options.dryRun &&
-    (!saved || Boolean(options.reinterview?.includes('models')));
-  if (!ask) return saved;
+  if (!globalAnswerWanted(options, 'models', path)) return saved;
   draft.models ??= await askModels();
   stageJson(draft, path, draft.models);
   return draft.models;

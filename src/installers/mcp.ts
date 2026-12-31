@@ -1,5 +1,5 @@
 import { lstat, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, sep } from 'node:path';
+import { dirname } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { McpItem } from '../catalog/types.ts';
 import { exec } from '../exec.ts';
@@ -12,9 +12,11 @@ import {
   writeFileAtomic,
 } from '../fs.ts';
 import { readOpp } from '../opp.ts';
+import { isInside } from '../project-boundary.ts';
 import { isHomeDir, type Target } from '../target.ts';
 import { tableAt, upsertTable } from '../toml.ts';
 import { t } from '../ui/locale.ts';
+import { logRegistered, logRegistration } from './messages.ts';
 import type { Change, InstallContext, Installer, Log } from './types.ts';
 
 type Json = Record<string, unknown>;
@@ -138,8 +140,7 @@ async function assertPrivateDestination(target: Target) {
       if (file.isFile() && file.nlink > 1) break;
       if (file.isSymbolicLink() && ancestor === target.mcpConfig) {
         // Claude can replace a link with a regular file during an atomic save.
-        const parent = relative(project, await realpath(dirname(ancestor)));
-        if (!isAbsolute(parent) && parent !== '..' && !parent.startsWith(`..${sep}`)) break;
+        if (isInside(project, await realpath(dirname(ancestor)))) break;
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || dirname(ancestor) === ancestor)
@@ -147,8 +148,7 @@ async function assertPrivateDestination(target: Target) {
       ancestor = dirname(ancestor);
       continue;
     }
-    const path = relative(project, await realpath(ancestor));
-    if (isAbsolute(path) || path === '..' || path.startsWith(`..${sep}`)) return;
+    if (!isInside(project, await realpath(ancestor))) return;
     break;
   }
   throw new Error(
@@ -265,10 +265,7 @@ export class McpInstaller implements Installer<McpItem> {
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
     };
     if (existing && isDeepStrictEqual(existing, next)) {
-      log(
-        t(`Serwer ${name} jest już zarejestrowany.`, `${name} is already registered`),
-        'unchanged',
-      );
+      logRegistered(log, name);
       return;
     }
 
@@ -290,10 +287,7 @@ export class McpInstaller implements Installer<McpItem> {
     // smol-toml builds prototype-less objects, which isDeepStrictEqual tells apart from plain ones.
     if (existing && JSON.stringify(existing) === JSON.stringify(next)) {
       await trackExistingBackup(target.mcpConfig, backups);
-      log(
-        t(`Serwer ${name} jest już zarejestrowany.`, `${name} is already registered`),
-        'unchanged',
-      );
+      logRegistered(log, name);
     } else {
       await writeFileAtomic(
         target.mcpConfig,
@@ -301,12 +295,7 @@ export class McpInstaller implements Installer<McpItem> {
         undefined,
         backups,
       );
-      log(
-        t(
-          `${existing ? 'Zaktualizowano' : 'Zarejestrowano'} ${name} w ${target.mcpConfig}`,
-          `${existing ? 'updated' : 'registered'} ${name} in ${target.mcpConfig}`,
-        ),
-      );
+      logRegistration(log, name, Boolean(existing), target.mcpConfig);
     }
     remindOfVars(item, 'Codex', log);
   }
@@ -319,10 +308,7 @@ export class McpInstaller implements Installer<McpItem> {
     const next = { ...existing, ...jsonServer(item) };
     if (existing && isDeepStrictEqual(existing, next)) {
       await trackExistingBackup(target.mcpConfig, backups);
-      log(
-        t(`Serwer ${name} jest już zarejestrowany.`, `${name} is already registered`),
-        'unchanged',
-      );
+      logRegistered(log, name);
     } else {
       const doc = { ...config, mcpServers: { ...servers, [name]: next } };
       await writeFileAtomic(
@@ -331,12 +317,7 @@ export class McpInstaller implements Installer<McpItem> {
         undefined,
         backups,
       );
-      log(
-        t(
-          `${existing ? 'Zaktualizowano' : 'Zarejestrowano'} ${name} w ${target.mcpConfig}`,
-          `${existing ? 'updated' : 'registered'} ${name} in ${target.mcpConfig}`,
-        ),
-      );
+      logRegistration(log, name, Boolean(existing), target.mcpConfig);
     }
     remindOfVars(item, target.agent === 'claude' ? 'Claude Code' : 'oh-my-pi', log);
   }

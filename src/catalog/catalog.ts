@@ -86,11 +86,6 @@ export const CATEGORIES: readonly Category[] = [
   },
 ];
 
-export const RULE_GROUPS = [
-  { categories: ['engineering-rules', 'process-flow'], label: 'Engineering & planning' },
-  { categories: ['context-saving', 'tool-call-hygiene'], label: 'Context & tool use' },
-] as const satisfies readonly { categories: readonly CategoryId[]; label: string }[];
-
 /** Only global: settings a repository sets apply to everyone who opens it. */
 function claudeSettings(
   id: string,
@@ -221,7 +216,6 @@ interface RuleChoice {
   id: string;
   category: CategoryId;
   label: string;
-  hint?: string;
   itemId: string;
   fragment?: string;
   scopedRulePath?: string;
@@ -237,26 +231,14 @@ function fragmentRule(
     id,
     category: batch.category,
     label,
-    hint: ruleHint(batch),
     itemId: batch.id,
     fragment: `claude-md/${id}.md`,
     scopedRulePath,
   };
 }
 
-function ruleHint({ scopes, agents }: Pick<Item, 'scopes' | 'agents'>, hint?: string) {
-  const restrictions = [
-    !scopes.includes('project') && 'global only',
-    !scopes.includes('global') && 'project only',
-    !agents && 'Claude only',
-    hint,
-  ].filter(Boolean);
-  return restrictions.join(', ') || undefined;
-}
-
-function standaloneRule(item: Item, hint?: string): RuleChoice {
-  const { id, category, label } = item;
-  return { id, category, label, itemId: id, hint: ruleHint(item, hint) };
+function standaloneRule({ id, category, label }: Item): RuleChoice {
+  return { id, category, label, itemId: id };
 }
 
 export const RULE_CHOICES: readonly RuleChoice[] = [
@@ -273,11 +255,11 @@ export const RULE_CHOICES: readonly RuleChoice[] = [
   fragmentRule(engineeringRules, 'language', 'Languages for conversation, code, commits and docs'),
   fragmentRule(engineeringRules, 'scope-discipline', 'Scope discipline'),
   fragmentRule(engineeringRules, 'commits', 'Commits'),
-  standaloneRule(aiDocs, 'saves plan mode plans to .ai/plans'),
+  standaloneRule(aiDocs),
   standaloneRule(tests),
   fragmentRule(engineeringRules, 'evals', 'Running evals'),
-  standaloneRule(gitWorktrees, 'put ~/.local/bin on PATH (macOS and Linux)'),
-  standaloneRule(aiSdlc, 'installs only with Engineering plugins'),
+  standaloneRule(gitWorktrees),
+  standaloneRule(aiSdlc),
   standaloneRule(planFirst),
   standaloneRule(plannotator),
   fragmentRule(contextRules, 'save-context', 'Save context'),

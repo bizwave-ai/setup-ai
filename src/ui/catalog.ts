@@ -91,7 +91,7 @@ export function catalog(context: Context, selection: Selection) {
   const source = choices(context, selection);
   const entries = new Map<string, Entry>();
   for (const scope of ['project', 'global'] as const) {
-    for (const row of source.rows(scope, true)) {
+    for (const row of source.rows(scope)) {
       const id = row.value;
       const entry: Entry = entries.get(id) ?? { id, item: row.item, targets: {}, preferred: scope };
       entry.targets[scope] = row;

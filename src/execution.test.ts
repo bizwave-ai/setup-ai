@@ -166,6 +166,12 @@ describe('per-target execution', () => {
 
     expect(cleanDiagnostic('Bearer elsewhere fc-test-only')).toBe('Bearer [redacted] [redacted]');
   });
+
+  it('redacts Anthropic keys and credentials whose variable name only contains KEY', () => {
+    vi.stubEnv('service_key_id', 'id-test-only');
+
+    expect(cleanDiagnostic('sk-ant-test-only id-test-only')).toBe('[redacted] [redacted]');
+  });
 });
 
 it('removes a shared rule and its WebFetch change even when a different project reader skips Firecrawl', () => {

@@ -1,12 +1,5 @@
 import { basename, join } from 'node:path';
-import {
-  ALL_AGENTS,
-  CATEGORIES,
-  ITEMS,
-  narrowRuleItem,
-  RULE_CHOICES,
-  RULE_GROUPS,
-} from './catalog/catalog.ts';
+import { ALL_AGENTS, CATEGORIES, ITEMS, narrowRuleItem, RULE_CHOICES } from './catalog/catalog.ts';
 import type { Agent, CategoryId, FilesItem, Item, Scope } from './catalog/types.ts';
 import {
   BROWSER_RUNTIME,
@@ -65,8 +58,6 @@ export function isCategoryId(value: string): value is CategoryId {
 interface Leaf {
   id: string;
   item: Item;
-  label: string;
-  hint?: string;
   rule?: boolean;
 }
 
@@ -74,12 +65,9 @@ const catalogLeaves: readonly Leaf[] = ITEMS.flatMap((item): Leaf[] => {
   if (item.partOf) return [];
   const choices = RULE_CHOICES.filter(({ itemId }) => itemId === item.id);
   return choices.length
-    ? choices.map(({ id, label, hint }) => ({ id, item, label, hint, rule: true }))
-    : [{ id: item.id, item, label: item.label }];
+    ? choices.map(({ id }) => ({ id, item, rule: true }))
+    : [{ id: item.id, item }];
 });
-
-/** Catalog hint parts the placement pickers replace with their own agent and scope hints. */
-const PLACEMENT_HINT_PARTS = new Set(['Claude only', 'global only', 'project only']);
 
 export const PLACEMENT_IDS: readonly string[] = catalogLeaves.map(({ id }) => id);
 export const PERSONAL_SECTION = 'personal-section';
@@ -284,10 +272,8 @@ export function placementChoices(
   const project = { ...resolveTarget('project', projectDir, env), strictProject };
   const leaves: Leaf[] = [
     ...catalogLeaves,
-    ...(selection.personal ?? []).map((item) => ({ id: item.id, item, label: item.label })),
-    ...(personalDocument
-      ? [{ id: PERSONAL_SECTION, item: personalDocument, label: personalDocument.label }]
-      : []),
+    ...(selection.personal ?? []).map((item) => ({ id: item.id, item })),
+    ...(personalDocument ? [{ id: PERSONAL_SECTION, item: personalDocument }] : []),
   ];
 
   const globalAgents = [...new Set(configs.map(({ agent }) => agent))];
@@ -313,35 +299,14 @@ export function placementChoices(
     );
   }
 
-  function rows(scope: Scope, includeAssigned = false) {
-    const exclude = scope === 'project' ? exact.global : undefined;
+  function rows(scope: Scope) {
     return leaves.flatMap((leaf) => {
       const consumers = agentsAt(leaf, scope);
-      if (!consumers.length || (!includeAssigned && exclude?.includes(leaf.id))) return [];
-      const group = RULE_GROUPS.find(({ categories }) =>
-        (categories as readonly CategoryId[]).includes(leaf.item.category),
-      );
-      const prefix =
-        group?.label ?? CATEGORIES.find(({ id }) => id === leaf.item.category)?.label ?? 'Personal';
-      const hint = [
-        leaf.hint
-          ?.split(', ')
-          .filter((part) => !PLACEMENT_HINT_PARTS.has(part))
-          .join(', '),
-        scope === 'project' &&
-          leaf.item.kind === 'plugin' &&
-          agents.includes('codex') &&
-          agentsOf(leaf.item).includes('codex') &&
-          'Codex supports user installs only',
-      ]
-        .filter(Boolean)
-        .join('; ');
+      if (!consumers.length) return [];
       return [
         {
           value: leaf.id,
           consumers,
-          label: `${prefix}: ${leaf.label} [${consumers.map((agent) => AGENT_LABELS[agent]).join(', ')}]`,
-          hint: hint || undefined,
           item: leaf.item,
           checked: checkedFor(leaf, scope),
         },

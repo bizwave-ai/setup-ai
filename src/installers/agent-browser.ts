@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { NonZeroExitError } from 'tinyexec';
 import type { InstallerItem } from '../catalog/types.ts';
 import { messageOf } from '../errors.ts';
-import { capture, type ExecOptions, exec } from '../exec.ts';
+import { capture, type ExecOptions, exec, withTimeout } from '../exec.ts';
 import { homeOf, type Target } from '../target.ts';
 import { ExternalInstaller } from './external.ts';
 import type { Change, InstallContext } from './types.ts';
@@ -110,9 +110,7 @@ export async function checkAgentBrowser(
     cwd: homeOf(env),
     env: relevantEnv,
     nodePath: false,
-    signal: signal
-      ? AbortSignal.any([signal, AbortSignal.timeout(PROBE_TIMEOUT_MS)])
-      : AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    signal: withTimeout(PROBE_TIMEOUT_MS, signal),
   };
   try {
     await capture({ cmd: 'agent-browser', args: ['--version'] }, options);

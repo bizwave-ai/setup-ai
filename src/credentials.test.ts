@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest';
 import { credentialChoices } from './credentials.ts';
+import type * as Exec from './exec.ts';
 import { capture, exec } from './exec.ts';
 import { installItem } from './installers/index.ts';
 import { readOpp } from './opp.ts';
@@ -11,7 +12,11 @@ import { type PlannedItem, resolveItems } from './selection.ts';
 import { firecrawlState } from './test-fixtures.ts';
 import * as p from './ui/prompts.ts';
 
-vi.mock('./exec.ts', () => ({ capture: vi.fn(), exec: vi.fn() }));
+vi.mock('./exec.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof Exec>()),
+  capture: vi.fn(),
+  exec: vi.fn(),
+}));
 vi.mock('./ui/prompts.ts', () => ({ select: vi.fn(), text: vi.fn() }));
 
 const reference = 'op://fixture/firecrawl/credential';
@@ -212,8 +217,12 @@ it('hides what opp printed when it fails', async () => {
 });
 
 it('says that opp timed out', async () => {
-  vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort());
-  vi.mocked(capture).mockRejectedValueOnce(new Error(sentinel));
+  const expired = new DOMException(sentinel, 'TimeoutError');
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort(expired));
+  vi.mocked(capture).mockImplementationOnce(async (_, options) => {
+    options?.signal?.throwIfAborted();
+    return sentinel;
+  });
 
   await expect(readOpp(reference)).rejects.toThrow(/Timed out/);
 });

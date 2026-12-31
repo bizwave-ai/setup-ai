@@ -19,6 +19,12 @@ export interface ExecOptions {
 const KILL_GRACE_MS = 500;
 const KILL_POLL_MS = 20;
 
+/** A signal that aborts after `timeout` ms with a TimeoutError, or earlier with `signal`. */
+export function withTimeout(timeout: number, signal?: AbortSignal): AbortSignal {
+  const timer = AbortSignal.timeout(timeout);
+  return signal ? AbortSignal.any([signal, timer]) : timer;
+}
+
 /** Runs a command, streams its stdout and stderr lines, and throws on a non-zero exit. */
 export async function exec(command: Command, options: ExecOptions = {}): Promise<string[]> {
   return withProcess(command, options, async (proc) => {

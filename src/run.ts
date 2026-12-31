@@ -1012,19 +1012,16 @@ async function summarizeAttempt(
   const failed = [...results].filter(([, r]) => !isComplete(r)).map(([entry]) => entryTitle(entry));
   failed.push(...answerFailures);
   const leftovers = failed.length ? [] : await removeInstallBackups(backups);
-  for (const { path, error } of leftovers)
-    p.log.error(
-      `${t('Nie udało się usunąć kopii ', 'Could not remove backup ') + path}: ${cleanDiagnostic(messageOf(error))}`,
-    );
-  const retained = failed.length
-    ? [...backups].filter((path) => existsSync(path))
-    : leftovers.map((f) => f.path);
   const cleanupIssues = leftovers.map(
     ({ path, error }) =>
       t(`Nie udało się usunąć kopii ${path}`, `Could not remove backup ${path}`) +
       ' — ' +
       cleanDiagnostic(messageOf(error)),
   );
+  for (const issue of cleanupIssues) p.log.error(issue);
+  const retained = failed.length
+    ? [...backups].filter((path) => existsSync(path))
+    : leftovers.map((f) => f.path);
   const notes: ReportNotes = {
     ...reportNotes,
     issues: answerFailures,

@@ -9,9 +9,6 @@ import { t } from '../ui/locale.ts';
 import { logWrite } from './messages.ts';
 import type { Change, InstallContext, Installer } from './types.ts';
 
-export const STRICT_PROJECT_PLUGIN_HINT =
-  'Install with --scope project (uses the agent’s user cache)';
-
 interface InstalledPlugin {
   enabled?: boolean;
   id: string;

@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CategoryId } from './catalog/types.ts';
+import type * as Exec from './exec.ts';
 import type * as Fs from './fs.ts';
 import { BACKUP_SUFFIX, removeInstallBackups } from './fs.ts';
 import { parseProfile } from './profile.ts';
@@ -72,7 +73,8 @@ vi.mock('./ui/prompts.ts', () => ({
   },
 }));
 
-vi.mock('./exec.ts', () => ({
+vi.mock('./exec.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof Exec>()),
   exec: vi.fn(async () => []),
   capture: vi.fn(async ({ cmd, args }) =>
     cmd === 'omp' ? (args.includes('marketplace') ? '' : '{"marketplace":[]}') : '[]',
@@ -330,6 +332,7 @@ describe('run', () => {
       globalItems: ['context7', 'comments'],
     })
       .rows('project')
+      .filter((r) => r.checked)
       .map((r) => r.value);
     expect(projectRows).toContain('tests');
     expect(projectRows).not.toContain('comments');
@@ -854,7 +857,7 @@ describe('run with backups', () => {
     await install();
 
     expect(p.log.error).toHaveBeenCalledWith(
-      `Could not remove backup ${leftover}: EACCES: permission denied`,
+      `Could not remove backup ${leftover} — EACCES: permission denied`,
     );
     expect(process.exitCode).toBe(1);
     expect(p.cancel).toHaveBeenLastCalledWith('Installed, but could not remove some backups.');
@@ -1544,8 +1547,8 @@ describe('strict project setup', () => {
     const picker = choices(c, { ...c.selection, agents: ['codex'], scope: 'project' }).rows(
       'project',
     );
-    expect(picker?.find((o) => o.value === 'security-hooks')?.label).toContain('[Codex]');
-    expect(picker?.some((o) => o.value === 'code-review')).toBe(false);
+    expect(picker.find((o) => o.value === 'security-hooks')?.consumers).toEqual(['codex']);
+    expect(picker.some((o) => o.value === 'code-review')).toBe(false);
   });
 
   it.skipIf(process.platform === 'win32')(

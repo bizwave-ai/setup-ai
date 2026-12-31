@@ -1,5 +1,7 @@
-import { capture } from './exec.ts';
+import { capture, withTimeout } from './exec.ts';
 import { t } from './ui/locale.ts';
+
+const OPP_TIMEOUT_MS = 60_000;
 
 export const isItemId = (value: string) => /^[a-z2-7]{26}$/i.test(value);
 
@@ -19,9 +21,8 @@ export function referenceError(value: string) {
 
 /** No shell or profile loading. Discard child diagnostics that might echo the secret. */
 export async function readOpp(reference: string, signal?: AbortSignal) {
-  const error = referenceError(reference);
-  if (error) throw new Error(error);
-  const timeout = AbortSignal.timeout(60000);
+  const invalid = referenceError(reference);
+  if (invalid) throw new Error(invalid);
   const byId = isItemId(reference);
   const args = byId
     ? ['item', 'get', reference, '--fields', 'type=concealed', '--format', 'json', '--reveal']
@@ -31,17 +32,14 @@ export async function readOpp(reference: string, signal?: AbortSignal) {
     value = (
       await capture(
         { cmd: 'opp', args },
-        {
-          nodePath: false,
-          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-        },
+        { nodePath: false, signal: withTimeout(OPP_TIMEOUT_MS, signal) },
       )
     ).trim();
     if (byId) value = concealedValue(value);
-  } catch {
+  } catch (error) {
     signal?.throwIfAborted();
     throw new Error(
-      timeout.aborted
+      error instanceof Error && error.name === 'TimeoutError'
         ? t('Przekroczono czas odczytu opp.', 'Timed out waiting for opp.')
         : t(
             'Nie udało się odczytać klucza. Sprawdź program opp w PATH, UUID, sejf i autoryzację.',

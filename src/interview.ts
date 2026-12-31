@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { stripVTControlCharacters } from 'node:util';
 import { NonZeroExitError } from 'tinyexec';
-import { capture } from './exec.ts';
+import { capture, withTimeout } from './exec.ts';
+import { redactCredentials } from './redact.ts';
 import { PAYLOAD_DIR } from './target.ts';
 
 export interface Turn {
@@ -52,11 +53,6 @@ export type ClaudeInterviewStatus = 'ready' | 'missing-cli' | 'login-required' |
 function claudeEnv(env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv {
   // A session marks itself with CLAUDECODE, and `claude -p` refuses to start inside one.
   return { ...(env ?? process.env), CLAUDECODE: undefined };
-}
-
-function withTimeout(timeout: number, signal?: AbortSignal) {
-  const timer = AbortSignal.timeout(timeout);
-  return signal ? AbortSignal.any([signal, timer]) : timer;
 }
 
 /** Reads local authentication status without sending a prompt or printing account details. */
@@ -177,16 +173,9 @@ function interviewFailure(error: NonZeroExitError, env: NodeJS.ProcessEnv): Erro
   return new Error(detail ? `${reason}: ${detail}` : reason, { cause: error });
 }
 
-/** Remove credentials before a CLI error reaches the TUI or a terminal log. */
 function cleanDetail(raw: unknown, env: NodeJS.ProcessEnv): string {
   if (typeof raw !== 'string') return '';
-  let detail = stripVTControlCharacters(raw).trim();
-  for (const [name, value] of Object.entries(env)) {
-    if (value && /(?:TOKEN|KEY|SECRET|PASSWORD)/i.test(name)) {
-      detail = detail.replaceAll(value, '[redacted]');
-    }
-  }
-  detail = detail.replace(/sk-ant-[\w-]+/g, '[redacted]');
+  const detail = redactCredentials(stripVTControlCharacters(raw).trim(), env);
   return detail.length > DETAIL_LIMIT ? `${detail.slice(0, DETAIL_LIMIT)}…` : detail;
 }
 

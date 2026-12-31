@@ -2,6 +2,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { BROWSER_RUNTIME } from './dependencies.ts';
 import { messageOf } from './errors.ts';
 import type { Log } from './installers/types.ts';
+import { redactCredentials } from './redact.ts';
 import type { PlannedItem } from './selection.ts';
 import { filesDir, sharesInstructions } from './target.ts';
 import { t } from './ui/locale.ts';
@@ -23,12 +24,7 @@ export function isComplete(result?: Result) {
 }
 
 export function cleanDiagnostic(text: string) {
-  let message = stripVTControlCharacters(text);
-  for (const [name, value] of Object.entries(process.env)) {
-    if (value && /(?:TOKEN|PASSWORD|SECRET|API_KEY)$/.test(name))
-      message = message.replaceAll(value, '[redacted]');
-  }
-  return message.replace(/(Bearer\s+)[^\s"']+/gi, '$1[redacted]');
+  return redactCredentials(stripVTControlCharacters(text), process.env);
 }
 
 function forSameReaders(entry: PlannedItem, provider: PlannedItem) {
