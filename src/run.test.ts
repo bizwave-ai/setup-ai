@@ -332,15 +332,14 @@ describe('run', () => {
         agents: ['claude', 'codex'],
         globalItems: ['context7', 'comments'],
       },
-    })
-      .rows('project')
-      .filter((r) => r.checked)
-      .map((r) => r.value);
-    expect(projectRows).toContain('tests');
-    expect(projectRows).not.toContain('comments');
-    expect(projectRows).not.toContain('context7');
-    expect(projectRows).not.toContain('zvec-grep');
-    expect(projectRows).not.toContain('stop-sound');
+    }).rows('project');
+    const offered = projectRows.map((r) => r.value);
+    const checked = projectRows.filter((r) => r.checked).map((r) => r.value);
+    expect(checked).toContain('tests');
+    expect(checked).not.toContain('comments');
+    expect(checked).not.toContain('context7');
+    expect(offered).not.toContain('zvec-grep');
+    expect(offered).not.toContain('stop-sound');
   });
 });
 
