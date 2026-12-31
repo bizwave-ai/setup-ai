@@ -17,35 +17,14 @@ export interface ExecOptions {
 
 /** Runs a command, streams its stdout and stderr lines, and throws on a non-zero exit. */
 export async function exec(command: Command, options: ExecOptions = {}): Promise<string[]> {
-  const { signal } = options;
-  signal?.throwIfAborted();
-  const abortGroup = options.detached && process.platform !== 'win32' && signal;
-  const proc = spawnCommand(command, abortGroup ? { ...options, signal: undefined } : options);
-  const pid = proc.pid;
-  // A detached repair's package manager can keep running after its parent exits.
-  const listener =
-    abortGroup && pid !== undefined
-      ? addAbortListener(abortGroup, () => {
-          try {
-            process.kill(-pid, 'SIGTERM');
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
-              options.onLine?.(`Could not stop process group ${pid}: ${String(error)}`);
-            }
-          }
-        })
-      : undefined;
-  try {
+  return withProcess(command, options, async (proc) => {
     const lines: string[] = [];
     for await (const line of proc) {
       lines.push(line);
       options.onLine?.(line);
     }
     return lines;
-  } finally {
-    listener?.[Symbol.dispose]();
-    signal?.throwIfAborted();
-  }
+  });
 }
 
 /** Runs a command quietly and returns its stdout. */
@@ -53,17 +32,58 @@ export async function capture(
   command: Command,
   options: Pick<ExecOptions, 'cwd' | 'env' | 'signal' | 'stdin' | 'nodePath'> = {},
 ): Promise<string> {
-  const proc = spawnCommand(command, options);
-  proc.process?.stdout?.setEncoding('utf8');
-  proc.process?.stderr?.setEncoding('utf8');
-  const { stdout } = await proc;
-  return stdout;
+  return withProcess(command, options, async (proc) => {
+    proc.process?.stdout?.setEncoding('utf8');
+    proc.process?.stderr?.setEncoding('utf8');
+    const { stdout } = await proc;
+    return stdout;
+  });
+}
+
+/** Package managers and CLIs may spawn children that outlive their parent on cancellation. */
+async function withProcess<T>(
+  command: Command,
+  options: ExecOptions,
+  consume: (proc: ReturnType<typeof spawnCommand>) => Promise<T>,
+) {
+  const { signal } = options;
+  signal?.throwIfAborted();
+  const group = signal && process.platform !== 'win32' && options.stdinMode !== 'inherit';
+  const proc = spawnCommand(
+    command,
+    group ? { ...options, signal: undefined, detached: true } : options,
+  );
+  const pid = proc.pid;
+  let escalation: NodeJS.Timeout | undefined;
+  const listener =
+    group && signal && pid !== undefined
+      ? addAbortListener(signal, () => {
+          const send = (name: NodeJS.Signals) => {
+            try {
+              process.kill(-pid, name);
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
+                options.onLine?.(`Could not stop process group ${pid}: ${String(error)}`);
+            }
+          };
+          send('SIGTERM');
+          escalation = setTimeout(() => send('SIGKILL'), 500);
+        })
+      : undefined;
+  try {
+    return await consume(proc);
+  } finally {
+    clearTimeout(escalation);
+    listener?.[Symbol.dispose]();
+    signal?.throwIfAborted();
+  }
 }
 
 function spawnCommand({ cmd, args }: Command, options: ExecOptions) {
   return x(cmd, args, {
     throwOnError: true,
-    nodePath: options.nodePath,
+    // tinyexec otherwise prepends the real Node binary directory ahead of the fixture PATH.
+    nodePath: process.env.SETUP_AI_FIXTURES === '1' ? false : options.nodePath,
     nodeOptions: {
       cwd: options.cwd,
       env: options.env,
