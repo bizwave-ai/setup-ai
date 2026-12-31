@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Command, PluginItem } from '../catalog/types.ts';
-import { savedCollegium } from '../collegium.ts';
+import { savedCollegium } from '../collegium-settings.ts';
 import { capture, exec } from '../exec.ts';
 import { updateSettingsFile } from '../settings.ts';
 import type { Target } from '../target.ts';

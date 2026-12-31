@@ -2,6 +2,8 @@ import { type Frame, type Key, text, truncate, widthOf, wrap } from 'tui';
 import { locale, t } from './locale.ts';
 
 export const BODY_TOP = 5;
+const MIN_COLUMNS = 40;
+const MIN_ROWS = 15;
 
 export function header(f: Frame, trail: string, title?: string) {
   const { columns } = f.rect;
@@ -10,9 +12,15 @@ export function header(f: Frame, trail: string, title?: string) {
   if (title) text(f, 2, 3, truncate(title, columns - 4), f.theme.heading);
 }
 
+export function largeEnough(f: Frame) {
+  return f.rect.columns >= MIN_COLUMNS && f.rect.rows >= MIN_ROWS;
+}
+
+/** Whether the screen can be drawn; asks for a larger terminal when it cannot. */
 export function fits(f: Frame) {
-  if (f.rect.columns >= 40 && f.rect.rows >= 15) return true;
-  text(f, 0, 0, t('Powiększ terminal do 40 × 15', 'Resize terminal to 40 × 15'), f.theme.warning);
+  if (largeEnough(f)) return true;
+  const size = `${MIN_COLUMNS} × ${MIN_ROWS}`;
+  text(f, 0, 0, t(`Powiększ terminal do ${size}`, `Resize terminal to ${size}`), f.theme.warning);
   return false;
 }
 

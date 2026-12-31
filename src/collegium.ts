@@ -1,6 +1,14 @@
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { answered } from './answers.ts';
+import {
+  BACKENDS,
+  type Backend,
+  type BackendValues,
+  COLLEGIUM_PLUGIN,
+  type CollegiumPlan,
+  savedCollegium,
+} from './collegium-settings.ts';
 import { capture } from './exec.ts';
 import { readIfExists } from './fs.ts';
 import { available } from './requirements.ts';
@@ -9,28 +17,12 @@ import { filesDir, findConfigDirs, type Target } from './target.ts';
 import { t } from './ui/locale.ts';
 import * as p from './ui/prompts.ts';
 
-const id = 'collegium@cc-toolkit';
-const backends = ['codex', 'omp'] as const;
-type Backend = (typeof backends)[number];
-type Values = Partial<Record<Backend, boolean>>;
 type Choice = 'on' | 'off';
 const MIN_CLAUDE_VERSION = [2, 1, 327] as const;
 
 interface Flags {
   collegiumCodex?: Choice;
   collegiumOmp?: Choice;
-}
-export interface CollegiumPlan {
-  changes: Values;
-  pending: Partial<Record<Backend, boolean | 'later'>>;
-}
-
-export async function savedCollegium(dir: string): Promise<Values> {
-  const raw = await readIfExists(join(dir, 'settings.json'));
-  const options = raw && JSON.parse(raw.toString()).pluginConfigs?.[id]?.options;
-  const values: Values = {};
-  for (const key of backends) if (typeof options?.[key] === 'boolean') values[key] = options[key];
-  return values;
 }
 
 /** Where an organization deploys the settings a user cannot override. */
@@ -43,7 +35,7 @@ function managedSettingsDir(platform = process.platform): string {
 async function inspect(target: Target, env: NodeJS.ProcessEnv) {
   const dir = target.scope === 'global' ? target.dir : (findConfigDirs(env)[0]?.dir ?? '');
   const issues: string[] = [];
-  let existing: Values = {};
+  let existing: BackendValues = {};
   try {
     existing = await savedCollegium(dir);
     for (const folder of new Set([dir, target.dir, managedSettingsDir()])) {
@@ -145,14 +137,14 @@ export async function configureCollegium(
     if (item.kind !== 'plugin' || item.id !== 'collegium' || target.agent !== 'claude') continue;
     const { existing, issues } = await inspect(target, env);
     const profile = profileName(target);
-    const changes: Values = {};
+    const changes: BackendValues = {};
     const pending: CollegiumPlan['pending'] = {};
     const info = [
       t('Collegium wymaga włączonych mods w Claude Code.', 'Collegium requires Claude Code mods.'),
       ...issues,
     ];
     const context = [...info];
-    for (const key of backends) {
+    for (const key of BACKENDS) {
       const current = existing[key];
       const missing = !available(key, env);
       const note = missing ? t(`Brak ${key} w PATH.`, `${key} missing from PATH.`) : '';
@@ -210,7 +202,7 @@ export function collegiumActions(entries: readonly PlannedItem[]) {
       .map(([key, value]) => (value === 'later' ? key : `${key}=${value}`))
       .join(', ');
     return [
-      `Collegium · ${profileName(target)} — ${t('w Claude Code uruchom', 'in Claude Code run')} /plugin configure ${id} · ${choices}`,
+      `Collegium · ${profileName(target)} — ${t('w Claude Code uruchom', 'in Claude Code run')} /plugin configure ${COLLEGIUM_PLUGIN} · ${choices}`,
     ];
   });
 }

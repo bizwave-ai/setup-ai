@@ -6,6 +6,7 @@ import {
   BODY_TOP,
   fits,
   header,
+  largeEnough,
   pressAction,
   scrolling,
 } from './layout.ts';
@@ -183,7 +184,7 @@ class TerminalSession {
       this.abort();
       return true;
     }
-    if (f.rect.columns < 40 || f.rect.rows < 15) return true;
+    if (!largeEnough(f)) return true;
     if (key.name === 'f2') {
       switchLocale();
       return true;

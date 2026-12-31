@@ -13,6 +13,7 @@ import {
   validEvalLimit,
 } from '../evals.ts';
 import { AGENT_LABELS } from '../selection.ts';
+import { fits } from './layout.ts';
 import { t } from './locale.ts';
 import * as p from './prompts.ts';
 import { header, show } from './screen.ts';
@@ -93,16 +94,7 @@ export function evalGrid(
       const w = f.rect.columns;
       const { available, left, columns } = evalGridLayout(w);
       let x = 2 + left;
-      if (f.rect.rows < 15 || w < 40) {
-        draw(
-          f,
-          2,
-          5,
-          truncate(t('Powiększ terminal do 40 × 15', 'Resize terminal to 40 × 15'), available),
-          f.theme.warning,
-        );
-        return;
-      }
+      if (!fits(f)) return;
       header(
         f,
         stageTitle(),

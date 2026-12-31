@@ -9,6 +9,7 @@ import {
   BODY_TOP,
   fits,
   header,
+  largeEnough,
   pressAction,
   scrolling,
 } from './layout.ts';
@@ -400,7 +401,7 @@ export function wizard(
         if (expanded) details = scrolling();
         return true;
       }
-      if (f.rect.columns < 40 || f.rect.rows < 15) {
+      if (!largeEnough(f)) {
         if (key.name === 'escape') {
           back();
           return true;
