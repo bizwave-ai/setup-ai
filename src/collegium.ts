@@ -33,13 +33,20 @@ export async function savedCollegium(dir: string): Promise<Values> {
   return values;
 }
 
+/** Where an organization deploys the settings a user cannot override. */
+function managedSettingsDir(platform = process.platform): string {
+  if (platform === 'darwin') return '/Library/Application Support/ClaudeCode';
+  if (platform === 'win32') return 'C:\\Program Files\\ClaudeCode';
+  return '/etc/claude-code';
+}
+
 async function inspect(target: Target, env: NodeJS.ProcessEnv) {
   const dir = target.scope === 'global' ? target.dir : (findConfigDirs(env)[0]?.dir ?? '');
   const issues: string[] = [];
   let existing: Values = {};
   try {
     existing = await savedCollegium(dir);
-    for (const folder of new Set([dir, target.dir])) {
+    for (const folder of new Set([dir, target.dir, managedSettingsDir()])) {
       for (const name of ['settings.json', 'settings.local.json', 'managed-settings.json']) {
         const path = join(folder, name);
         const raw = await readIfExists(path);

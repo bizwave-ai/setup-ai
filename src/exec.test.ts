@@ -32,6 +32,28 @@ it.skipIf(process.platform === 'win32').each([
 });
 
 it.skipIf(process.platform === 'win32')(
+  'kills a descendant that ignores SIGTERM and holds no pipes',
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'setup-ai-abort-'));
+    const controller = new AbortController();
+    const survivor = "trap '' TERM; echo ready > ready; sleep 1; sleep 1; echo continued > late";
+    try {
+      const child = exec(
+        { cmd: '/bin/sh', args: ['-c', `(${survivor}) >/dev/null 2>&1 & wait`] },
+        { signal: controller.signal, cwd: dir },
+      );
+      for (let i = 0; i < 100 && !existsSync(join(dir, 'ready')); i++) await delay(10);
+      controller.abort();
+      await expect(child).rejects.toMatchObject({ name: 'AbortError' });
+      await delay(2200);
+      expect(existsSync(join(dir, 'late'))).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
   'bounds cancellation when a CLI ignores SIGTERM',
   async () => {
     const controller = new AbortController();

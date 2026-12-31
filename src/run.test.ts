@@ -1671,6 +1671,25 @@ describe('strict project setup', () => {
     expect(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision).toBe('deny');
   });
 
+  it('finds the Codex hooks of a project below the Git root', async () => {
+    const nested = join(project, 'packages/$app');
+    await mkdir(nested, { recursive: true });
+    spawnSync('git', ['init', project]);
+    await setup({ projectItems: ['security-hooks'], projectDir: nested });
+    const config = JSON.parse(await readFile(join(nested, '.codex/hooks.json'), 'utf8'));
+
+    const result = spawnSync(config.hooks.PreToolUse[0].hooks[0].command, {
+      cwd: nested,
+      shell: true,
+      env: { ...process.env, HOME: home },
+      encoding: 'utf8',
+      input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'cat .env; rm -rf ~' } }),
+    });
+
+    expect(result.stderr).toBe('');
+    expect(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision).toBe('deny');
+  });
+
   it('shares tool hygiene and installs native hooks', async () => {
     await setup({
       agents: ['claude', 'omp'],

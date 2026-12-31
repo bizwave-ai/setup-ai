@@ -702,6 +702,8 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
   }
 }
 
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
 async function installPlan(
   planned: PlannedItem[],
   options: RunOptions,
@@ -713,7 +715,7 @@ async function installPlan(
   importPath?: string,
 ) {
   const abort = new AbortController();
-  const onSigint = () => abort.abort();
+  const onStopSignal = () => abort.abort();
   const signal = options.signal ? AbortSignal.any([options.signal, abort.signal]) : abort.signal;
   const results: Results = new Map();
   const title = ({ item, target }: PlannedItem) => `${itemLabel(item)} (${targetLabel(target)})`;
@@ -724,7 +726,7 @@ async function installPlan(
     preflightWrites(planned, options.projectDir, platform);
     if (importPath) assertProjectWrites(options.projectDir, [importPath]);
     let last: Item | undefined;
-    process.once('SIGINT', onSigint);
+    for (const name of STOP_SIGNALS) process.once(name, onStopSignal);
     const answerFailures: string[] = [];
     try {
       for (const [path, error] of await commitAnswerDraft(draft, backups, signal)) {
@@ -779,7 +781,7 @@ async function installPlan(
         },
       });
     } finally {
-      process.off('SIGINT', onSigint);
+      for (const name of STOP_SIGNALS) process.off(name, onStopSignal);
     }
     if (signal.aborted) {
       const retained = [...backups].filter((path) => existsSync(path));

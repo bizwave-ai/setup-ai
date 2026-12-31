@@ -1,4 +1,5 @@
 import { addAbortListener } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { x } from 'tinyexec';
 import type { Command } from './catalog/types.ts';
 import type { TargetEnv } from './target.ts';
@@ -16,6 +17,7 @@ export interface ExecOptions {
 }
 
 const KILL_GRACE_MS = 500;
+const KILL_POLL_MS = 20;
 
 /** Runs a command, streams its stdout and stderr lines, and throws on a non-zero exit. */
 export async function exec(command: Command, options: ExecOptions = {}): Promise<string[]> {
@@ -56,28 +58,47 @@ async function withProcess<T>(
     group ? { ...options, signal: undefined, detached: true } : options,
   );
   const pid = proc.pid;
-  let escalation: NodeJS.Timeout | undefined;
+  let stopped: Promise<void> | undefined;
   const listener =
     group && signal && pid !== undefined
       ? addAbortListener(signal, () => {
-          const send = (name: NodeJS.Signals) => {
-            try {
-              process.kill(-pid, name);
-            } catch (error) {
-              if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
-                options.onLine?.(`Could not stop process group ${pid}: ${String(error)}`);
-            }
-          };
-          send('SIGTERM');
-          escalation = setTimeout(() => send('SIGKILL'), KILL_GRACE_MS);
+          stopped = stopGroup(pid, options.onLine);
         })
       : undefined;
   try {
     return await consume(proc);
   } finally {
-    clearTimeout(escalation);
     listener?.[Symbol.dispose]();
+    await stopped;
     signal?.throwIfAborted();
+  }
+}
+
+/** Waits for the whole group: a descendant without our pipes can outlive the command's output. */
+async function stopGroup(pid: number, onLine?: (line: string) => void): Promise<void> {
+  const send = (name: NodeJS.Signals) => {
+    try {
+      process.kill(-pid, name);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
+        onLine?.(`Could not stop process group ${pid}: ${String(error)}`);
+    }
+  };
+  send('SIGTERM');
+  const deadline = Date.now() + KILL_GRACE_MS;
+  while (groupExists(pid)) {
+    if (Date.now() >= deadline) return send('SIGKILL');
+    await delay(KILL_POLL_MS);
+  }
+}
+
+function groupExists(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    // ESRCH: gone. EPERM: macOS reports it for a group of exited processes.
+    return false;
   }
 }
 

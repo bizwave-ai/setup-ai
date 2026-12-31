@@ -2,7 +2,7 @@ import { copyFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { blockReason, preToolUse } from '../payload/omp/claude-hooks.ts';
+import { blockReason, hookCommand, preToolUse } from '../payload/omp/claude-hooks.ts';
 import { PAYLOAD_DIR } from './target.ts';
 
 const bash = (command: string) => ({ toolName: 'bash', input: { command } });
@@ -37,6 +37,14 @@ describe('oh-my-pi hook adapter', () => {
   it('lets through what the hook allows and tools no group matches', () => {
     expect(preToolUse(groups, bash('ls -la'), dir)).toBeUndefined();
     expect(preToolUse(groups, { toolName: 'read', input: { path: '.env' } }, dir)).toBeUndefined();
+  });
+
+  it('names the hook directory itself on Windows, where the shell cannot expand it', () => {
+    const command = 'node "$OMP_HOOK_DIR"/hooks/guard.js';
+    expect(hookCommand(command, 'C:\\My $& app\\.omp', 'win32')).toBe(
+      'node "C:\\My $& app\\.omp"/hooks/guard.js',
+    );
+    expect(hookCommand(command, '/home/u/.omp', 'linux')).toBe(command);
   });
 
   it('reads exit code 2 as a block and fails closed on a crash', () => {

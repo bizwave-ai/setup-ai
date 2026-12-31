@@ -15,7 +15,19 @@ const PROJECT_SKILLS_CLI = 'skills@1.13.1';
 const lockfile = (target: Target) => join(target.projectDir, 'skills-lock.json');
 
 function skillDir(item: SkillItem, target: Target) {
-  return join(target.dir, 'skills', item.skill);
+  return join(target.dir, 'skills', installedName(item.skill));
+}
+
+/** The directory name the skills CLI derives from a skill's name. */
+function installedName(skill: string): string {
+  const name = skill.toLowerCase().normalize('NFC');
+  const allowed = /[a-z0-9]/.test(name) ? /[^a-z0-9._]+/g : /[^\p{L}\p{M}\p{N}]+/gu;
+  return (
+    name
+      .replace(allowed, '-')
+      .replace(/^[.-]+|[.-]+$/g, '')
+      .slice(0, 255) || 'unnamed-skill'
+  );
 }
 
 function projectWrites(item: SkillItem, target: Target): string[] {

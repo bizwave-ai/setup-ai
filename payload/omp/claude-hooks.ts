@@ -59,6 +59,11 @@ export function blockReason(status: number | null, stdout: string, stderr: strin
   return undefined;
 }
 
+/** cmd.exe does not expand the POSIX `$OMP_HOOK_DIR`, so Windows gets the directory itself. */
+export function hookCommand(command: string, dir: string, platform = process.platform): string {
+  return platform === 'win32' ? command.replaceAll('$OMP_HOOK_DIR', () => dir) : command;
+}
+
 export function preToolUse(
   groups: readonly HookGroup[],
   call: ToolCall,
@@ -72,12 +77,13 @@ export function preToolUse(
     tool_input: claudeInput(tool, call.input),
     cwd,
   });
+  const dir = dirname(CONFIG);
   for (const group of groups) {
     if (!matches(group.matcher, tool)) continue;
     for (const hook of group.hooks) {
-      const result = spawnSync(hook.command, {
+      const result = spawnSync(hookCommand(hook.command, dir), {
         shell: true,
-        env: { ...process.env, OMP_HOOK_DIR: dirname(CONFIG) },
+        env: { ...process.env, OMP_HOOK_DIR: dir },
         cwd,
         input,
         encoding: 'utf8',

@@ -237,6 +237,20 @@ describe('SkillInstaller', () => {
     }
   });
 
+  it.each([
+    ['My Skill: PDF', 'my-skill-pdf'],
+    ['.hidden_skill-', 'hidden_skill'],
+    ['日本語 スキル', '日本語-スキル'],
+    ['!!!', 'unnamed-skill'],
+  ])('expects the skill %s in the directory the skills CLI creates', (name, dir) => {
+    const target = resolveTarget('project', '/proj');
+
+    expect(new SkillInstaller().plan({ ...skill, skill: name }, target)).toContainEqual({
+      type: 'write-file',
+      path: join(target.dir, 'skills', dir, 'SKILL.md'),
+    });
+  });
+
   it.skipIf(process.platform === 'win32')(
     'rejects project skill writes across directory symlinks',
     async () => {

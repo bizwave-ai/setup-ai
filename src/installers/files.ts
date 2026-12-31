@@ -1,5 +1,6 @@
+import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { ITEMS } from '../catalog/catalog.ts';
 import type { Agent, ClaudeMdSource, FilesItem, HookSpec } from '../catalog/types.ts';
 import { type Section, sectionId, updateClaudeMd } from '../claude-md.ts';
@@ -16,11 +17,25 @@ export function scriptPath(script: string, target: Target): string {
   if (target.scope === 'project' && target.agent === 'omp') return `"$OMP_HOOK_DIR"/${script}`;
   // Codex sets cwd to the session directory, which can be below the Git root.
   if (target.scope === 'project' && target.agent === 'codex') {
-    return `"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.codex/${script}"`;
+    const project = fromGitRoot(target.projectDir);
+    return `"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/${project}.codex/${script}"`;
   }
   return target.scope === 'global'
     ? `"${join(target.dir, script)}"`
     : `"$CLAUDE_PROJECT_DIR"/.claude/${script}`;
+}
+
+/** The project's path below its Git root with a trailing slash, escaped for double quotes in a shell. */
+function fromGitRoot(projectDir: string): string {
+  const project = existsSync(projectDir) ? realpathSync(projectDir) : projectDir;
+  let root = project;
+  while (!existsSync(join(root, '.git'))) {
+    if (dirname(root) === root) return '';
+    root = dirname(root);
+  }
+  if (root === project) return '';
+  const path = relative(root, project).split(sep).join('/');
+  return `${path.replace(/["$`\\]/g, '\\$&')}/`;
 }
 
 function resolveHook(hook: HookSpec, target: Target): ResolvedHook {
