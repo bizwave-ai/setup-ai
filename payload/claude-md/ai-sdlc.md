@@ -1,5 +1,7 @@
 ## AI SDLC
 
+Only Claude Code and oh-my-pi follow these phases. Codex skips this section.
+
 Every task beyond a trivial fix runs these phases in order, each through its plugin
 skill. A phase is done when its skill finishes and its findings are dealt with; only then
 start the next. A task handed over by a skill or delegating agent runs only the phase it

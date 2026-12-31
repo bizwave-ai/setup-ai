@@ -63,6 +63,8 @@ interface ItemBase {
   label: string;
   /** Scopes that support installing this item. */
   scopes: readonly Scope[];
+  /** Omit from the default selection, even when its category is selected. */
+  optIn?: boolean;
   /** Operating systems the item works on; all when omitted. */
   platforms?: readonly NodeJS.Platform[];
   /** Supported agents for global setup and portable project instructions; defaults to Claude. */
@@ -80,6 +82,8 @@ export interface PluginItem extends ItemBase {
 }
 
 export interface FilesItem extends ItemBase {
+  projectOpCommands?: readonly string[];
+  directories?: readonly string[];
   kind: 'files';
   /** Paths inside `payload/`, which mirrors the layout of a Claude config dir. */
   files: readonly string[];
@@ -134,7 +138,7 @@ export interface McpItem extends ItemBase {
   server: McpServer;
 }
 
-/** A skill installed with the `skills` CLI for Claude Code. */
+/** A skill installed with the `skills` CLI. */
 export interface SkillItem extends ItemBase {
   kind: 'skill';
   /** A GitHub `owner/repo` or URL holding the skill. */

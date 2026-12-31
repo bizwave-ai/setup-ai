@@ -12,7 +12,7 @@ export interface Target {
   /** The config dir this target writes to: `~/.claude`, a ccs instance, `<project>/.claude`, `~/.codex` or `~/.omp/agent`. */
   dir: string;
   projectDir: string;
-  /** Where the agent keeps user-scope MCP servers: Claude's user state, Codex's config.toml or omp's mcp.json. */
+  /** MCP configuration file for this agent and scope. */
   mcpConfig: string;
   /** Points `claude` at this config dir. */
   env: TargetEnv;
@@ -21,7 +21,12 @@ export interface Target {
   /** `~/.agents`, where Codex and oh-my-pi get the rules they cannot load from `dir`. */
   agentsDir?: string;
   strictProject?: boolean;
-  projectDocument?: { path: string; shared: boolean; nativeClaude: boolean };
+  projectDocument?: {
+    agents?: readonly Agent[];
+    path: string;
+    shared: boolean;
+    nativeClaude: boolean;
+  };
 }
 
 export interface ConfigDir {
@@ -168,9 +173,15 @@ export function resolveTarget(
     scope: 'project',
     projectDir,
     dir: join(projectDir, '.claude'),
-    mcpConfig: current.mcpConfig,
+    mcpConfig: join(projectDir, '.mcp.json'),
     env: {},
   };
 }
 
 export const PAYLOAD_DIR = new URL('../payload/', import.meta.url);
+
+export function sharesInstructions(first: string, second: string) {
+  const a = filesDir(first),
+    b = filesDir(second);
+  return a === b || sameDir(join(a, 'CLAUDE.md'), join(b, 'CLAUDE.md'));
+}
