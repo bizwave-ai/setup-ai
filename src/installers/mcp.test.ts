@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -40,7 +40,9 @@ const writeState = (servers: object) =>
 beforeEach(async () => {
   vi.clearAllMocks();
   dir = await mkdtemp(join(tmpdir(), 'setup-ai-mcp-'));
-  target = resolveTarget('global', '/proj', { CLAUDE_CONFIG_DIR: dir, HOME: '/no-home' });
+  const project = join(dir, 'project');
+  await mkdir(project);
+  target = resolveTarget('global', project, { CLAUDE_CONFIG_DIR: dir, HOME: '/no-home' });
 });
 
 afterEach(async () => {
@@ -61,6 +63,16 @@ describe('McpInstaller', () => {
         secretVars: ['TEST_FC_KEY'],
       },
     ]);
+  });
+
+  it('keeps global environment keys out of a profile inside the checkout', async () => {
+    vi.stubEnv('TEST_FC_KEY', 'fc-secret');
+    const nested = resolveTarget('global', target.projectDir, {
+      CLAUDE_CONFIG_DIR: join(target.projectDir, '.claude'),
+      HOME: dir,
+    });
+    await expect(installer.install(item, nested, { log })).rejects.toThrow('outside the project');
+    expect(exec).not.toHaveBeenCalled();
   });
 
   it('registers the server through stdin in the target config dir', async () => {

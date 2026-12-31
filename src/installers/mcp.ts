@@ -1,4 +1,5 @@
-import { realpath } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
+import { dirname, isAbsolute, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { McpItem } from '../catalog/types.ts';
 import { exec } from '../exec.ts';
@@ -9,7 +10,8 @@ import {
   trackExistingBackup,
   writeFileAtomic,
 } from '../fs.ts';
-import type { Target } from '../target.ts';
+import { readOpp } from '../opp.ts';
+import { isHomeDir, type Target } from '../target.ts';
 import { tableAt, upsertTable } from '../toml.ts';
 import { t } from '../ui/locale.ts';
 import type { Change, InstallContext, Installer, Log } from './types.ts';
@@ -37,7 +39,7 @@ async function readJson(path: string): Promise<Json | undefined> {
   }
 }
 
-function compatibleClaudeServer(item: McpItem, existing?: Json) {
+function compatibleClaudeServer(item: McpItem, existing?: Json, runtime = false) {
   if (existing?.url !== item.server.url || existing.type !== 'http') return false;
   const headers = existing.headers as Json | undefined;
   return Object.entries(item.server.headers ?? {}).every(([name, spec]) => {
@@ -47,16 +49,20 @@ function compatibleClaudeServer(item: McpItem, existing?: Json) {
     return (
       typeof value === 'string' &&
       value.startsWith(prefix) &&
+      (runtime || !value.includes('${')) &&
       value.slice(prefix.length).trim().length > 0
     );
   });
 }
 
-function headerValues(item: McpItem): { headers: Record<string, string>; missing: string[] } {
+function headerValues(
+  item: McpItem,
+  resolved?: ReadonlyMap<string, string>,
+): { headers: Record<string, string>; missing: string[] } {
   const headers: Record<string, string> = {};
   const missing: string[] = [];
   for (const [header, spec] of Object.entries(item.server.headers ?? {})) {
-    const value = process.env[spec.env];
+    const value = resolved?.get(spec.env) ?? process.env[spec.env]?.trim();
     if (value) headers[header] = `${spec.prefix ?? ''}${value}`;
     else if (!spec.optional) missing.push(spec.env);
   }
@@ -114,6 +120,39 @@ function jsonServer(item: McpItem): Json {
   };
 }
 
+// The user may point CLAUDE_CONFIG_DIR at a checkout. Keep credential headers outside the project.
+async function assertPrivateDestination(target: Target) {
+  // A global-only invocation from the home directory has no project.
+  if (isHomeDir(target.projectDir)) return;
+  const project = await realpath(target.projectDir);
+  let ancestor = target.mcpConfig;
+  while (true) {
+    try {
+      const file = await lstat(ancestor);
+      if (file.isFile() && file.nlink > 1) break;
+      if (file.isSymbolicLink() && ancestor === target.mcpConfig) {
+        // Claude can replace a link with a regular file during an atomic save.
+        const parent = relative(project, await realpath(dirname(ancestor)));
+        if (!isAbsolute(parent) && parent !== '..' && !parent.startsWith(`..${sep}`)) break;
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || dirname(ancestor) === ancestor)
+        throw error;
+      ancestor = dirname(ancestor);
+      continue;
+    }
+    const path = relative(project, await realpath(ancestor));
+    if (isAbsolute(path) || path === '..' || path.startsWith(`..${sep}`)) return;
+    break;
+  }
+  throw new Error(
+    t(
+      'Wybierz prywatny katalog Claude poza projektem.',
+      'Choose a private Claude directory outside the project.',
+    ),
+  );
+}
+
 export class McpInstaller implements Installer<McpItem> {
   plan(item: McpItem, target: Target): Change[] {
     const { name, url, headers = {} } = item.server;
@@ -136,12 +175,21 @@ export class McpInstaller implements Installer<McpItem> {
   private async installClaude(
     item: McpItem,
     target: Target,
-    { log, signal, backups }: InstallContext,
+    { log, signal, backups, oppReferences }: InstallContext,
   ): Promise<void> {
     const { name, url } = item.server;
     const current = (await readJson(target.mcpConfig))?.mcpServers as Json | undefined;
     const existing = current?.[name] as Json | undefined;
-    const { headers, missing } = headerValues(item);
+    let { headers, missing } = headerValues(item);
+    if (oppReferences && missing.length && !compatibleClaudeServer(item, existing)) {
+      await assertPrivateDestination(target);
+      const resolved = new Map<string, string>();
+      for (const variable of new Set(missing)) {
+        const reference = oppReferences.get(variable);
+        if (reference) resolved.set(variable, await readOpp(reference, signal));
+      }
+      ({ headers, missing } = headerValues(item, resolved));
+    }
     await trackExistingBackup(target.mcpConfig, backups);
 
     if (missing.length > 0) {
@@ -176,7 +224,8 @@ export class McpInstaller implements Installer<McpItem> {
       return;
     }
 
-    const options = { cwd: target.projectDir, env: target.env, signal };
+    if (Object.keys(headers).length) await assertPrivateDestination(target);
+    const options = { cwd: target.projectDir, env: target.env, signal, nodePath: false };
     if (existing) {
       // The Claude CLI cannot replace a server atomically. Preserve the pre-run state.
       signal?.throwIfAborted();
@@ -184,10 +233,21 @@ export class McpInstaller implements Installer<McpItem> {
       await copyBackup(path, path + BACKUP_SUFFIX);
       await exec({ cmd: 'claude', args: ['mcp', 'remove', '-s', 'user', name] }, options);
     }
-    await exec(
-      { cmd: 'claude', args: ['mcp', 'add-json', '-s', 'user', name, '-'] },
-      { ...options, stdin: JSON.stringify(next) },
-    );
+    try {
+      await exec(
+        { cmd: 'claude', args: ['mcp', 'add-json', '-s', 'user', name, '-'] },
+        { ...options, stdin: JSON.stringify(next) },
+      );
+    } catch (error) {
+      if (!oppReferences) throw error;
+      signal?.throwIfAborted();
+      throw new Error(
+        t(
+          `Nie udało się zarejestrować ${name} w Claude. Sprawdź CLI i uprawnienia.`,
+          `Failed to register ${name} with Claude. Check the CLI and permissions.`,
+        ),
+      );
+    }
     log(
       t(
         `${existing ? 'Zaktualizowano' : 'Zarejestrowano'} ${name}`,
@@ -269,7 +329,16 @@ export async function inspectMcp(item: McpItem, target: Target) {
   return {
     missing,
     registered:
-      target.agent === 'claude' ? compatibleClaudeServer(item, existing) : existing?.url === url,
+      target.agent === 'codex'
+        ? existing?.url === url &&
+          Object.entries(codexTable(item)).every(
+            ([key, value]) => JSON.stringify(existing[key]) === JSON.stringify(value),
+          )
+        : compatibleClaudeServer(
+            item,
+            existing,
+            target.agent === 'omp' || target.scope === 'project',
+          ),
     conflict: !!existing && existing.url !== url,
   };
 }

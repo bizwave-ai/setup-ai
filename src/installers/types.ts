@@ -19,6 +19,8 @@ export type Change =
 export type Log = (line: string, outcome?: 'unchanged' | 'info') => void;
 
 export interface InstallContext {
+  /** Explicit references for this global Claude registration only. */
+  oppReferences?: ReadonlyMap<string, string>;
   log: Log;
   interactive?: boolean;
   /** Successful plugin ids at this target and scope. Used to keep fallback rules after failures. */
