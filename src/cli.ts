@@ -164,7 +164,7 @@ const program = new Command()
       answersDir: answersDir(config && resolve(config)),
       reinterview: interview === true ? INTERVIEW_TOPICS : interview,
       models: model || subagentModel || effort ? { model, subagentModel, effort } : undefined,
-      interactive: !options.yes && Boolean(process.stdout.isTTY),
+      interactive: !options.yes && Boolean(process.stdin.isTTY && process.stdout.isTTY),
       projectDir: process.cwd(),
     });
   });

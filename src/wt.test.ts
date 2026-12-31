@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { run } from './run.ts';
 
-vi.mock('@clack/prompts', () => ({
+vi.mock('./ui/prompts.ts', () => ({
   intro: vi.fn(),
   outro: vi.fn(),
   note: vi.fn(),

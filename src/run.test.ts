@@ -15,7 +15,6 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as p from '@clack/prompts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CategoryId } from './catalog/types.ts';
 import type * as Fs from './fs.ts';
@@ -24,17 +23,61 @@ import { parseProfile } from './profile.ts';
 import { type ModelFlags, type RunOptions, run } from './run.ts';
 import { CATEGORY_IDS, type PlannedItem, resolveItems } from './selection.ts';
 import { findConfigDirs, PAYLOAD_DIR } from './target.ts';
+import { choices } from './ui/catalog.ts';
+import { askEvals } from './ui/evals.ts';
+import * as p from './ui/prompts.ts';
+import { pick } from './ui/wizard.ts';
 
-vi.mock('@clack/prompts', () => ({
+vi.mock('./ui/evals.ts', () => ({ askEvals: vi.fn(async () => ({})) }));
+vi.mock('./ui/wizard.ts', () => ({ pick: vi.fn() }));
+function answerWizard(
+  agents: import('./catalog/types.ts').Agent[],
+  projectItems: string[],
+  globalItems?: string[],
+) {
+  vi.mocked(pick).mockImplementationOnce(async ({ selection }) => ({
+    ...selection,
+    agents,
+    scope: globalItems ? 'global-and-project' : 'project',
+    globalItems: globalItems ?? [],
+    projectItems,
+  }));
+}
+function wizardRows() {
+  const context = vi.mocked(pick).mock.lastCall?.[0];
+  if (!context) throw new Error('wizard not called');
+  return context;
+}
+
+vi.mock('./ui/prompts.ts', () => ({
+  withSession: async (run: (s: AbortSignal) => Promise<unknown>) =>
+    run(new AbortController().signal),
+  stage: vi.fn(),
+  details: vi.fn(),
   intro: vi.fn(),
   outro: vi.fn(),
   note: vi.fn(),
   cancel: vi.fn(),
   isCancel: vi.fn(() => false),
-  multiselect: vi.fn(),
-  select: vi.fn(),
+
+  select: vi.fn(async ({ initialValue }) => initialValue),
   confirm: vi.fn(),
-  log: { info: vi.fn(), step: vi.fn(), message: vi.fn(), warn: vi.fn(), error: vi.fn() },
+  text: vi.fn(),
+  log: {
+    success: vi.fn(),
+    info: vi.fn(),
+    step: vi.fn(),
+    message: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  },
+}));
+
+vi.mock('./exec.ts', () => ({
+  exec: vi.fn(async () => []),
+  capture: vi.fn(async ({ cmd, args }) =>
+    cmd === 'omp' ? (args.includes('marketplace') ? '' : '{"marketplace":[]}') : '[]',
+  ),
 }));
 
 vi.mock('./fs.ts', async (importOriginal) => {
@@ -51,7 +94,7 @@ describe('run', () => {
   it('plans the categories that are not opt-in without prompting when not interactive', async () => {
     const planned = await run({ interactive: false, dryRun: true, projectDir: '/proj', env });
 
-    expect(p.multiselect).not.toHaveBeenCalled();
+    expect(pick).not.toHaveBeenCalled();
     const categories = new Set(planned.map(({ item }) => item.category));
     const optIns: readonly CategoryId[] = [
       'context-saving',
@@ -150,7 +193,7 @@ describe('run', () => {
     expect(dirs(local)).toEqual(['/proj/.claude', '/proj/.claude']);
   });
 
-  it('keeps the output style out of the project, where it would apply to teammates', async () => {
+  it('selects project output style when global defaults are cleared', async () => {
     const planned = await run({
       interactive: false,
       dryRun: true,
@@ -161,7 +204,7 @@ describe('run', () => {
     });
 
     expect(planned.map(({ item, target }) => [item.id, target.dir])).toEqual([
-      ['attention-kind', '/cfg'],
+      ['attention-kind', '/proj/.claude'],
     ]);
   });
 
@@ -245,11 +288,7 @@ describe('run', () => {
   });
 
   it('lets the wizard split rule siblings and remove only the globally checked leaves', async () => {
-    vi.mocked(p.select).mockResolvedValueOnce('global-and-project');
-    vi.mocked(p.multiselect)
-      .mockResolvedValueOnce(['claude', 'codex'])
-      .mockResolvedValueOnce(['context7', 'comments'])
-      .mockResolvedValueOnce(['plan-first', 'tests']);
+    answerWizard(['claude', 'codex'], ['plan-first', 'tests'], ['context7', 'comments']);
 
     const projectDir = await mkdtemp(join(tmpdir(), 'setup-ai-wizard-'));
     const planned = await run({
@@ -263,22 +302,36 @@ describe('run', () => {
     expect(planned.map(({ item, target }) => [item.id, target.scope])).toEqual([
       ['engineering-rules', 'global'],
       ['engineering-rules', 'global'],
-      ['engineering-rules', 'project'],
+      ['test-writing', 'project'],
+      ['tests', 'project'],
       ['plan-first', 'project'],
       ['context7', 'global'],
       ['context7', 'global'],
     ]);
-    expect(planned.map(({ forced }) => forced)).toEqual([false, false, false, false, false, false]);
+    expect(planned.map(({ forced }) => forced)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
     expect(planned[0]?.item).toMatchObject({ files: ['rules/comments.md'] });
-    expect(planned[2]?.item).toMatchObject({ files: ['rules/tests.md'] });
-    expect(planned[2]?.target.projectDocument?.path).toBe(join(projectDir, 'AGENTS.md'));
-    expect(p.note).toHaveBeenCalledWith(
+    expect(planned[3]?.item).toMatchObject({ files: ['rules/tests.md'] });
+    expect(planned[3]?.target.projectDocument?.path).toBe(join(projectDir, 'AGENTS.md'));
+    expect(p.details).toHaveBeenCalledWith(
       expect.stringContaining('add to ./CLAUDE.md: @AGENTS.md'),
       'Plan',
     );
-    const projectRows = vi
-      .mocked(p.multiselect)
-      .mock.lastCall?.[0].options.map(({ value }) => value);
+    const c = wizardRows();
+    const projectRows = choices(c, {
+      ...c.selection,
+      agents: ['claude', 'codex'],
+      globalItems: ['context7', 'comments'],
+    })
+      .rows('project')
+      .map((r) => r.value);
     expect(projectRows).toContain('tests');
     expect(projectRows).not.toContain('comments');
     expect(projectRows).not.toContain('context7');
@@ -361,6 +414,30 @@ describe('run with saved answers', () => {
     const item = planned.find((entry) => entry.item.id === id)?.item;
     return item?.kind === 'files' ? item.claudeMd : undefined;
   };
+
+  it('uses separate global eval files for each agent', async () => {
+    for (const agent of ['claude', 'codex', 'omp']) {
+      await writeFile(
+        join(dir, agent === 'claude' ? 'evals.md' : `evals-${agent}.md`),
+        `## Running evals\n\n${agent} account`,
+      );
+    }
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      agents: ['claude', 'codex', 'omp'],
+      globalItems: ['evals'],
+      projectItems: [],
+      answersDir: dir,
+      projectDir: '/proj',
+      env: { HOME: dir },
+    });
+    expect(planned).toHaveLength(3);
+    for (const entry of planned)
+      expect(sectionsOf([entry], 'engineering-rules')).toEqual([
+        { id: 'evals', text: `## Running evals\n\n${entry.target.agent} account` },
+      ]);
+  });
 
   it('writes the saved evals rules and languages in place of their catalog rules', async () => {
     await writeFile(join(dir, 'evals.md'), '## Running evals\n\n- Run evals on acme\n');
@@ -606,6 +683,41 @@ describe('run with backups', () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  it('lets the user return to the catalog and cancel without writing the draft', async () => {
+    answerWizard(['claude'], [], ['language']);
+    answerWizard(['claude'], [], ['language']);
+    vi.mocked(p.confirm).mockResolvedValueOnce(true);
+    vi.mocked(p.text).mockResolvedValueOnce('Polish');
+    vi.mocked(p.select).mockResolvedValueOnce('back').mockResolvedValueOnce('cancel');
+    const answersDir = join(root, 'answers');
+    await install({ interactive: true, answersDir });
+    expect(existsSync(answersDir)).toBe(false);
+    expect(existsSync(join(root, 'home', '.claude', 'CLAUDE.md'))).toBe(false);
+    expect(vi.mocked(pick).mock.lastCall?.[1]).toEqual({ startAtCatalog: true });
+  });
+
+  it('retries failed writes in the same session and keeps the original until success', async () => {
+    const settings = join(claude, 'settings.json');
+    await writeFile(settings, '{ invalid');
+    await writeFile(join(claude, 'CLAUDE.md'), 'Before\n');
+    answerWizard(['claude'], ['how-i-work', 'security-hooks']);
+    vi.mocked(p.select)
+      .mockResolvedValueOnce('install')
+      .mockImplementationOnce(async () => {
+        expect(await readFile(backup('CLAUDE.md'), 'utf8')).toBe('Before\n');
+        await writeFile(settings, '{}');
+        return 'retry';
+      })
+      .mockResolvedValueOnce('finish');
+    await install({ interactive: true });
+    expect(
+      vi.mocked(p.log.step).mock.calls.filter(([s]) => s.includes('Engineering rules')),
+    ).toHaveLength(1);
+    expect(existsSync(backup('CLAUDE.md'))).toBe(false);
+    expect(process.exitCode).not.toBe(1);
+    expect(p.outro).toHaveBeenLastCalledWith('Done.');
+  });
+
   it.each([true, false])(
     'prints one heading for global rules (interactive: %s)',
     async (interactive) => {
@@ -615,12 +727,7 @@ describe('run with backups', () => {
         await mkdir(dirname(join(home, file)), { recursive: true });
       }
       if (interactive) {
-        vi.mocked(p.select).mockResolvedValueOnce('global-and-project');
-        vi.mocked(p.multiselect)
-          .mockResolvedValueOnce(['claude', 'codex', 'omp'])
-          .mockResolvedValueOnce(['how-i-work'])
-          .mockResolvedValueOnce([]);
-        vi.mocked(p.confirm).mockResolvedValueOnce(true);
+        answerWizard(['claude', 'codex', 'omp'], [], ['how-i-work']);
       }
 
       await install({
@@ -678,11 +785,64 @@ describe('run with backups', () => {
       `Could not remove backup ${leftover}: EACCES: permission denied`,
     );
     expect(process.exitCode).toBe(1);
-    expect(p.outro).toHaveBeenLastCalledWith('Installed, but could not remove some backups.');
+    expect(p.cancel).toHaveBeenLastCalledWith('Installed, but could not remove some backups.');
+  });
+
+  it.each(['1password-rule', 'security-hooks', 'ai-docs', 'code-index'])(
+    'checks project boundaries for %s in mixed mode',
+    async (id) => {
+      await rm(claude, { recursive: true });
+      await symlink(root, claude);
+      await expect(
+        install({
+          agents: ['claude'],
+          scope: 'global-and-project',
+          globalItems: [],
+          projectItems: [id],
+        }),
+      ).rejects.toThrow('Project write escapes');
+      expect(existsSync(join(root, 'CLAUDE.md'))).toBe(false);
+    },
+  );
+
+  it('rejects mixed-scope test rules that would write outside the project', async () => {
+    await symlink(root, join(root, 'project', '.agents'));
+    await expect(
+      install({
+        agents: ['claude', 'codex'],
+        scope: 'global-and-project',
+        globalItems: [],
+        projectItems: ['tests'],
+      }),
+    ).rejects.toThrow('Project write escapes');
+    expect(existsSync(join(root, 'rules/tests.md'))).toBe(false);
+  });
+
+  it('reports a draft write failure and retries it without repeating completed installs', async () => {
+    const answersDir = join(root, 'answers');
+    await writeFile(answersDir, 'blocked');
+    answerWizard(['claude'], ['ai-docs'], ['language']);
+    vi.mocked(p.confirm).mockResolvedValueOnce(true);
+    vi.mocked(p.text).mockResolvedValueOnce('Polish');
+    vi.mocked(p.select)
+      .mockResolvedValueOnce('install')
+      .mockImplementationOnce(async ({ context }) => {
+        expect(typeof context === 'function' && context()).toContain('Save answers to');
+        expect(existsSync(join(root, 'project', '.ai', 'plans'))).toBe(true);
+        await rm(answersDir);
+        return 'retry';
+      })
+      .mockResolvedValueOnce('finish');
+    await install({ interactive: true, answersDir });
+    expect(existsSync(join(answersDir, 'languages.json'))).toBe(true);
+    expect(
+      vi.mocked(p.log.step).mock.calls.filter(([line]) => line.includes('AI documentation')),
+    ).toHaveLength(1);
+    expect(process.exitCode).not.toBe(1);
   });
 
   it('removes the backup next to the file a symlink points to and keeps the link', async () => {
-    const shared = join(root, 'shared');
+    const shared = join(root, 'project', 'shared');
     await mkdir(shared);
     await writeFile(join(shared, 'CLAUDE.md'), 'My rules\n');
     const link = join(claude, 'CLAUDE.md');
@@ -707,7 +867,7 @@ describe('run with backups', () => {
     await install();
 
     expect(process.exitCode).toBe(1);
-    expect(p.outro).toHaveBeenLastCalledWith(
+    expect(p.cancel).toHaveBeenLastCalledWith(
       expect.stringContaining(
         'Done with errors in: AI documentation (.ai/ directory) (project), Block dangerous commands, protect secrets',
       ),
@@ -929,12 +1089,12 @@ describe('resolveItems', () => {
       '/proj',
       env,
     );
-    expect(planned.map(({ item }) => item.id)).toEqual(['engineering-rules', 'context-rules']);
-    expect(planned[0]?.item).toMatchObject({
+    expect(planned.map(({ item }) => item.id)).toEqual(['test-writing', 'tests', 'context-rules']);
+    expect(planned[1]?.item).toMatchObject({
       files: ['rules/tests.md'],
       claudeMd: ['claude-md/tests.md'],
     });
-    expect(planned[1]?.item).toMatchObject({ claudeMd: ['claude-md/save-context.md'] });
+    expect(planned[2]?.item).toMatchObject({ claudeMd: ['claude-md/save-context.md'] });
   });
 
   it('distinguishes no rule filter from an empty rule filter', () => {
@@ -1100,7 +1260,11 @@ describe('resolveItems', () => {
         { HOME: home },
       ).map(({ item, target }) => [item.id, target.agent]);
 
-      expect(planned).toEqual([
+      expect(planned.filter(([id]) => id === 'code-review')).toEqual([
+        ['code-review', 'codex'],
+        ['code-review', 'omp'],
+      ]);
+      expect(planned.filter(([id]) => id === 'security-hooks' || id === '1password-rule')).toEqual([
         ['security-hooks', 'codex'],
         ['security-hooks', 'omp'],
         ['1password-rule', 'codex'],
@@ -1204,7 +1368,7 @@ describe('resolveItems', () => {
       });
     });
 
-    it('gives oh-my-pi a profile plugin but none of the catalog plugins', async () => {
+    it('gives oh-my-pi both profile and catalog plugins', async () => {
       await mkdir(join(home, '.omp/agent'), { recursive: true });
       const { items } = parseProfile(
         JSON.stringify({ plugins: [{ plugin: 'p', marketplace: { name: 'm', source: 'o/r' } }] }),
@@ -1222,7 +1386,8 @@ describe('resolveItems', () => {
         { HOME: home },
       ).map(({ item, target }) => [item.id, target.agent]);
 
-      expect(ids).toEqual([['plugin-p@m', 'omp']]);
+      expect(ids).toContainEqual(['plugin-p@m', 'omp']);
+      expect(ids).toContainEqual(['fd3', 'omp']);
     });
 
     it('leaves out Codex and oh-my-pi when their dirs are missing', () => {
@@ -1286,17 +1451,143 @@ describe('strict project setup', () => {
     },
   );
 
-  it('keeps native hooks and tool hygiene out of the shared doc', async () => {
+  it('asks about shared project rules without reading or writing personal settings', async () => {
+    await writeFile(join(home, 'languages.json'), 'invalid personal answers');
+    answerWizard(['codex'], ['language', 'evals', '1password-rule', 'ai-docs']);
+    vi.mocked(p.confirm).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    vi.mocked(askEvals).mockResolvedValueOnce({ codex: 'Run evals locally' });
+    vi.mocked(p.text).mockResolvedValueOnce('Polish');
+    await setup({ interactive: true, answersDir: home });
+    const doc = await readFile(join(project, 'AGENTS.md'), 'utf8');
+    expect(doc).toContain('Polish');
+    expect(doc).not.toContain('team.1password.com');
+    expect(doc).toContain('Run evals locally');
+    expect(await readdir(join(project, '.ai'))).toEqual(['plans', 'specs']);
+    expect(await readdir(home)).toEqual(['languages.json', 'project']);
+    expect(await readFile(join(home, 'languages.json'), 'utf8')).toBe('invalid personal answers');
+    const c = wizardRows();
+    const picker = choices(c, { ...c.selection, agents: ['codex'], scope: 'project' }).rows(
+      'project',
+    );
+    expect(picker?.find((o) => o.value === 'security-hooks')?.label).toContain('[Codex]');
+    expect(picker?.some((o) => o.value === 'code-review')).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'protects project 1Password wrappers for all agents without shell setup',
+    async () => {
+      answerWizard(['claude', 'codex', 'omp'], ['security-hooks', '1password-rule']);
+      vi.mocked(p.confirm).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      vi.mocked(p.text).mockResolvedValueOnce('opp');
+      await setup({ interactive: true });
+      expect(
+        JSON.parse(await readFile(join(project, '.agents/1password-commands.json'), 'utf8')),
+      ).toEqual(['opp']);
+      const doc = await readFile(join(project, 'AGENTS.md'), 'utf8');
+      const example = doc.split('```bash')[1]?.split('```')[0];
+      expect(example).toContain('opp item get');
+      expect(example).toContain('.value');
+      for (const agent of ['claude', 'codex', 'omp']) {
+        const check = (command: string) => {
+          const result = spawnSync(
+            process.execPath,
+            [join(project, `.${agent}`, 'hooks/protect-secrets.js')],
+            {
+              cwd: home,
+              env: { HOME: home },
+              encoding: 'utf8',
+              input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
+            },
+          );
+          expect(result.status).toBe(0);
+          return JSON.parse(result.stdout).hookSpecificOutput?.permissionDecision;
+        };
+        expect(check('opp item get fake --fields password --reveal')).toBe('deny');
+        expect(check('op read op://fake')).toBe('deny');
+        expect(check(example ?? '')).toBeUndefined();
+      }
+    },
+  );
+
+  it('preserves existing project Evals during a quiet run and prefills the next interview', async () => {
+    const path = join(project, 'AGENTS.md');
+    const custom = 'Keep my original notes.';
+    await writeFile(
+      path,
+      `<!-- setup-ai:evals -->\n## Running evals\n\n### Codex only\n\n${custom}\n<!-- /setup-ai:evals -->\n`,
+    );
+    await setup({ agents: ['codex'], projectItems: ['evals'] });
+    expect(await readFile(path, 'utf8')).toContain(custom);
+    answerWizard(['codex'], ['evals']);
+    vi.mocked(askEvals).mockResolvedValueOnce({ codex: custom });
+    await setup({ interactive: true });
+    expect(askEvals).toHaveBeenLastCalledWith(['codex'], 'project', { initial: { codex: custom } });
+  });
+
+  it('scopes eval answers and SDLC in a shared project', async () => {
+    answerWizard(['claude', 'codex', 'omp'], ['evals', 'ai-sdlc']);
+    vi.mocked(askEvals).mockResolvedValueOnce({
+      claude: 'Subscription only',
+      codex: 'Local account',
+      omp: '',
+    });
+    await setup({ interactive: true });
+    const doc = await readFile(join(project, 'AGENTS.md'), 'utf8');
+    expect(doc).toContain('### Claude Code only\n\nSubscription only');
+    expect(doc).toContain('### Codex only\n\nLocal account');
+    expect(doc).toContain('### oh-my-pi only\n\n- Before running evals with oh-my-pi');
+    expect(doc).toContain('Codex skips this section');
+  });
+
+  it('installs AI SDLC and native eval defaults for oh-my-pi alone', async () => {
+    await setup({ agents: ['omp'], projectItems: ['ai-sdlc', 'evals'] });
+    const doc = await readFile(join(project, 'AGENTS.md'), 'utf8');
+    expect(doc).toContain('fd3:build-spec');
+    expect(doc).toContain('Before running evals with oh-my-pi');
+    expect(doc).not.toContain('CLAUDE_CODE_OAUTH_TOKEN');
+  });
+
+  it('checks .ai directories before writing instructions', async () => {
+    const outside = join(home, 'outside');
+    await mkdir(outside);
+    await symlink(outside, join(project, '.ai'));
+    await expect(setup({ projectItems: ['ai-docs'] })).rejects.toThrow('Project write escapes');
+    expect(await readdir(project)).toEqual(['.ai']);
+    expect(await readdir(outside)).toEqual([]);
+  });
+
+  it('runs Codex project hooks with ESM and checks patch destinations', async () => {
+    await writeFile(join(project, 'package.json'), '{"type":"module"}');
+    await setup({ projectItems: ['security-hooks'] });
+    const config = JSON.parse(await readFile(join(project, '.codex/hooks.json'), 'utf8'));
+    const command = config.hooks.PreToolUse.find((group: { matcher: string }) =>
+      group.matcher.includes('Edit'),
+    ).hooks[0].command;
+    const result = spawnSync(command, {
+      cwd: project,
+      shell: true,
+      env: { ...process.env, HOME: home },
+      encoding: 'utf8',
+      input: JSON.stringify({
+        tool_name: 'apply_patch',
+        tool_input: { command: '*** Begin Patch\n*** Update File: .env\n*** End Patch' },
+      }),
+    });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision).toBe('deny');
+  });
+
+  it('shares tool hygiene and installs native hooks', async () => {
     await setup({
       agents: ['claude', 'omp'],
       projectItems: ['tests', 'test-writing', 'tool-call-hygiene', 'security-hooks'],
     });
-    expect(await readFile(join(project, 'AGENTS.md'), 'utf8')).not.toContain(
-      'setup-ai:tool-hygiene',
-    );
-    expect(await readFile(join(project, '.claude/rules/tool-call-hygiene.md'), 'utf8')).toContain(
-      'setup-ai:tool-hygiene',
-    );
+    const doc = await readFile(join(project, 'AGENTS.md'), 'utf8');
+    expect(doc).toContain('setup-ai:tool-hygiene');
+    expect(doc).toContain('### oh-my-pi only');
+    expect(doc).toContain('### Claude Code only');
+    expect(doc).not.toContain('### Codex only');
+    expect(existsSync(join(project, '.omp/hooks/pre/claude-hooks.ts'))).toBe(true);
     expect(await readFile(join(project, '.claude/settings.json'), 'utf8')).toContain(
       'protect-secrets.js',
     );
@@ -1337,15 +1628,53 @@ describe('strict project setup', () => {
     expect(await readFile(personalPath, 'utf8')).toBe('personal');
   });
 
+  it('writes project MCP references and matching rules without saving the API key', async () => {
+    vi.stubEnv('FIRECRAWL_API_KEY', 'fc-test-only');
+    try {
+      await writeFile(
+        join(project, '.mcp.json'),
+        JSON.stringify({ mcpServers: { linear: { url: 'https://example.com' } } }),
+      );
+      const options = {
+        agents: ['claude', 'codex', 'omp'],
+        projectItems: ['context7', 'firecrawl', 'claude-no-web-fetch'],
+      } as const;
+      await setup(options);
+      await setup(options);
+      for (const path of ['.mcp.json', '.codex/config.toml', '.omp/mcp.json']) {
+        const doc = await readFile(join(project, path), 'utf8');
+        expect(doc).toContain('FIRECRAWL_API_KEY');
+        expect(doc).not.toContain('fc-test-only');
+        expect(doc).toContain('context7');
+      }
+      expect(await readFile(join(project, '.mcp.json'), 'utf8')).toContain('linear');
+      expect(await readFile(join(project, 'AGENTS.md'), 'utf8')).toContain('firecrawl');
+      expect(await readFile(join(project, '.claude/settings.json'), 'utf8')).toContain(
+        'CLAUDE_CODE_DISABLE_WEB_FETCH',
+      );
+      expect(await readdir(home)).toEqual(['project']);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('rejects a project MCP file pointing outside the repository', async () => {
+    const outside = join(home, 'outside');
+    await writeFile(outside, '{}');
+    await symlink(outside, join(project, '.mcp.json'));
+    await expect(setup({ agents: ['claude'], projectItems: ['context7'] })).rejects.toThrow(
+      'Project write escapes',
+    );
+    expect(await readFile(outside, 'utf8')).toBe('{}');
+  });
+
   it('rejects explicit unsupported placements instead of moving them', async () => {
     await expect(setup({ projectItems: ['git-worktrees'] })).rejects.toThrow(
       'wt and wt-clean go to ~/.local/bin',
     );
-    await expect(setup({ projectItems: ['security-hooks'] })).rejects.toThrow(
-      'not available for project',
-    );
+    await expect(setup({ projectItems: ['fd3'] })).rejects.toThrow('not available for project');
     await expect(
-      setup({ scope: 'global-and-project', globalItems: [], projectItems: ['context7'] }),
+      setup({ scope: 'global-and-project', globalItems: [], projectItems: ['statusline'] }),
     ).rejects.toThrow('not available for project');
     expect(await readdir(project)).toEqual([]);
   });
@@ -1363,7 +1692,7 @@ describe('strict project setup', () => {
 
   it('keeps Claude-only tests in their native document and never creates one for hooks alone', async () => {
     await setup({ agents: ['claude', 'omp'], projectItems: ['security-hooks'] });
-    expect(await readdir(project)).toEqual(['.claude']);
+    expect(await readdir(project)).toEqual(['.claude', '.omp']);
     expect(existsSync(join(project, '.claude/CLAUDE.md'))).toBe(false);
     await setup({ agents: ['claude'] });
     expect(await readFile(join(project, '.claude/CLAUDE.md'), 'utf8')).toContain('setup-ai:tests');
