@@ -10,7 +10,7 @@ import {
   type Results,
 } from './execution.ts';
 import { report } from './report.ts';
-import { installationBlockers, requirements, uncheckedReaders } from './requirements.ts';
+import { installationBlockers, requirements, sharedProfileBlockers } from './requirements.ts';
 import { type PlannedItem, resolveItems } from './selection.ts';
 
 let home: string;
@@ -107,7 +107,7 @@ describe('per-target execution', () => {
       home,
       { HOME: home },
     );
-    const blocked = await uncheckedReaders(items, { HOME: home });
+    const blocked = await sharedProfileBlockers(items, { HOME: home });
     expect([...blocked.values()].join('')).toContain('work');
     await writeFile(
       join(work, '.claude.json'),
@@ -121,7 +121,7 @@ describe('per-target execution', () => {
         },
       }),
     );
-    expect((await uncheckedReaders(items, { HOME: home })).size).toBe(0);
+    expect((await sharedProfileBlockers(items, { HOME: home })).size).toBe(0);
   });
 
   it('retains the native test file as fallback when the plugin fails', async () => {

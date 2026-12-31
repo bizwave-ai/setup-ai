@@ -1,5 +1,5 @@
 import { type Frame, text, truncate, widthOf } from 'tui';
-import { complete, type Results } from '../execution.ts';
+import { isComplete, type Results } from '../execution.ts';
 import type { PlannedItem } from '../selection.ts';
 import { header } from './layout.ts';
 import { t } from './locale.ts';
@@ -20,7 +20,7 @@ export function drawProgress(
   const w = Math.min(92, f.rect.columns - 4);
   const h = f.rect.rows;
   const done = results.size;
-  const errors = [...results.values()].filter((r) => !complete(r)).length;
+  const errors = [...results.values()].filter((r) => !isComplete(r)).length;
   const percent = Math.floor((100 * done) / planned.length);
   const meter = `${done}/${planned.length}   ${percent}%`;
   const length = w - widthOf(meter) - 2;
@@ -40,7 +40,7 @@ export function drawProgress(
   const next = planned.filter((e) => e !== current && !results.has(e)).slice(0, n);
   let y = 7;
   for (const [entry, result] of recent) {
-    const ok = complete(result);
+    const ok = isComplete(result);
     text(f, 2, y, ok ? '✓' : '!', ok ? theme.success : theme.destructive);
     text(f, 5, y++, truncate(title(entry), w - 3), ok ? theme.muted : theme.warning);
   }

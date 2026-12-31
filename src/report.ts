@@ -1,4 +1,4 @@
-import { complete, type Results } from './execution.ts';
+import { isComplete, type Results } from './execution.ts';
 import type { PlannedItem } from './selection.ts';
 import { t } from './ui/locale.ts';
 
@@ -25,7 +25,7 @@ export function report(
     blocked: t('Zablokowano', 'Blocked'),
     interrupted: t('Przerwano', 'Interrupted'),
   };
-  const pending = [...results].filter(([, r]) => !complete(r));
+  const pending = [...results].filter(([, r]) => !isComplete(r));
   if (!expanded) {
     const causes = pending.filter(([, r]) => r.status !== 'blocked');
     for (const [entry, result] of causes.length ? causes : pending)

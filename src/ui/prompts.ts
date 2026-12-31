@@ -429,6 +429,6 @@ export function languageGrid(
     },
   };
 }
-export function grid(languages: string[]) {
+export function assignLanguages(languages: string[]) {
   return show<LanguageAnswers | null>((finish) => languageGrid(languages, finish));
 }

@@ -32,9 +32,9 @@ import {
 } from './embedding.ts';
 import {
   cleanDiagnostic,
-  complete,
   credentialExclusions,
   execute,
+  isComplete,
   type Results,
 } from './execution.ts';
 import { removeInstallBackups, writeFileAtomic } from './fs.ts';
@@ -47,7 +47,7 @@ import type { EffortLevel, MainModel, ModelAlias } from './models.ts';
 import { assertProjectWrites } from './project-boundary.ts';
 import { PROJECT_IMPORT_SECTION, sharedProjectLayout } from './project-instructions.ts';
 import { type ReportNotes, report } from './report.ts';
-import { installationBlockers, requirements, uncheckedReaders } from './requirements.ts';
+import { installationBlockers, requirements, sharedProfileBlockers } from './requirements.ts';
 import {
   consumersOf,
   PERSONAL_SECTION,
@@ -540,7 +540,7 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
     if (!options.dryRun || existsSync(options.projectDir))
       preflightWrites(planned, options.projectDir, platform);
     if (options.interactive) p.stage(() => t('Wymagania', 'Requirements'), 4);
-    const gaps = await uncheckedReaders(planned, env);
+    const gaps = await sharedProfileBlockers(planned, env);
     const credentials = await credentialChoices(planned, {
       interactive: options.interactive,
       dryRun: options.dryRun,
@@ -816,7 +816,7 @@ async function installPlan(
     });
     if (retry && !signal.aborted) {
       const pending = [...results]
-        .filter(([, result]) => !complete(result))
+        .filter(([, result]) => !isComplete(result))
         .map(([entry]) => entry);
       const env = options.env ?? process.env;
       p.stage(() => t('Wymagania', 'Requirements'), 4);
@@ -872,7 +872,7 @@ async function summarizeAttempt(
   answerFailures: readonly string[],
   reportNotes: ReportNotes,
 ) {
-  const failed = [...results].filter(([, r]) => !complete(r)).map(([entry]) => title(entry));
+  const failed = [...results].filter(([, r]) => !isComplete(r)).map(([entry]) => title(entry));
   failed.push(...answerFailures);
   const leftovers = failed.length ? [] : await removeInstallBackups(backups);
   for (const { path, error } of leftovers)
@@ -895,7 +895,7 @@ async function summarizeAttempt(
     actions: [
       ...reportNotes.actions,
       ...collegiumActions(
-        [...results].filter(([, result]) => complete(result)).map(([entry]) => entry),
+        [...results].filter(([, result]) => isComplete(result)).map(([entry]) => entry),
       ),
     ],
   };

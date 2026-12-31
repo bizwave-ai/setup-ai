@@ -122,7 +122,7 @@ export async function askLanguages(): Promise<LanguageAnswers | undefined> {
     }),
   );
   const { codes: languages } = parseLanguages(input);
-  if (languages.length > 1) return answered(await p.grid(languages));
+  if (languages.length > 1) return answered(await p.assignLanguages(languages));
   return {
     languages,
     uses: Object.fromEntries(

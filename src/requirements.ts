@@ -1,7 +1,7 @@
 import { accessSync, constants } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import type { Agent, Scope } from './catalog/types.ts';
-import { complete, credentialExclusions, type Results } from './execution.ts';
+import { credentialExclusions, isComplete, type Results } from './execution.ts';
 import { inspectMcp } from './installers/mcp.ts';
 import type { PlannedItem } from './selection.ts';
 import { findConfigDirs, globalTarget, sharesInstructions } from './target.ts';
@@ -148,7 +148,10 @@ export async function requirements(
 }
 
 /** Unselected CCS profiles can still read the same instructions. Inspect them without registering servers. */
-export async function uncheckedReaders(planned: readonly PlannedItem[], env: NodeJS.ProcessEnv) {
+export async function sharedProfileBlockers(
+  planned: readonly PlannedItem[],
+  env: NodeJS.ProcessEnv,
+) {
   const blocks = new Map<PlannedItem, string>();
   const servers = planned.filter(
     (e) => e.item.id === 'firecrawl' && e.target.scope === 'global' && e.target.agent === 'claude',
@@ -197,10 +200,10 @@ export async function installationBlockers(
   env: NodeJS.ProcessEnv,
   results: Results,
 ) {
-  const blockers = await uncheckedReaders(planned, env);
+  const blockers = await sharedProfileBlockers(planned, env);
   if (!results.size) return blockers;
   const previous = planned.filter(
-    (entry) => entry.item.id === 'firecrawl' && complete(results.get(entry)),
+    (entry) => entry.item.id === 'firecrawl' && isComplete(results.get(entry)),
   );
   for (const finding of await mcpFindings(previous)) {
     if (finding.registered && (!finding.runtime || !finding.missing.length)) continue;
@@ -209,7 +212,7 @@ export async function installationBlockers(
       ? credentialExclusions(planned, new Set(), provider)
       : credentialExclusions(planned, provider, new Set());
     for (const entry of affected) {
-      if (complete(results.get(entry))) continue;
+      if (isComplete(results.get(entry))) continue;
       blockers.set(
         entry,
         t(

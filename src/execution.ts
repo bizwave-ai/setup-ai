@@ -11,7 +11,7 @@ export interface Result {
   details: string[];
 }
 export type Results = Map<PlannedItem, Result>;
-export function complete(result?: Result) {
+export function isComplete(result?: Result) {
   return result?.status === 'installed' || result?.status === 'available';
 }
 
@@ -56,7 +56,7 @@ export async function execute(planned: readonly PlannedItem[], results: Results,
   const visited = new Set<PlannedItem>();
   const visiting = new Set<PlannedItem>();
   async function visit(entry: PlannedItem): Promise<void> {
-    if (visited.has(entry) || complete(results.get(entry))) return;
+    if (visited.has(entry) || isComplete(results.get(entry))) return;
     if (visiting.has(entry)) throw new Error(`Dependency cycle: ${entry.item.id}`);
     visiting.add(entry);
     const dependencies = entry.requiredItems ?? [];
@@ -74,7 +74,7 @@ export async function execute(planned: readonly PlannedItem[], results: Results,
           (id !== 'test-writing' || p.target.agent === 'claude'),
       );
       for (const provider of providers) await visit(provider);
-      if (providers.length && providers.every((p) => complete(results.get(p)))) {
+      if (providers.length && providers.every((p) => isComplete(results.get(p)))) {
         if (providers[0]?.item.kind === 'plugin') successfulPlugins.add(id);
       } else if (dependencies.some((req) => req.id === id)) missing.push(id);
     }

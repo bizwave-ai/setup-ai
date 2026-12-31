@@ -54,7 +54,7 @@ export function wizard(
   let mixed = selection.scope !== 'project';
   let stage: 'agents' | 'scope' | 'instances' | 'catalog' = 'agents';
   let at = 0;
-  let scopeChoices = Number(mixed);
+  let chosenScopeIndex = Number(mixed);
   let expanded = false;
   let notice = '';
   let configs: ReturnType<typeof choices>['configs'] = [];
@@ -139,7 +139,7 @@ export function wizard(
     if (stage === 'catalog' && mixed && severalClaudeProfiles()) stage = 'instances';
     else if (stage === 'catalog' || stage === 'instances') {
       stage = 'scope';
-      at = scopeChoices;
+      at = chosenScopeIndex;
     } else stage = 'agents';
   }
   function lines(): Line[] {
@@ -169,7 +169,7 @@ export function wizard(
       return [
         {
           title: t('Tylko projekt', 'Project only'),
-          mark: mark(scopeChoices === 0),
+          mark: mark(chosenScopeIndex === 0),
           badge: './',
           detail: t(
             'Instrukcje i ustawienia pozostają w repozytorium. Pluginy korzystają też z rejestru i pamięci podręcznej użytkownika.',
@@ -179,7 +179,7 @@ export function wizard(
         },
         {
           title: t('Globalnie i w projekcie', 'Global and project'),
-          mark: mark(scopeChoices === 1),
+          mark: mark(chosenScopeIndex === 1),
           badge: '~/ + ./',
           detail: t(
             'Wybierasz zakres osobno dla każdej pozycji. Ustawienia globalne działają także w innych projektach.',
@@ -218,11 +218,11 @@ export function wizard(
         return;
       }
       stage = 'scope';
-      at = scopeChoices;
+      at = chosenScopeIndex;
       return;
     }
     if (stage === 'scope') {
-      mixed = scopeChoices === 1;
+      mixed = chosenScopeIndex === 1;
       updateInstances();
       if (mixed && severalClaudeProfiles()) {
         stage = 'instances';
@@ -256,7 +256,7 @@ export function wizard(
       const config = configs.filter((c) => c.agent === 'claude')[at];
       if (config && !instances.delete(config.name)) instances.add(config.name);
     } else if (stage === 'scope') {
-      if (!direction && at < 2) scopeChoices = at;
+      if (!direction && at < 2) chosenScopeIndex = at;
     } else if (model) {
       const entry = current()?.entries[at];
       const group = groups()?.[at];

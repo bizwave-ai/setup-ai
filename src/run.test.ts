@@ -43,7 +43,7 @@ function answerWizard(
     projectItems,
   }));
 }
-function wizardRows() {
+function wizardContext() {
   const context = vi.mocked(pick).mock.lastCall?.[0];
   if (!context) throw new Error('wizard not called');
   return context;
@@ -324,7 +324,7 @@ describe('run', () => {
       expect.stringContaining('add to ./CLAUDE.md: @AGENTS.md'),
       'Plan',
     );
-    const c = wizardRows();
+    const c = wizardContext();
     const projectRows = choices(c, {
       ...c.selection,
       agents: ['claude', 'codex'],
@@ -1526,7 +1526,7 @@ describe('strict project setup', () => {
     expect(await readdir(join(project, '.ai'))).toEqual(['plans', 'specs']);
     expect(await readdir(home)).toEqual(['languages.json', 'project']);
     expect(await readFile(join(home, 'languages.json'), 'utf8')).toBe('invalid personal answers');
-    const c = wizardRows();
+    const c = wizardContext();
     const picker = choices(c, { ...c.selection, agents: ['codex'], scope: 'project' }).rows(
       'project',
     );
