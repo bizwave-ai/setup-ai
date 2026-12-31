@@ -15,10 +15,10 @@ for working on this repo.
 
 ## Stack
 
-- TypeScript, ESM only (`"type": "module"`), Node >= 22, pnpm (never npm/npx; use `pnpm dlx`)
-- `@clack/prompts` for all interactive UI (select, multiselect, group wizards, spinner,
-  `tasks`, `taskLog`), `tinyexec` for running commands, `commander` for flags
-- Pin `@clack/prompts` to an exact version: minor releases have shipped regressions
+- TypeScript, ESM only (`"type": "module"`), Node >= 24, pnpm (never npm/npx; use `pnpm dlx`)
+- Use the pinned `tui` SDK for interactive screens and `tui/prompt` for inline choices and spinners.
+  Use `tinyexec` for running commands and `commander` for flags.
+- Keep catalog previews in Polish and English in `src/ui/copy.ts`. Test navigation with `createTestApp`.
 
 ## Commands
 
@@ -37,7 +37,7 @@ for working on this repo.
 
 - Every prompt has a flag/config equivalent plus `--yes`; when `!process.stdout.isTTY`,
   never prompt. Agents and CI run this CLI too.
-- Check `p.isCancel()` after every prompt; on Ctrl+C during a task, kill the child process
+- Handle cancellation after every prompt; on Ctrl+C during a task, kill the child process
   and leave no half-written files (write to a temp file, then rename; back up before
   overwriting).
 - Merging into existing config (`settings.json`, `config.toml`) must be idempotent and keep
@@ -45,7 +45,7 @@ for working on this repo.
 - File operations go through `node:fs` with `os.homedir()` and `path.join`, not shell
   commands, so they work on Windows.
 - Keep the change plan (what would be written where) a pure function separate from the UI,
-  so it can be unit-tested and shown with `--dry-run`; clack has no testing helper.
+  so it can be unit-tested and shown with `--dry-run`.
 - Global items go to every config dir `findConfigDirs` returns: the default one (or
   `$CLAUDE_CONFIG_DIR`) and each `~/.ccs/instances/*`. Plugins and MCP servers install per
   dir through `CLAUDE_CONFIG_DIR`; files are written once per real dir, found through the
@@ -68,7 +68,7 @@ for working on this repo.
 - `wt` and `wt-clean` (which needs `python3`) install together into `~/.local/bin`. An
   unmanaged `wt` blocks the item, since its instruction describes ours; an unmanaged
   `wt-clean` is kept with a warning.
-- MCP header values come from environment variables at install time and reach
+- Project MCP files store environment references. Global Claude MCP header values reach
   `claude mcp add-json` on stdin. Keep them out of the plan, log lines and arguments.
 - Nothing personal goes into `payload/` or the catalog. A user's own MCP servers, skills and
   plugins belong in the `--config` profile they keep elsewhere; each entry goes to every
@@ -77,18 +77,19 @@ for working on this repo.
   interview: `claude -p` with `payload/setup-ai/interview.md` as the system prompt and
   `--json-schema` for each turn, continued with `--resume`. `evals.md` comes from the same
   loop with `payload/setup-ai/evals-interview.md`, `languages.json` and `1password.json`
-  from clack prompts. Each of the three replaces the catalog fragment with the same id,
-  and is asked for and installed only while that rule is planned globally; project targets
-  keep the catalog fragment, since their `CLAUDE.md` is shared. Every saved answer is reused without asking;
+  from TUI prompts. Global answers replace the corresponding catalog fragments.
+  Keep global and project answers in separate drafts until the plan is accepted.
+  Evals and personal instructions also support manual input without Claude.
+  Saved personal answers are reused for global setup without asking again.
   `--interview [topics]` asks again.
 - 1Password service-account commands go to `~/.config/setup-ai/op-functions.sh`, sourced
   from a marked block in `~/.zshrc`, or for bash in `~/.bashrc` (`~/.bash_profile` on
   macOS). `protect-secrets.js` reads the command names from that file, so its path is
   fixed. Token values never pass through the CLI.
-- Claude Code settings are `files` items with a `settings` object, global only, since
-  settings a repository sets apply to everyone who opens it. Their keys overwrite the
+- Claude Code settings are `files` items with a `settings` object. Only the WebFetch
+  switch supports project scope and requires Firecrawl and its rule in that scope. Their keys overwrite the
   user's values; objects such as `env` merge key by key. The plan lists key names, so
-  `settings` never holds a secret. `models.json` (clack prompts, or `--model`,
+  `settings` never holds a secret. `models.json` (TUI prompts, or `--model`,
   `--subagent-model`, `--effort`) adds the model keys; effort goes to `modelSettings`
   under each model's canonical name, because user settings ignore a top-level
   `effortLevel` for current models. A project-only item's `settings` go to the project's
@@ -109,14 +110,14 @@ for working on this repo.
   Store shared scoped rules under `.agents/rules/` and index them in `AGENTS.md`.
   Claude-only projects use `.claude/`.
 - Items reach Codex and oh-my-pi only when their `agents` names them; the plan lists what
-  each agent skips. oh-my-pi installs Claude-format marketplace plugins, but the catalog's
-  plugins rely on tools it lacks, so only profile plugins go there. Their `CLAUDE.md` sections
+  each agent skips. oh-my-pi installs compatible Claude-format engineering plugins.
+  Collegium runs in Claude only. Codex supports global code-review. Their `CLAUDE.md` sections
   go to `AGENTS.md`, and the path-scoped rules to `~/.agents/rules`: oh-my-pi loads them by
   their `description` and `globs`, Codex finds them listed in its `AGENTS.md`. Codex reads Claude's hook format from
   `hooks.json`; oh-my-pi loads only TypeScript hooks, so `payload/omp/claude-hooks.ts` runs
   the same scripts from `claude-hooks.json`. Their MCP config names the key's variable
   (`env_http_headers`, `${VAR}`) and never holds its value. Skills for both go to
-  `~/.agents/skills`.
+  `~/.agents/skills` globally and `.agents/skills` in a project. Claude uses `.claude/skills`.
 
 ## Commits
 
