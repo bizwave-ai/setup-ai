@@ -1604,6 +1604,20 @@ describe('strict project setup', () => {
     expect(askEvals).toHaveBeenLastCalledWith(['codex'], 'project', { initial: { codex: custom } });
   });
 
+  it('keeps the language and 1Password answers of the project during a quiet run', async () => {
+    const path = join(project, 'AGENTS.md');
+    await writeFile(
+      path,
+      '<!-- setup-ai:language -->\n## Language\n\nTeam language.\n<!-- /setup-ai:language -->\n\n' +
+        '<!-- setup-ai:1password -->\n## 1Password\n\nTeam vault.\n<!-- /setup-ai:1password -->\n',
+    );
+    const before = await readFile(path, 'utf8');
+
+    await setup({ projectItems: ['language', '1password-rule'] });
+
+    expect(await readFile(path, 'utf8')).toBe(before);
+  });
+
   it('scopes eval answers and SDLC in a shared project', async () => {
     answerWizard(['claude', 'codex', 'omp'], ['evals', 'ai-sdlc']);
     vi.mocked(askEvals).mockResolvedValueOnce({

@@ -11,7 +11,7 @@ import {
   type InterviewTopic,
 } from './answers.ts';
 import type { Agent, ClaudeMdSource, FilesItem, Item, Scope } from './catalog/types.ts';
-import { sectionId } from './claude-md.ts';
+import { savedSection, sectionId } from './claude-md.ts';
 import {
   defaultEvalRules,
   type EvalDrafts,
@@ -412,15 +412,22 @@ export async function withProjectAnswers(
         'Project answers go into shared instructions. Use team settings only. Never enter tokens or other secrets.',
       ),
     );
-  if (interactive && language) {
-    if (draft.project.language === undefined)
+  const doc = planned.find(({ target }) => target.scope === 'project' && target.projectDocument)
+    ?.target.projectDocument?.path;
+  const document = doc ? ((await readIfExists(doc))?.toString('utf8') ?? '') : '';
+  const keepSaved = (id: string) => {
+    const text = savedSection(document, id);
+    if (text) projectSections.push({ id, text });
+  };
+  if (language) {
+    if (interactive && draft.project.language === undefined)
       draft.project.language = (await askLanguages()) ?? null;
     if (draft.project.language) {
       projectSections.push({ id: 'language', text: languageSection(draft.project.language) });
-    }
+    } else keepSaved('language');
   }
-  if (interactive && op) {
-    if (draft.project.onePassword === undefined)
+  if (op) {
+    if (interactive && draft.project.onePassword === undefined)
       draft.project.onePassword = (await askOnePassword(true)) ?? null;
     const answers = draft.project.onePassword;
     if (answers) {
@@ -436,7 +443,7 @@ export async function withProjectAnswers(
         id: '1password',
         text: onePasswordSection(await readFile(new URL(op, PAYLOAD_DIR), 'utf8'), answers),
       });
-    }
+    } else keepSaved('1password');
   }
   if (evals) {
     const target = planned.find(
@@ -445,10 +452,7 @@ export async function withProjectAnswers(
     )?.target;
     const agents = target?.projectDocument?.agents ?? [];
     const cached = draft.project.evals;
-    const doc = target?.projectDocument?.path;
-    const previous = doc
-      ? projectEvalAnswers((await readIfExists(doc))?.toString('utf8') ?? '')
-      : {};
+    const previous = projectEvalAnswers(document);
     if (interactive && agents.some((agent) => !(agent in cached))) {
       const result = await askEvals(agents, 'project', { initial: { ...previous, ...cached } });
       for (const agent of agents) cached[agent] = agent in result ? result[agent] : '';

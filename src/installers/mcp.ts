@@ -7,6 +7,7 @@ import {
   BACKUP_SUFFIX,
   copyBackup,
   readIfExists,
+  resolveLink,
   trackExistingBackup,
   writeFileAtomic,
 } from '../fs.ts';
@@ -120,6 +121,11 @@ function jsonServer(item: McpItem): Json {
   };
 }
 
+async function backedUpServer(config: string, name: string): Promise<Json | undefined> {
+  const backup = await readJson((await resolveLink(config)) + BACKUP_SUFFIX);
+  return (backup?.mcpServers as Json | undefined)?.[name] as Json | undefined;
+}
+
 // The user may point CLAUDE_CONFIG_DIR at a checkout. Keep credential headers outside the project.
 async function assertPrivateDestination(target: Target) {
   // A global-only invocation from the home directory has no project.
@@ -209,9 +215,10 @@ export class McpInstaller implements Installer<McpItem> {
       );
     }
 
-    // Fields the user added, such as alwaysLoad, stay.
+    // Fields the user added, such as alwaysLoad, stay, also when an earlier run stopped between
+    // the removal and the new registration.
     const next = {
-      ...existing,
+      ...(existing ?? (await backedUpServer(target.mcpConfig, name))),
       type: 'http',
       url,
       ...(Object.keys(headers).length > 0 ? { headers } : {}),

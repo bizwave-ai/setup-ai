@@ -208,10 +208,9 @@ async function choosePlacement(
     (options.projectItems === undefined &&
       (options.only ?? DEFAULT_CATEGORIES).includes('skills') &&
       options.scope === 'project');
-  const readiness =
-    probeBrowser && !options.dryRun
-      ? { agentBrowser: await checkAgentBrowser(env, options.signal) }
-      : {};
+  const readiness = probeBrowser
+    ? { agentBrowser: await checkAgentBrowser(env, options.signal) }
+    : {};
   if (options.interactive) {
     selection = await pick(
       {

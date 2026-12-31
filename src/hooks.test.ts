@@ -12,7 +12,7 @@ let dangerous: Check;
 let secrets: Check;
 let checkTool: (
   tool: string,
-  input: { pattern: string; path?: string; glob?: string },
+  input: { pattern?: string; path?: string; glob?: string; command?: string },
 ) => {
   blocked: boolean;
 };
@@ -167,4 +167,12 @@ describe('protect-secrets', () => {
   ])('allows a Grep search through other files: %o', (input) => {
     expect(checkTool('Grep', input).blocked).toBe(false);
   });
+
+  it.each(['*** Update File: .env', '  *** Add File: .env'])(
+    'blocks a patch of a secret file: %s',
+    (line) => {
+      const command = `*** Begin Patch\n${line}\n*** End Patch`;
+      expect(checkTool('apply_patch', { command }).blocked).toBe(true);
+    },
+  );
 });

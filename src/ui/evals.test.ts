@@ -36,14 +36,16 @@ it('edits limits in place and keeps invalid drafts out of review', () => {
   const at = { row: 0, column: 1, lastAgentRow: 0 };
   const rows = { claude: newEvalRow(), codex: newEvalRow(), omp: newEvalRow() };
   const finish = vi.fn();
+  const onEdit = vi.fn();
   const app = createTestApp({
-    ...evalGrid(['claude'], rows, 'project', at, ['continue'], '', finish),
+    ...evalGrid(['claude'], rows, 'project', at, ['continue'], '', finish, onEdit),
     columns: 40,
     rows: 15,
   });
   app.type('80');
   app.press('tab');
   expect(rows.claude.fiveHour).toBe('80');
+  expect(onEdit).toHaveBeenCalledOnce();
   app.type('101');
   app.click(4, 10);
   expect(finish).not.toHaveBeenCalled();

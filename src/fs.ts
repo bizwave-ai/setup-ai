@@ -28,7 +28,7 @@ export async function readIfExists(path: string): Promise<Buffer | undefined> {
 }
 
 /** A rename onto a symlink replaces the link, so writes go to the file it points to. */
-async function resolveLink(path: string): Promise<string> {
+export async function resolveLink(path: string): Promise<string> {
   try {
     return await realpath(path);
   } catch (error) {

@@ -305,7 +305,7 @@ function check(toolName, toolInput, safetyLevel = SAFETY_LEVEL) {
     return checkFilePath(toolInput?.file_path, safetyLevel);
   }
   if (toolName === 'apply_patch') {
-    for (const match of (toolInput?.command ?? '').matchAll(/^\*\*\* (?:Add File|Delete File|Update File|Move to): (.+)$/gm)) {
+    for (const match of (toolInput?.command ?? '').matchAll(/^\s*\*\*\* (?:Add File|Delete File|Update File|Move to): (.+)$/gm)) {
       const result = checkFilePath(match[1].trim(), safetyLevel);
       if (result.blocked) return result;
     }

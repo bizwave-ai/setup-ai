@@ -158,7 +158,9 @@ export function selectView<T extends string>(
         f,
         context
           ? t('↑↓ wybór   Enter   PgUp/PgDn tekst', '↑↓ choice   Enter   PgUp/PgDn text')
-          : t('↑↓ wybór   Enter   Esc wstecz', '↑↓ choice   Enter   Esc back'),
+          : escapeValue === undefined
+            ? t('↑↓ wybór   Enter   Esc anuluj', '↑↓ choice   Enter   Esc cancel')
+            : t('↑↓ wybór   Enter   Esc wstecz', '↑↓ choice   Enter   Esc back'),
       );
     },
     keys(key) {

@@ -79,6 +79,7 @@ export function evalGrid(
   buttons: readonly Button[],
   notice: string,
   finish: (action: GridAction | null) => void,
+  onEdit?: () => void,
 ): AppOptions {
   let draft: string | undefined;
   function activate() {
@@ -216,6 +217,7 @@ export function evalGrid(
           if (!validEvalLimit(draft)) return true;
           rows[agent] = { ...rows[agent], [field]: draft, skip: false };
           draft = undefined;
+          onEdit?.();
           if (name === 'enter') return true;
         }
       }
@@ -289,7 +291,9 @@ export async function askEvals(
     at.row = Math.min(at.row, agents.length + buttons.length - 1);
     const action = answered(
       await show<GridAction | null>((finish) =>
-        evalGrid(agents, rows, scope, at, buttons, notice, finish),
+        evalGrid(agents, rows, scope, at, buttons, notice, finish, () => {
+          beforeCopy = undefined;
+        }),
       ),
     );
     notice = '';

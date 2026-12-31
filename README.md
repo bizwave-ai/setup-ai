@@ -177,7 +177,8 @@ Global setup saves personal answers to the following files and reuses them on la
 
 The answers sit beside `personal.md` and replace the rule's default text in global
 installs. Keep these files with your profile to reuse them on a new machine.
-Quiet project installs use catalog defaults. Project interviews ignore personal files.
+Quiet project installs keep the answers already in the project's instructions and use catalog
+defaults for the rest. Project interviews ignore personal files.
 
 ### Embedding model
 

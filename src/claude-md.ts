@@ -15,6 +15,14 @@ export function sectionId(source: ClaudeMdSource): string {
 const begin = (id: string) => `<!-- setup-ai:${id} -->`;
 const end = (id: string) => `<!-- /setup-ai:${id} -->`;
 
+/** The text of a section the document already has. */
+export function savedSection(doc: string, id: string): string | undefined {
+  const start = doc.indexOf(begin(id));
+  const stop = doc.indexOf(end(id), start);
+  if (start === -1 || stop === -1) return undefined;
+  return doc.slice(start + begin(id).length, stop).trim();
+}
+
 /**
  * Each section sits between its own markers, so installing one item later neither drops nor
  * reorders the others, and text outside the markers stays the user's.

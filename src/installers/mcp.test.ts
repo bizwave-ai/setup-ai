@@ -168,6 +168,25 @@ describe('McpInstaller', () => {
     expect(backups.size).toBe(1);
   });
 
+  it('keeps the fields the user added when a retry follows a failed replacement', async () => {
+    vi.stubEnv('TEST_FC_KEY', 'new-key');
+    await writeState({
+      firecrawl: { type: 'http', url: 'https://old.example/mcp', alwaysLoad: true },
+    });
+    vi.mocked(exec).mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('offline'));
+    await expect(installer.install(item, target, { log })).rejects.toThrow('offline');
+    await writeState({});
+
+    await installer.install(item, target, { log });
+
+    expect(JSON.parse(ran().at(-1)?.stdin ?? '{}')).toEqual({
+      type: 'http',
+      url: item.server.url,
+      headers: { Authorization: 'Bearer new-key' },
+      alwaysLoad: true,
+    });
+  });
+
   it('asks for the missing key when the server moved to another URL', async () => {
     await writeState({ firecrawl: { type: 'http', url: 'https://old.example/mcp' } });
 
