@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { NonZeroExitError } from 'tinyexec';
 import type { InstallerItem } from '../catalog/types.ts';
 import { capture, type ExecOptions, exec } from '../exec.ts';
-import type { Target } from '../target.ts';
+import { homeOf, type Target } from '../target.ts';
 import { ExternalInstaller } from './external.ts';
 import type { Change, InstallContext } from './types.ts';
 
@@ -86,6 +86,35 @@ export class AgentBrowserInstaller extends ExternalInstaller {
     if (remaining) {
       throw new Error(`Chromium still cannot launch after ${REPAIR_COMMAND}: ${remaining.message}`);
     }
+  }
+}
+
+/**
+ * Verify the tool already works without installing anything. Use the same offline,
+ * local Chromium probe as the runtime installer.
+ */
+export async function checkAgentBrowser(
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const relevantEnv = { ...env };
+  for (const key of new Set([...Object.keys(env), ...Object.keys(process.env)])) {
+    if (key.startsWith('AGENT_BROWSER_')) relevantEnv[key] = undefined;
+  }
+  const options = {
+    cwd: homeOf(env),
+    env: relevantEnv,
+    nodePath: false,
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
+      : AbortSignal.timeout(8000),
+  };
+  try {
+    await capture({ cmd: 'agent-browser', args: ['--version'] }, options);
+    return !(await checkLaunch(options));
+  } catch {
+    signal?.throwIfAborted();
+    return false;
   }
 }
 
