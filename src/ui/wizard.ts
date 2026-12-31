@@ -15,8 +15,8 @@ import {
   scrolling,
 } from './layout.ts';
 import { scopeName, switchLocale, t } from './locale.ts';
-import { draw, geometry, type Line, show } from './screen.ts';
-import { cancelSession } from './session.ts';
+import { draw, geometry, type Line } from './screen.ts';
+import { cancelSession, show } from './session.ts';
 import { stepProgress } from './steps.ts';
 
 type Entry = Group['entries'][number];

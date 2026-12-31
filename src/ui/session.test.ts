@@ -4,9 +4,8 @@ import { expect, it } from 'vitest';
 it('restores terminal stream listeners after transitions, Escape and exceptions', () => {
   const script = String.raw`
     import assert from 'node:assert/strict';
-    import { show } from './src/ui/screen.ts';
     import * as prompt from './src/ui/prompts.ts';
-    import { record, withPlainTerminal } from './src/ui/session.ts';
+    import { record, show, withPlainTerminal } from './src/ui/session.ts';
 
     // Give the subprocess pipes terminal dimensions without leaving a mode on the Vitest runner.
     Object.defineProperties(process.stdout, {

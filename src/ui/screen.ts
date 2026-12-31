@@ -1,9 +1,6 @@
 import { type Frame, paint, text, truncate, widthOf, wrap } from 'tui';
 import { type Action, actions, BODY_TOP, fits, header } from './layout.ts';
 
-export { header } from './layout.ts';
-export { show } from './session.ts';
-
 export interface Line {
   title: string;
   badge: string;

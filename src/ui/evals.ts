@@ -13,11 +13,10 @@ import {
   validEvalLimit,
 } from '../evals.ts';
 import { AGENT_LABELS } from '../selection.ts';
-import { fits } from './layout.ts';
+import { fits, header } from './layout.ts';
 import { scopeName, t } from './locale.ts';
 import * as p from './prompts.ts';
-import { header, show } from './screen.ts';
-import { stageTitle } from './session.ts';
+import { show, stageTitle } from './session.ts';
 
 export type EvalInterviewChoice =
   | { action: 'accept'; body: string }
