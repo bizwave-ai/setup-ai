@@ -1,0 +1,341 @@
+import { t } from './locale.ts';
+
+// Localized titles and previews are independent of the installed rule text.
+export const copy: Record<string, [string, string, string, string]> = {
+  'how-i-work': [
+    'Sposób pracy',
+    'Working style',
+    'Agent sam podejmuje rutynowe decyzje i sprawdza fakty. W odpowiedzi wyróżnia blokady i kolejne kroki.',
+    'The agent makes routine decisions and checks facts. It highlights blockers and follow-ups in replies.',
+  ],
+  pnpm: [
+    'Pakiety · pnpm',
+    'Packages · pnpm',
+    'Wskazuje pnpm jako menedżer pakietów. Ujednolica polecenia instalacji i uruchamiania skryptów.',
+    'Prefer pnpm for package management. Keep install and script commands consistent.',
+  ],
+  'check-docs': [
+    'Dokumentacja źródłowa',
+    'Official documentation',
+    'Agent sprawdza dokumentację dostawcy przed użyciem API. Pomaga to uniknąć przykładów dla starej wersji.',
+    'Check vendor documentation before using an API. Avoid examples for outdated versions.',
+  ],
+  comments: [
+    'Komentarze',
+    'Comments',
+    'Komentarze mają wyjaśniać powód decyzji. Agent pomija opisy oczywistego działania kodu.',
+    'Explain the reason for a decision in comments. Skip descriptions of obvious behavior.',
+  ],
+  readability: [
+    'Czytelność kodu',
+    'Code readability',
+    'Dodaje zasady projektowania kodu. Pomaga dobierać nazwy i upraszczać złożoną logikę.',
+    'Add design guidelines for source files. Improve naming and simplify complex logic.',
+  ],
+  language: [
+    'Języki komunikacji i kodu',
+    'Writing languages',
+    'Wybierzesz język rozmowy, kodu, commitów, PR-ów, dokumentacji i raportów. Każdy może być inny.',
+    'Choose languages for chat, code, commits, PRs, documentation and reports. Each can be different.',
+  ],
+  'scope-discipline': [
+    'Zakres zmian',
+    'Scope discipline',
+    'Agent ogranicza zmiany do zadania. Poboczne poprawki pozostawia do osobnej decyzji.',
+    'Keep changes within the task. Leave unrelated fixes for a separate decision.',
+  ],
+  commits: [
+    'Commity',
+    'Commits',
+    'Określa sposób tworzenia commitów. Ułatwia zrozumienie zmian w historii Git.',
+    'Set conventions for creating commits. Make changes easier to follow in Git history.',
+  ],
+  tests: [
+    'Testy automatyczne',
+    'Automated tests',
+    'Dodaje zasady pisania testów oraz plugin test-writing dla Claude Code i oh-my-pi. Codex dostaje pliki reguł w tym samym zakresie.',
+    'Add testing rules and the test-writing plugin for Claude Code and oh-my-pi. Codex gets rule files in the same scope.',
+  ],
+  evals: [
+    'Ewaluacje modeli',
+    'Running evals',
+    'Określisz konto, limity i warunki przerwania ewaluacji. Każdy agent może mieć własne zasady.',
+    'Set accounts, limits and stop conditions for evaluations. Each agent can have its own rules.',
+  ],
+  'ai-docs': [
+    'Plany i specyfikacje · .ai',
+    'Plans and specs · .ai',
+    'Tworzy .ai/plans i .ai/specs w projekcie. Agent dostaje wskazówki, gdzie zapisywać materiały.',
+    'Create .ai/plans and .ai/specs in the project. Tell agents where to store their work.',
+  ],
+  'git-worktrees': [
+    'Drzewa robocze Git',
+    'Git worktrees',
+    'Dodaje wt i wt-clean do ~/.local/bin. Umieść ten katalog w PATH, aby pracować na kilku gałęziach naraz.',
+    'Install wt and wt-clean in ~/.local/bin. Put it on PATH to work on multiple branches at once.',
+  ],
+  'ai-sdlc': [
+    'Kolejność etapów',
+    'Phase order',
+    'Prowadzi od planu przez testy do PR. Upoważnia agenta do wypchnięcia gałęzi i otwarcia PR bez pytania. Wymaga pięciu pluginów w tym samym zakresie.',
+    'Guide work from plan through tests to PR. Authorize pushing the branch and opening a PR without asking. Requires five plugins in the same scope.',
+  ],
+  fd3: [
+    'fd3',
+    'fd3',
+    'Tworzy specyfikację dużej zmiany i dzieli ją na zadania. Może wdrażać je etapami.',
+    'Write a spec and split large changes into tasks. Implement them in stages.',
+  ],
+  'code-review': [
+    'code-review',
+    'code-review',
+    'Sprawdza zmianę z kilku perspektyw. Pomaga ocenić uwagi i przygotować poprawki przed scaleniem.',
+    'Review changes from multiple perspectives. Triage findings and prepare fixes before merging.',
+  ],
+  'dev-kit': [
+    'dev-kit',
+    'dev-kit',
+    'Pomaga otworzyć PR i monitorować CI. Obsługuje też naprawy i aktualizacje zależności.',
+    'Open PRs and monitor CI. Handle failures and dependency upgrades.',
+  ],
+  'pr-proof': [
+    'pr-proof',
+    'pr-proof',
+    'Przygotowuje dowody działania zmiany. Recenzent może zobaczyć efekt w PR.',
+    'Collect evidence that a change works. Show reviewers the result in the PR.',
+  ],
+  tester: [
+    'tester',
+    'tester',
+    'Sprawdza uruchomioną aplikację na podstawie specyfikacji lub zmian. Wymaga dostępnej aplikacji.',
+    'Exercise a running app against a spec or diff. The app must be reachable.',
+  ],
+  collegium: [
+    'Collegium',
+    'Collegium',
+    'Plugin Claude Code przekazuje zadania do Codexa lub oh-my-pi i zwraca ich wynik. Agentów włączysz w /plugin configure collegium. Wywołanie może przesłać kod do dostawcy modelu.',
+    'Delegate tasks from Claude Code to Codex or oh-my-pi and receive the results. Enable each agent in /plugin configure collegium. A run can send code to its model provider.',
+  ],
+  'code-story': [
+    'code-story',
+    'code-story',
+    'Zamienia zmiany z gałęzi lub PR w stronę. Ułatwia omówienie implementacji z zespołem.',
+    'Explain a branch or PR as a page. Walk the team through the implementation.',
+  ],
+  'anti-slop': [
+    'anti-slop',
+    'anti-slop',
+    'Redaguje teksty generowane przez AI. Usuwa utarte zwroty i zbędne ozdobniki.',
+    'Edit AI-generated prose. Remove stock phrases and unnecessary flourishes.',
+  ],
+  plannotator: [
+    'Plannotator',
+    'Plannotator',
+    'Dodaje interfejs do przeglądu planu. Możesz przekazać uwagi przed implementacją.',
+    'Add a plan review interface. Give feedback before implementation.',
+  ],
+  'plan-first': [
+    'Najpierw plan',
+    'Plan first',
+    'Agent zaczyna pracę od planowania. Możesz ocenić podejście przed zmianą kodu.',
+    'Start work with a plan. Review the approach before code changes.',
+  ],
+  'save-context': [
+    'Oszczędzanie kontekstu',
+    'Save context',
+    'Dodaje zasady ograniczania zużycia kontekstu. Zostawia więcej miejsca na dalszą pracę.',
+    'Guide the agent to conserve context. Leave more room for later work.',
+  ],
+  'after-compaction': [
+    'Po skróceniu kontekstu',
+    'After compaction',
+    'Po wznowieniu sesji agent ponownie czyta pliki przed edycją. Zmniejsza ryzyko pracy na starej wersji.',
+    'Reread files before editing after resuming a session. Reduce the risk of using stale information.',
+  ],
+  'fast-jev-compaction': [
+    'fast-jev-compaction',
+    'fast-jev-compaction',
+    'Zmienia sposób skracania kontekstu. Zachowuje dosłowne fragmenty rozmowy.',
+    'Change how context is compacted. Preserve verbatim excerpts of the conversation.',
+  ],
+  'tool-call-hygiene': [
+    'Wywołania narzędzi',
+    'Tool call hygiene',
+    'Dodaje wspólne zasady używania narzędzi. Szczegóły zależą od wybranych agentów.',
+    'Add shared rules for tool calls. Details depend on the selected agents.',
+  ],
+  'zvec-grep': [
+    'zvec-grep · zg',
+    'zvec-grep · zg',
+    'Instaluje wyszukiwarkę semantyczną kodu. Wybierzesz lokalny model do indeksowania.',
+    'Install semantic code search. Choose a local embedding model for indexing.',
+  ],
+  'code-index': [
+    'code-index',
+    'code-index',
+    'Dodaje /code-index:setup do konfiguracji indeksu repozytorium. Do wyszukiwania potrzebny jest zvec-grep.',
+    'Add /code-index:setup for repository indexing. Search requires zvec-grep.',
+  ],
+  context7: [
+    'Context7',
+    'Context7',
+    'Udostępnia aktualną dokumentację bibliotek przez MCP. Klucz pobiera z CONTEXT7_API_KEY.',
+    'Look up current library docs via MCP. Read the key from CONTEXT7_API_KEY.',
+  ],
+  firecrawl: [
+    'Firecrawl',
+    'Firecrawl',
+    'Udostępnia wyszukiwanie i pobieranie stron przez MCP. Dodaje regułę korzystania z usługi i używa FIRECRAWL_API_KEY.',
+    'Search and extract web pages via MCP. Add a usage rule and use FIRECRAWL_API_KEY.',
+  ],
+  'writing-for-agents': [
+    'writing-for-agents',
+    'writing-for-agents',
+    'Pomaga pisać instrukcje dla agentów. Przydaje się przy edycji skilli, AGENTS.md i CLAUDE.md.',
+    'Write instructions for agents. Use it for skills, AGENTS.md and CLAUDE.md.',
+  ],
+  retro: [
+    'retro',
+    'retro',
+    'Podsumowuje sesję programowania. Pomaga znaleźć usprawnienia na przyszłość.',
+    'Review a coding session. Identify improvements for next time.',
+  ],
+  teach: [
+    'teach',
+    'teach',
+    'Uczy pojęcia lub umiejętności w kontekście projektu. Możesz ćwiczyć na swoim kodzie.',
+    'Learn a concept or skill in the workspace. Practice with your own code.',
+  ],
+  'wait-what': [
+    'wait-what',
+    'wait-what',
+    'Pomaga wyjaśnić niezrozumiałą odpowiedź. Przedstawia tę samą myśl w inny sposób.',
+    'Clarify a confusing reply. Explain the same idea from a different angle.',
+  ],
+  humanizer: [
+    'humanizer',
+    'humanizer',
+    'Wygładza tekst wygenerowany przez AI. Poprawia naturalność wypowiedzi.',
+    'Revise AI-generated writing. Make the phrasing sound more natural.',
+  ],
+  'agent-browser-runtime': [
+    'Agent Browser + Chromium',
+    'Agent Browser + Chromium',
+    'Instaluje CLI i przeglądarkę Chromium. Wymaga pobrania plików przeglądarki.',
+    'Install the CLI and Chromium. This downloads browser files.',
+  ],
+  'agent-browser': [
+    'Agent Browser · skill',
+    'Agent Browser · skill',
+    'Uczy agenta obsługi stron w Chrome. Wymaga działającego CLI Agent Browser i Chromium.',
+    'Teach agents to interact with web pages in Chrome. Requires a working Agent Browser CLI and Chromium.',
+  ],
+  'fireworks-tech-graph': [
+    'fireworks-tech-graph',
+    'fireworks-tech-graph',
+    'Tworzy diagramy techniczne. Pomaga zilustrować architekturę i przepływ danych.',
+    'Create technical diagrams. Illustrate architecture and data flow.',
+  ],
+  'obsidian-markdown': [
+    'obsidian-markdown',
+    'obsidian-markdown',
+    'Obsługuje składnię Markdown w Obsidianie. Pomaga tworzyć notatki z odnośnikami.',
+    'Use Obsidian Markdown syntax. Create notes with internal links.',
+  ],
+  'obsidian-bases': [
+    'obsidian-bases',
+    'obsidian-bases',
+    'Pomaga tworzyć pliki .base. Definiuje widoki i filtry notatek.',
+    'Create .base files. Define views and filters for notes.',
+  ],
+  'obsidian-cli': [
+    'obsidian-cli',
+    'obsidian-cli',
+    'Zarządza notatkami przez CLI Obsidiana. Wymaga dostępnego polecenia obsidian.',
+    'Manage notes through the Obsidian CLI. Requires the obsidian command.',
+  ],
+  'security-hooks': [
+    'Ochrona poleceń i sekretów',
+    'Command and secret guards',
+    'Dodaje hooki blokujące ryzykowne polecenia i dostęp do sekretów. Każdy agent otrzymuje własną konfigurację.',
+    'Install hooks to block risky commands and secret access. Each agent gets its own configuration.',
+  ],
+  '1password-rule': [
+    'One Password Service Account',
+    'One Password Service Account',
+    'Skonfiguruj bezpieczne pobieranie sekretów z 1Password przez konto serwisowe. Hooki ochronne pomagają ograniczyć bezpośrednie użycie op i opp. W projekcie zapisujemy tylko nazwy dozwolonych poleceń.',
+    'Set up a 1Password service account for reading secrets safely. Protective hooks help limit direct use of op and opp. The project stores only the names of allowed commands.',
+  ],
+  'stop-sound': [
+    'Dźwięk powiadomień',
+    'Notification sound',
+    'Odtwarza dźwięk, gdy Claude czeka na odpowiedź. Działa na macOS.',
+    'Play a sound when Claude waits for you. Available on macOS.',
+  ],
+  statusline: [
+    'Pasek stanu',
+    'Status line',
+    'Pokazuje model i wykorzystanie kontekstu. Ułatwia śledzenie limitów.',
+    'Show the model and context usage. Track usage limits.',
+  ],
+  'attention-kind': [
+    'Styl Attention-kind',
+    'Attention-kind style',
+    'Dodaje styl odpowiedzi Claude. Wpływa na sposób prezentacji informacji.',
+    'Add a Claude output style. Change how information is presented.',
+  ],
+  'event-logger': [
+    'Dziennik zdarzeń',
+    'Event logger',
+    'Rejestruje zdarzenia hooków do diagnostyki. Logi mogą zawierać dane z sesji.',
+    'Record hook events for debugging. Logs may contain session data.',
+  ],
+  'claude-models': [
+    'Modele i wysiłek',
+    'Models and effort',
+    'Ustawia model główny i modele subagentów. Pozwala dobrać poziom wysiłku.',
+    'Set main and subagent models. Choose reasoning effort.',
+  ],
+  'claude-compaction': [
+    'Limity kontekstu',
+    'Context limits',
+    'Ustawia skracanie kontekstu na 30%. Lista skilli dostaje 20%.',
+    'Set compaction to 30%. Allocate 20% to the skill list.',
+  ],
+  'claude-no-web-fetch': [
+    'Wyłącz WebFetch',
+    'Disable WebFetch',
+    'Wyłącza WebFetch w Claude. Wymaga Firecrawl i reguły wyszukiwania w tym samym zakresie.',
+    'Disable WebFetch in Claude. Requires Firecrawl and its search rule in the same scope.',
+  ],
+  'claude-attribution': [
+    'Autorstwo w Git',
+    'Git attribution',
+    'Usuwa podpis Claude z commitów. Dotyczy też opisów PR.',
+    'Remove Claude attribution from commits. This also applies to PR descriptions.',
+  ],
+  'claude-privacy': [
+    'Historia i ankiety',
+    'History and surveys',
+    'Przechowuje historię rozmów przez 365 dni. Wyłącza ankiety.',
+    'Retain transcripts for 365 days. Disable feedback surveys.',
+  ],
+  'personal-section': [
+    'Osobiste instrukcje',
+    'Personal instructions',
+    'Dodaje personal.md do instrukcji globalnych. Jeśli go brakuje, Claude przeprowadzi wywiad.',
+    'Add personal.md to global instructions. Claude interviews you if it is missing.',
+  ],
+};
+export function preview(id: string, label: string) {
+  const entry = copy[id];
+  return entry
+    ? { title: t(entry[0], entry[1]), detail: t(entry[2], entry[3]) }
+    : {
+        title: label,
+        detail: t(
+          'To rozszerzenie pochodzi z Twojego profilu. Zostanie zainstalowane zgodnie z jego konfiguracją.',
+          'This extension comes from your profile. It uses the installation settings defined there.',
+        ),
+      };
+}
