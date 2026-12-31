@@ -56,7 +56,20 @@ MCP servers default to global in mixed mode. Project installations use
 for oh-my-pi. Set the referenced environment variables before starting the agent.
 Firecrawl includes a search rule in the same scope. The optional Claude WebFetch
 setting follows Firecrawl in the wizard and requires successful installation of
-both the server and the rule. Changing scope does not remove earlier installations.
+both the server and the rule. Deferring a runtime key keeps WebFetch available
+unless it was already disabled. Changing scope does not undo earlier settings.
+
+If global Claude registration needs a key, paste the item UUID from the 1Password menu, skip
+that profile, return to the catalog or cancel. Skipping a required server also
+skips the search rule for any shared document that would lack coverage.
+For unattended Firecrawl setup, set `SETUP_AI_FIRECRAWL_REF=<item-uuid>`
+to authorize reading the missing key via an `opp` executable on PATH. Configure the vault in `opp` when using a service account.
+The UUID selects the only concealed field. For multiple concealed fields or a
+different field type, paste an explicit `op://vault/item/field` reference instead.
+Never paste the API key. The installer sends the value over stdin after confirmation.
+**Claude stores the header in plaintext in the profile's .claude.json.**
+Dry runs never call `opp`. With no compatible registration or key, unattended
+global Claude registration fails and setup exits with a nonzero status.
 
 The **AI SDLC** folder contains the phase rule and the five plugins it calls.
 Enabling the rule in the wizard brings fd3, code-review, dev-kit, pr-proof and
@@ -88,9 +101,13 @@ both the rules and that plugin. Older profiles can use `test-writing` as an
 alias for `tests`. If both names occur, use the same scope for them.
 
 **Collegium** is recommended when you select Claude Code alongside Codex or
-oh-my-pi. The plugin runs in Claude Code. Check that mods are enabled and open
-`/plugin configure collegium` to choose which agents may receive tasks and code.
-Delegation starts disabled.
+oh-my-pi. Enable Claude Code mods and decide separately whether Codex or
+oh-my-pi may receive code. Both default to off on a new installation. OMP
+write runs can execute commands without a sandbox. Skipping a choice preserves
+existing preferences. Claude saves plugin options at user scope even during a
+project install. For project installs or unsupported configurations, review
+the proposed values in the report and use `/plugin configure collegium@cc-toolkit`
+only if you want to apply them across that profile.
 
 | Category                | You get                                                                                                               | Keep in mind                                                                                                                                                                                                                                                                                                                                               |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -190,7 +207,8 @@ Check the requirements and review the plan. Return to the catalog to revise
 selections, or confirm to install. If an operation fails, dependent operations
 are blocked for the affected targets. Other operations continue. The summary
 groups results by scope. **Retry failed** keeps completed operations and the
-original backups. You can inspect details before exiting. If you press Ctrl+C, files already written
+original backups. **Show details** lists per-agent skips, diagnostics and full
+recovery paths. F1 opens the session log. Unattended output includes details. If you press Ctrl+C, files already written
 stay complete and the remaining items are skipped. The `.bak-setup-ai` copies stay until
 every item succeeded; a run that fails or is interrupted leaves them for recovery.
 
@@ -211,6 +229,7 @@ prompts.
 | `--instances <names>`                                             | Filter global config dirs, for example `default,work`.                                                         |
 | `--interview [topics]`                                            | Ask again in an interactive install: `personal`, `evals`, `language`, `1password`, `models`; all when omitted. |
 | `--model <alias>`, `--subagent-model <alias>`, `--effort <level>` | Set the models and effort of the Claude Code settings.                                                         |
+| `--collegium-codex on\|off`, `--collegium-omp on\|off`            | Choose delegation per backend for the selected Collegium plugin.                                               |
 | `--embedding <model>`                                             | Set the global `zg` model. Quiet mode otherwise recommends a multilingual model.                               |
 | `--dry-run`                                                       | Show the plan without writing.                                                                                 |
 | `--yes`                                                           | Run without prompts.                                                                                           |
@@ -292,6 +311,11 @@ copy of attention-kind from [attention-span](https://github.com/alexgreensh/atte
 Alex Greenshpun, and stays under [AGPL-3.0](payload/output-styles/LICENSE.attention-kind).
 
 ## Testing the wizard locally
+
+For a simulated global Claude registration with one failed attempt, run
+`bash scripts/test-omp.sh --fixtures --firecrawl-id abcdefghijklmnopqrstuvwxyz --agents claude --global-items firecrawl,claude-no-web-fetch --project-items ''`.
+The isolated shell passes only the selected reference. Shell functions and
+login profiles are unavailable. The fake `opp` supplies synthetic credentials.
 
 Run `bash scripts/test-omp.sh --fixtures` for offline CLI stand-ins with a
 controlled PATH. Omit `--fixtures` to use real tools. Both modes create a fresh
