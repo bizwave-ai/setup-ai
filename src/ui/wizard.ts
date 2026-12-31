@@ -1,8 +1,8 @@
 import type { AppOptions, Frame, Key } from 'tui';
 import { ALL_AGENTS } from '../catalog/catalog.ts';
 import type { Agent, Scope } from '../catalog/types.ts';
-import { AGENT_LABELS, type Selection, selectedAgents } from '../selection.ts';
-import { type Context, catalog, choices, describe, type Group } from './catalog.ts';
+import { AGENT_LABELS, placementChoices, type Selection, selectedAgents } from '../selection.ts';
+import { type Context, catalog, describe, type Group } from './catalog.ts';
 import {
   type ActionHitbox,
   actions,
@@ -94,7 +94,7 @@ class WizardState {
   private chosenScopeIndex: number;
   private expanded = false;
   private notice = '';
-  private configs: ReturnType<typeof choices>['configs'] = [];
+  private configs: ReturnType<typeof placementChoices>['configs'] = [];
   private instances = new Set<string>();
   private knownInstances = new Set<string>();
   private model?: ReturnType<typeof catalog>;
@@ -419,24 +419,11 @@ class WizardState {
       return;
     }
 
-    const before = this.allEntries().map((entry) => ({
-      entry,
-      scope: entry.scope,
-      preferred: entry.preferred,
-    }));
-    if (scope && entry && !entry.scope) entry.preferred = scope;
+    const before = this.model.snapshot();
+    if (scope && entry && !entry.scope) this.model.prefer(entry.id, scope);
     else this.notice = this.model.assign(group?.entries ?? (entry ? [entry] : []), scope);
 
-    const changed = before.some(
-      ({ entry, scope, preferred }) => entry.scope !== scope || entry.preferred !== preferred,
-    );
-    if (changed)
-      this.undo = () => {
-        for (const { entry, scope, preferred } of before) {
-          entry.scope = scope;
-          entry.preferred = preferred;
-        }
-      };
+    if (before.changed()) this.undo = before.restore;
   }
 
   private undoSelection() {
@@ -448,7 +435,7 @@ class WizardState {
 
   private updateInstances() {
     const { selection } = this.context;
-    this.configs = choices(this.context, this.base()).configs;
+    this.configs = placementChoices({ ...this.context, selection: this.base() }).configs;
     this.instances = new Set(
       this.configs
         .filter(({ name }) =>
@@ -487,10 +474,7 @@ class WizardState {
     });
     this.model = model;
     const current = model.result();
-    for (const entry of this.allEntries()) {
-      const scope = preferences.get(entry.id);
-      if (!entry.scope && scope && entry.targets[scope]) entry.preferred = scope;
-    }
+    for (const [id, scope] of preferences) model.prefer(id, scope);
 
     const omitted = [
       ...(previous?.globalItems ?? []).filter((id) => !current.globalItems.includes(id)),

@@ -22,9 +22,8 @@ import type * as Fs from './fs.ts';
 import { BACKUP_SUFFIX, removeInstallBackups } from './fs.ts';
 import { parseProfile } from './profile.ts';
 import { type ModelFlags, type RunOptions, run } from './run.ts';
-import { CATEGORY_IDS, type PlannedItem, resolveItems } from './selection.ts';
+import { CATEGORY_IDS, type PlannedItem, placementChoices, resolveItems } from './selection.ts';
 import { findConfigDirs, PAYLOAD_DIR } from './target.ts';
-import { choices } from './ui/catalog.ts';
 import { askEvals } from './ui/evals.ts';
 import * as p from './ui/prompts.ts';
 import { pick } from './ui/wizard.ts';
@@ -326,10 +325,13 @@ describe('run', () => {
       'Plan',
     );
     const c = wizardContext();
-    const projectRows = choices(c, {
-      ...c.selection,
-      agents: ['claude', 'codex'],
-      globalItems: ['context7', 'comments'],
+    const projectRows = placementChoices({
+      ...c,
+      selection: {
+        ...c.selection,
+        agents: ['claude', 'codex'],
+        globalItems: ['context7', 'comments'],
+      },
     })
       .rows('project')
       .filter((r) => r.checked)
@@ -1544,9 +1546,10 @@ describe('strict project setup', () => {
     expect(await readdir(home)).toEqual(['languages.json', 'project']);
     expect(await readFile(join(home, 'languages.json'), 'utf8')).toBe('invalid personal answers');
     const c = wizardContext();
-    const picker = choices(c, { ...c.selection, agents: ['codex'], scope: 'project' }).rows(
-      'project',
-    );
+    const picker = placementChoices({
+      ...c,
+      selection: { ...c.selection, agents: ['codex'], scope: 'project' },
+    }).rows('project');
     expect(picker.find((o) => o.value === 'security-hooks')?.consumers).toEqual(['codex']);
     expect(picker.some((o) => o.value === 'code-review')).toBe(false);
   });

@@ -4,43 +4,34 @@ import {
   reconcilePlacement,
   SDLC_PLUGINS,
   type SelectionDependency,
-  type SelectionReadiness,
 } from '../dependencies.ts';
-import { AGENT_LABELS, PERSONAL_SECTION, placementChoices, type Selection } from '../selection.ts';
+import {
+  AGENT_LABELS,
+  PERSONAL_SECTION,
+  type PlacementContext,
+  placementChoices,
+  type Selection,
+} from '../selection.ts';
 import { preview } from './copy.ts';
 import { scopeName, t } from './locale.ts';
 
-export interface Context {
-  selection: Selection;
-  projectDir: string;
-  env: NodeJS.ProcessEnv;
-  platform: NodeJS.Platform;
-  personalDocument?: Item;
+export interface Context extends PlacementContext {
   personalExists: boolean;
-  readiness?: SelectionReadiness;
-}
-
-export function choices(c: Context, selection: Selection) {
-  return placementChoices(
-    selection,
-    c.projectDir,
-    c.env,
-    c.platform,
-    c.personalDocument,
-    c.readiness,
-  );
 }
 
 type Row = ReturnType<ReturnType<typeof placementChoices>['rows']>[number];
 
+/** Read-only here: only the catalog changes scopes, since it keeps dependencies consistent. */
 interface Entry {
-  id: string;
-  item: Item;
-  targets: Partial<Record<Scope, Row>>;
-  scope?: Scope;
-  preferred: Scope;
-  extraDetails?: () => string[];
+  readonly id: string;
+  readonly item: Item;
+  readonly targets: Partial<Record<Scope, Row>>;
+  readonly scope?: Scope;
+  readonly preferred: Scope;
+  readonly extraDetails?: () => string[];
 }
+
+type MutableEntry = { -readonly [Key in keyof Entry]: Entry[Key] };
 
 export interface Group {
   titles: [string, string];
@@ -88,12 +79,17 @@ function groups(all: Entry[]) {
 }
 
 export function catalog(context: Context, selection: Selection) {
-  const source = choices(context, selection);
-  const entries = new Map<string, Entry>();
+  const source = placementChoices({ ...context, selection });
+  const entries = new Map<string, MutableEntry>();
   for (const scope of ['project', 'global'] as const) {
     for (const row of source.rows(scope)) {
       const id = row.value;
-      const entry: Entry = entries.get(id) ?? { id, item: row.item, targets: {}, preferred: scope };
+      const entry: MutableEntry = entries.get(id) ?? {
+        id,
+        item: row.item,
+        targets: {},
+        preferred: scope,
+      };
       entry.targets[scope] = row;
       if (
         row.checked &&
@@ -150,7 +146,8 @@ export function catalog(context: Context, selection: Selection) {
     }
     return [...added.map(addedNotice), ...removed.map(removedNotice)].join(' · ');
   }
-  function assign(batch: Entry[], scope?: Scope) {
+  function assign(chosen: readonly Entry[], scope?: Scope) {
+    const batch = chosen.flatMap(({ id }) => entries.get(id) ?? []);
     const enable = scope !== undefined || !batch.every((e) => e.scope);
     const firecrawl = entries.get('firecrawl')?.scope;
     for (const entry of batch) {
@@ -175,6 +172,33 @@ export function catalog(context: Context, selection: Selection) {
         )
       : notice;
   }
+
+  /** Sets the scope an unselected entry gets once it is switched on. */
+  function prefer(id: string, scope: Scope) {
+    const entry = entries.get(id);
+    if (entry && !entry.scope && entry.targets[scope]) entry.preferred = scope;
+  }
+
+  function snapshot() {
+    const before = all.map((entry) => ({
+      entry,
+      scope: entry.scope,
+      preferred: entry.preferred,
+    }));
+    return {
+      changed: () =>
+        before.some(
+          ({ entry, scope, preferred }) => entry.scope !== scope || entry.preferred !== preferred,
+        ),
+      restore() {
+        for (const { entry, scope, preferred } of before) {
+          entry.scope = scope;
+          entry.preferred = preferred;
+        }
+      },
+    };
+  }
+
   const ids = (scope: Scope) => all.filter((e) => e.scope === scope).map((e) => e.id);
   return {
     groups: groups(all),
@@ -192,6 +216,8 @@ export function catalog(context: Context, selection: Selection) {
       ),
     ),
     assign,
+    prefer,
+    snapshot,
     result: () => ({ ...selection, globalItems: ids('global'), projectItems: ids('project') }),
   };
 }

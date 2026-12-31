@@ -41,15 +41,17 @@ function mixedResults(): Results {
 
 const describeResults = (results: Results, expanded = false) =>
   report(
-    results,
-    (e) => e.item.id,
-    backups,
     {
-      skips: [],
-      actions: [],
-      issues: [],
-      compatibility: ['codex: plugin'],
-      cleanupIssues: backups.map((path) => `EACCES ${path}`),
+      results,
+      title: (e) => e.item.id,
+      backups,
+      notes: {
+        skips: [],
+        actions: [],
+        issues: [],
+        compatibility: ['codex: plugin'],
+        cleanupIssues: backups.map((path) => `EACCES ${path}`),
+      },
     },
     expanded,
   );

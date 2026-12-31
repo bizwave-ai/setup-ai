@@ -10,13 +10,15 @@ export interface ReportNotes {
   cleanupIssues?: readonly string[];
 }
 
-export function report(
-  results: Results,
-  title: (entry: PlannedItem) => string,
-  backups: readonly string[],
-  { skips, compatibility, actions, issues, cleanupIssues = [] }: ReportNotes,
-  expanded = false,
-) {
+export interface ReportContent {
+  results: Results;
+  title: (entry: PlannedItem) => string;
+  backups: readonly string[];
+  notes: ReportNotes;
+}
+
+export function report({ results, title, backups, notes }: ReportContent, expanded = false) {
+  const { skips, compatibility, actions, issues, cleanupIssues = [] } = notes;
   const lines: string[] = [];
   const labels = {
     installed: t('Wykonano', 'Installed'),

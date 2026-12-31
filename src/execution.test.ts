@@ -57,11 +57,11 @@ describe('per-target execution', () => {
       .map(([entry]) => [entry.item.id, entry.target.agent]);
     expect(blocked).toEqual([['web-search-rule', 'claude']]);
     expect(
-      report(results, (e) => e.item.id, ['settings.json.bak-setup-ai'], {
-        skips: [],
-        actions: [],
-        issues: [],
-        compatibility: [],
+      report({
+        results,
+        title: (e) => e.item.id,
+        backups: ['settings.json.bak-setup-ai'],
+        notes: { skips: [], actions: [], issues: [], compatibility: [] },
       }),
     ).toContain('Retained backups · 1');
     run.mockReset().mockResolvedValue(undefined);

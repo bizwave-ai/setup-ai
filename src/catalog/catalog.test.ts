@@ -197,7 +197,12 @@ describe('rule selection', () => {
         globalItems: scope === 'global' ? ['tests', 'test-writing'] : [],
         projectItems: scope === 'project' ? ['tests', 'test-writing'] : [],
       };
-      const choices = placementChoices(selection, '/project', env, 'linux');
+      const choices = placementChoices({
+        selection,
+        projectDir: '/project',
+        env,
+        platform: 'linux',
+      });
       expect(choices.rows(scope).map(({ value }) => value)).toContain('tests');
       expect(choices.rows(scope).map(({ value }) => value)).not.toContain('test-writing');
       const planned = choices.resolve();
@@ -241,7 +246,12 @@ describe('rule selection', () => {
   it('offers Collegium only to Claude and keeps it opt-in', () => {
     const selection = { categories: ['engineering-plugins'] as const, global: [] };
     const opts = (agents: readonly ('claude' | 'codex' | 'omp')[]) =>
-      placementChoices({ ...selection, agents }, '/project', env, 'linux');
+      placementChoices({
+        selection: { ...selection, agents },
+        projectDir: '/project',
+        env,
+        platform: 'linux',
+      });
     expect(
       opts(['codex', 'omp'])
         .rows('project')
@@ -276,19 +286,18 @@ describe('rule selection', () => {
   });
 
   it('reports an unavailable project browser skill without installing global tools', () => {
-    const choices = placementChoices(
-      {
+    const choices = placementChoices({
+      selection: {
         scope: 'project',
         categories: [],
         global: [],
         projectItems: ['agent-browser'],
       },
-      '/project',
+      projectDir: '/project',
       env,
-      'linux',
-      undefined,
-      { agentBrowser: false },
-    );
+      platform: 'linux',
+      readiness: { agentBrowser: false },
+    });
     expect(choices.resolve()).toEqual([]);
     expect(choices.skippedDependencies()).toEqual([
       {
@@ -300,12 +309,12 @@ describe('rule selection', () => {
   });
 
   it('offers firecrawl as one choice that brings its web search rule', () => {
-    const choices = placementChoices(
-      { categories: [], global: [], globalItems: ['firecrawl'] },
-      '/project',
+    const choices = placementChoices({
+      selection: { categories: [], global: [], globalItems: ['firecrawl'] },
+      projectDir: '/project',
       env,
-      'linux',
-    );
+      platform: 'linux',
+    });
 
     const offered = [...choices.rows('global'), ...choices.rows('project')].map(
       ({ value }) => value,
@@ -366,12 +375,12 @@ describe('rule selection', () => {
 
   it('distinguishes unsupported rows from disabled default rules', () => {
     const choose = (rules: string[]) =>
-      placementChoices(
-        { categories: ['engineering-rules'], global: [], rules },
-        '/project',
+      placementChoices({
+        selection: { categories: ['engineering-rules'], global: [], rules },
+        projectDir: '/project',
         env,
-        'win32',
-      );
+        platform: 'win32',
+      });
     expect(choose([]).skippedPlatform()).toEqual([]);
     expect(
       choose(['git-worktrees'])
@@ -395,14 +404,13 @@ it('respects explicit global exclusions when resolving a project browser skill',
     projectItems: ['agent-browser'],
   } as const;
   const resolve = (globalItems?: string[]) =>
-    placementChoices(
-      { ...selection, globalItems },
-      '/project',
-      { HOME: '/tmp/home' },
-      'linux',
-      undefined,
-      { agentBrowser: false },
-    )
+    placementChoices({
+      selection: { ...selection, globalItems },
+      projectDir: '/project',
+      env: { HOME: '/tmp/home' },
+      platform: 'linux',
+      readiness: { agentBrowser: false },
+    })
       .resolve()
       .map(({ item }) => item.id);
   expect(resolve([])).toEqual([]);

@@ -254,14 +254,23 @@ export function selectedAgents(selection: Selection, env: NodeJS.ProcessEnv): re
   return selection.agents ?? (detected.length ? detected : ['claude']);
 }
 
-export function placementChoices(
-  selection: Selection,
-  projectDir: string,
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-  personalDocument?: Item,
-  readiness?: SelectionReadiness,
-) {
+export interface PlacementContext {
+  selection: Selection;
+  projectDir: string;
+  env: NodeJS.ProcessEnv;
+  platform: NodeJS.Platform;
+  personalDocument?: Item;
+  readiness?: SelectionReadiness;
+}
+
+export function placementChoices({
+  selection,
+  projectDir,
+  env,
+  platform,
+  personalDocument,
+  readiness,
+}: PlacementContext) {
   const agents = selectedAgents(selection, env);
   const configs = chosenConfigDirs(selection.instances, env, selection.agents).filter(({ agent }) =>
     agents.includes(agent),
@@ -513,7 +522,7 @@ export function resolveItems(
   platform: NodeJS.Platform = process.platform,
 ): PlannedItem[] {
   validatePlacement(selection, selection.personal);
-  return placementChoices(selection, projectDir, env, platform).resolve();
+  return placementChoices({ selection, projectDir, env, platform }).resolve();
 }
 
 export function consumersOf(item: Item, scope: Scope): readonly Agent[] {

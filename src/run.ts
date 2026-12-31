@@ -47,7 +47,7 @@ import type { Interviewer } from './interview.ts';
 import type { EffortLevel, MainModel, ModelAlias } from './models.ts';
 import { assertProjectWrites } from './project-boundary.ts';
 import { PROJECT_IMPORT_SECTION, sharedProjectLayout } from './project-instructions.ts';
-import { type ReportNotes, report } from './report.ts';
+import { type ReportContent, type ReportNotes, report } from './report.ts';
 import { installationBlockers, requirements, sharedProfileBlockers } from './requirements.ts';
 import {
   consumersOf,
@@ -211,17 +211,16 @@ async function choosePlacement(
   const readiness = probeBrowser
     ? { agentBrowser: await checkAgentBrowser(env, options.signal) }
     : {};
+  const context = {
+    projectDir: options.projectDir,
+    env,
+    platform: machine.platform,
+    personalDocument,
+    readiness,
+  };
   if (options.interactive) {
     selection = await pick(
-      {
-        selection,
-        projectDir: options.projectDir,
-        env,
-        platform: machine.platform,
-        personalDocument,
-        personalExists,
-        readiness,
-      },
+      { ...context, selection, personalExists },
       { startAtCatalog: !!previous },
     );
     p.log.info(selection.agents?.join(', ') ?? '');
@@ -231,14 +230,7 @@ async function choosePlacement(
       p.log.info(`${t('Projekt', 'Project')} · ${selection.projectItems.join(', ')}`);
   }
   return {
-    ...placementChoices(
-      selection,
-      options.projectDir,
-      env,
-      machine.platform,
-      personalDocument,
-      readiness,
-    ),
+    ...placementChoices({ ...context, selection }),
     selection,
   };
 }
@@ -841,8 +833,8 @@ class InstallRun {
         this.reportNotes,
       );
       const retry = await showReport({
-        ...summary,
-        results: this.results,
+        content: summary.content,
+        errors: summary.errors,
         interactive: this.options.interactive,
         signal: this.signal,
       });
@@ -938,7 +930,15 @@ class InstallRun {
         'Interrupted; files already written are complete, the rest was skipped.',
       ) +
         '\n' +
-        report(this.results, entryTitle, retained, this.reportNotes, true),
+        report(
+          {
+            results: this.results,
+            title: entryTitle,
+            backups: retained,
+            notes: this.reportNotes,
+          },
+          true,
+        ),
     );
     if (!this.options.interactive) process.exit(130);
     process.exitCode = 130;
@@ -998,8 +998,7 @@ function finishRun({ failed, errors }: AttemptSummary) {
 
 interface AttemptSummary {
   failed: string[];
-  retained: string[];
-  notes: ReportNotes;
+  content: ReportContent;
   errors: boolean;
 }
 
@@ -1034,26 +1033,21 @@ async function summarizeAttempt(
     ],
   };
   const errors = failed.length > 0 || leftovers.length > 0;
-  return { failed, retained, notes, errors };
+  const content = { results, title: entryTitle, backups: retained, notes };
+  return { failed, content, errors };
 }
 
-interface ReportOptions extends AttemptSummary {
-  results: Results;
+interface ReportOptions {
+  content: ReportContent;
+  errors: boolean;
   interactive: boolean;
   signal: AbortSignal;
 }
-async function showReport({
-  results,
-  retained,
-  notes,
-  errors,
-  interactive,
-  signal,
-}: ReportOptions) {
+async function showReport({ content, errors, interactive, signal }: ReportOptions) {
   const heading = () =>
     errors ? t('Instalacja z błędami', 'Installation errors') : t('Podsumowanie', 'Summary');
   if (!interactive) {
-    p.note(report(results, entryTitle, retained, notes, true), heading());
+    p.note(report(content, true), heading());
     return false;
   }
 
@@ -1062,7 +1056,7 @@ async function showReport({
   do {
     const action = await p.select({
       message: heading,
-      context: () => report(results, entryTitle, retained, notes),
+      context: () => report(content),
       initialValue: 'finish',
       options: [
         ...(errors ? [{ value: 'retry', label: () => t('Ponów nieudane', 'Retry failed') }] : []),
@@ -1070,8 +1064,7 @@ async function showReport({
         { value: 'finish', label: () => t('Zakończ', 'Finish') },
       ],
     });
-    if (action === 'details')
-      await p.details(() => report(results, entryTitle, retained, notes, true), heading);
+    if (action === 'details') await p.details(() => report(content, true), heading);
     else {
       retry = action === 'retry';
       break;
