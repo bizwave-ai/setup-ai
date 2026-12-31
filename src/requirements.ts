@@ -7,7 +7,7 @@ import type { PlannedItem } from './selection.ts';
 import { findConfigDirs, globalTarget, sharesInstructions } from './target.ts';
 import { t } from './ui/locale.ts';
 
-function available(name: string, env: NodeJS.ProcessEnv) {
+export function available(name: string, env: NodeJS.ProcessEnv) {
   const extensions =
     process.platform === 'win32' ? (env.PATHEXT ?? '.CMD;.EXE;.BAT').split(';') : [''];
   return (env.PATH ?? process.env.PATH ?? '').split(delimiter).some((dir) =>

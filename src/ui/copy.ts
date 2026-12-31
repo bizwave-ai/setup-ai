@@ -113,8 +113,8 @@ export const copy: Record<string, [string, string, string, string]> = {
   collegium: [
     'Collegium',
     'Collegium',
-    'Plugin Claude Code przekazuje zadania do Codexa lub oh-my-pi i zwraca ich wynik. Agentów włączysz w /plugin configure collegium. Wywołanie może przesłać kod do dostawcy modelu.',
-    'Delegate tasks from Claude Code to Codex or oh-my-pi and receive the results. Enable each agent in /plugin configure collegium. A run can send code to its model provider.',
+    'Plugin Claude Code przekazuje zadania do Codexa lub oh-my-pi i zwraca ich wynik. Zgodę na każdego agenta wybierasz osobno. W projekcie potwierdź ją w /plugin configure collegium@cc-toolkit. Wywołanie może przesłać kod do dostawcy modelu.',
+    'Delegate tasks from Claude Code to Codex or oh-my-pi and receive the results. Choose each agent separately. For projects, confirm in /plugin configure collegium@cc-toolkit. A run can send code to its model provider.',
   ],
   'code-story': [
     'code-story',

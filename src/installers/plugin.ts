@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Command, PluginItem } from '../catalog/types.ts';
+import { savedCollegium } from '../collegium.ts';
 import { capture, exec } from '../exec.ts';
 import { updateSettingsFile } from '../settings.ts';
 import type { Target } from '../target.ts';
@@ -67,6 +68,29 @@ function installPlugin(item: PluginItem, target: Target): Command {
     cmd: 'claude',
     args: ['plugin', 'install', pluginId(item), '--scope', pluginScope(target)],
   };
+}
+
+function configuration(item: PluginItem, target: Target): Command[] {
+  if (
+    target.scope !== 'global' ||
+    target.agent !== 'claude' ||
+    !item.collegium ||
+    !Object.keys(item.collegium.changes).length
+  )
+    return [];
+  const install = installPlugin(item, target);
+  return [
+    {
+      cmd: install.cmd,
+      args: [
+        ...install.args,
+        ...Object.entries(item.collegium.changes).flatMap(([key, value]) => [
+          '--config',
+          `${key}=${value}`,
+        ]),
+      ],
+    },
+  ];
 }
 
 /** omp fails on a repeated add or install, so both are looked up first. */
@@ -138,7 +162,11 @@ export class PluginInstaller implements Installer<PluginItem> {
         { type: 'run', ...installPlugin(item, target), when: 'if missing' },
       ];
     }
-    return [addMarketplace(item, target), installPlugin(item, target)].map((command) => ({
+    return [
+      addMarketplace(item, target),
+      installPlugin(item, target),
+      ...configuration(item, target),
+    ].map((command) => ({
       type: 'run',
       ...command,
     }));
@@ -206,5 +234,27 @@ export class PluginInstaller implements Installer<PluginItem> {
     if (present)
       log(t(`Plugin ${id} jest już zainstalowany.`, `${id} already installed`), 'unchanged');
     else await run(installPlugin(item, target));
+
+    // A separate idempotent install keeps a rejected configuration distinct from an install failure.
+    const [configure] = configuration(item, target);
+    if (configure && item.collegium) {
+      try {
+        await run(configure);
+        const saved = await savedCollegium(target.dir);
+        if (
+          Object.entries(item.collegium.changes).every(
+            ([key, value]) => saved[key as keyof typeof saved] === value,
+          )
+        )
+          return;
+      } catch {
+        signal?.throwIfAborted();
+      }
+      Object.assign(item.collegium.pending, item.collegium.changes);
+      log(
+        t('Nie potwierdzono konfiguracji Collegium.', 'Could not verify Collegium configuration.'),
+        'info',
+      );
+    }
   }
 }

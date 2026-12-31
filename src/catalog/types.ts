@@ -76,6 +76,7 @@ interface ItemBase {
 }
 
 export interface PluginItem extends ItemBase {
+  collegium?: import('../collegium.ts').CollegiumPlan;
   kind: 'plugin';
   plugin: string;
   marketplace: { name: string; source: string };
