@@ -1,6 +1,6 @@
 ## Running evals
 
-- Run evals (skill evals, benchmark loops, batches of `claude -p` or `codex exec`) on an
+- Run evals (skill evals, benchmark loops, batches of `claude -p`) on an
   account or API key set aside for them, so the current session keeps its usage limits;
   ask which one when none is named
 - Hand that credential to the eval process alone: `T=$(op read 'op://…' 2>/dev/null)`,
