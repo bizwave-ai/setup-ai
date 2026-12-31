@@ -697,52 +697,45 @@ describe('run with backups', () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     process.exitCode = undefined;
     await rm(root, { recursive: true, force: true });
   });
 
   it('fails unattended global registration without writing the rule or disabling WebFetch', async () => {
     vi.stubEnv('FIRECRAWL_API_KEY', undefined);
-    try {
-      await install({
-        agents: ['claude'],
-        globalItems: ['firecrawl', 'claude-no-web-fetch'],
-        projectItems: [],
-      });
-      expect(process.exitCode).toBe(1);
-      expect(existsSync(join(root, 'home', '.claude'))).toBe(false);
-      const report = vi.mocked(p.note).mock.lastCall?.[0];
-      expect(report).toContain('FIRECRAWL_API_KEY');
-      expect(report).toContain('Blocked · 2');
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    await install({
+      agents: ['claude'],
+      globalItems: ['firecrawl', 'claude-no-web-fetch'],
+      projectItems: [],
+    });
+    expect(process.exitCode).toBe(1);
+    expect(existsSync(join(root, 'home', '.claude'))).toBe(false);
+    const report = vi.mocked(p.note).mock.lastCall?.[0];
+    expect(report).toContain('FIRECRAWL_API_KEY');
+    expect(report).toContain('Blocked · 2');
   });
 
   it('defers a project key without changing the existing WebFetch fallback', async () => {
     vi.stubEnv('FIRECRAWL_API_KEY', undefined);
-    try {
-      const file = join(claude, 'settings.json');
-      const original = '{"env":{"CLAUDE_CODE_DISABLE_WEB_FETCH":"0"}}';
-      await writeFile(file, original);
-      const planned = await install({
-        agents: ['claude', 'codex', 'omp'],
-        globalItems: [],
-        projectItems: ['firecrawl', 'claude-no-web-fetch'],
-      });
-      expect(planned.filter((e) => e.item.id === 'firecrawl')).toHaveLength(3);
-      expect(planned.some((e) => e.item.id === 'claude-no-web-fetch')).toBe(false);
-      expect(await readFile(file, 'utf8')).toBe(original);
-      expect(vi.mocked(p.note).mock.lastCall?.[0]).toContain(
-        'Set FIRECRAWL_API_KEY before launching',
-      );
-      expect(await readFile(join(root, 'project', '.mcp.json'), 'utf8')).toContain(
-        'FIRECRAWL_API_KEY',
-      );
-      expect(process.exitCode).not.toBe(1);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const file = join(claude, 'settings.json');
+    const original = '{"env":{"CLAUDE_CODE_DISABLE_WEB_FETCH":"0"}}';
+    await writeFile(file, original);
+    const planned = await install({
+      agents: ['claude', 'codex', 'omp'],
+      globalItems: [],
+      projectItems: ['firecrawl', 'claude-no-web-fetch'],
+    });
+    expect(planned.filter((e) => e.item.id === 'firecrawl')).toHaveLength(3);
+    expect(planned.some((e) => e.item.id === 'claude-no-web-fetch')).toBe(false);
+    expect(await readFile(file, 'utf8')).toBe(original);
+    expect(vi.mocked(p.note).mock.lastCall?.[0]).toContain(
+      'Set FIRECRAWL_API_KEY before launching',
+    );
+    expect(await readFile(join(root, 'project', '.mcp.json'), 'utf8')).toContain(
+      'FIRECRAWL_API_KEY',
+    );
+    expect(process.exitCode).not.toBe(1);
   });
 
   it('removes changes from review when an unselected profile shares the search rule without coverage', async () => {
@@ -1489,7 +1482,10 @@ describe('strict project setup', () => {
     await mkdir(project);
   });
 
-  afterEach(() => rm(home, { recursive: true, force: true }));
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true });
+  });
 
   const setup = (options: Partial<RunOptions> = {}) =>
     run({
@@ -1742,32 +1738,28 @@ describe('strict project setup', () => {
 
   it('writes project MCP references and matching rules without saving the API key', async () => {
     vi.stubEnv('FIRECRAWL_API_KEY', 'fc-test-only');
-    try {
-      await writeFile(
-        join(project, '.mcp.json'),
-        JSON.stringify({ mcpServers: { linear: { url: 'https://example.com' } } }),
-      );
-      const options = {
-        agents: ['claude', 'codex', 'omp'],
-        projectItems: ['context7', 'firecrawl', 'claude-no-web-fetch'],
-      } as const;
-      await setup(options);
-      await setup(options);
-      for (const path of ['.mcp.json', '.codex/config.toml', '.omp/mcp.json']) {
-        const doc = await readFile(join(project, path), 'utf8');
-        expect(doc).toContain('FIRECRAWL_API_KEY');
-        expect(doc).not.toContain('fc-test-only');
-        expect(doc).toContain('context7');
-      }
-      expect(await readFile(join(project, '.mcp.json'), 'utf8')).toContain('linear');
-      expect(await readFile(join(project, 'AGENTS.md'), 'utf8')).toContain('firecrawl');
-      expect(await readFile(join(project, '.claude/settings.json'), 'utf8')).toContain(
-        'CLAUDE_CODE_DISABLE_WEB_FETCH',
-      );
-      expect(await readdir(home)).toEqual(['project']);
-    } finally {
-      vi.unstubAllEnvs();
+    await writeFile(
+      join(project, '.mcp.json'),
+      JSON.stringify({ mcpServers: { linear: { url: 'https://example.com' } } }),
+    );
+    const options = {
+      agents: ['claude', 'codex', 'omp'],
+      projectItems: ['context7', 'firecrawl', 'claude-no-web-fetch'],
+    } as const;
+    await setup(options);
+    await setup(options);
+    for (const path of ['.mcp.json', '.codex/config.toml', '.omp/mcp.json']) {
+      const doc = await readFile(join(project, path), 'utf8');
+      expect(doc).toContain('FIRECRAWL_API_KEY');
+      expect(doc).not.toContain('fc-test-only');
+      expect(doc).toContain('context7');
     }
+    expect(await readFile(join(project, '.mcp.json'), 'utf8')).toContain('linear');
+    expect(await readFile(join(project, 'AGENTS.md'), 'utf8')).toContain('firecrawl');
+    expect(await readFile(join(project, '.claude/settings.json'), 'utf8')).toContain(
+      'CLAUDE_CODE_DISABLE_WEB_FETCH',
+    );
+    expect(await readdir(home)).toEqual(['project']);
   });
 
   it('rejects a project MCP file pointing outside the repository', async () => {
