@@ -20,8 +20,8 @@
  * }
  */
 
-const fs = require('fs');
-const path = require('path');
+const fs = process.getBuiltinModule('fs');
+const path = process.getBuiltinModule('path');
 
 const SAFETY_LEVEL = 'high';
 
@@ -122,12 +122,25 @@ const BASH_PATTERNS = [
 const OP_FUNCTIONS = path.join(process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || '', '.config'), 'setup-ai', 'op-functions.sh');
 
 function opCommandPattern() {
+  const names = new Set(['op']);
   try {
-    const names = [...fs.readFileSync(OP_FUNCTIONS, 'utf8').matchAll(/^function ([a-z][a-z0-9_]*) \{$/gm)].map(m => m[1]);
-    return `(?:${['op', ...names].join('|')})`;
-  } catch {
-    return 'op';
+    for (const match of fs.readFileSync(OP_FUNCTIONS, 'utf8').matchAll(/^function ([a-z][a-z0-9_]*) \{$/gm)) {
+      names.add(match[1]);
+    }
+  } catch { /* No global wrappers. */ }
+  // Project hooks live at <root>/.<agent>/hooks, independently of the tool's cwd.
+  if (process.argv[1]) {
+    const file = path.resolve(path.dirname(process.argv[1]), '../../.agents/1password-commands.json');
+    try {
+      const commands = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (Array.isArray(commands)) {
+        for (const name of commands) {
+          if (typeof name === 'string' && /^[a-z][a-z0-9_]*$/.test(name)) names.add(name);
+        }
+      }
+    } catch { /* No project wrappers. */ }
   }
+  return `(?:${[...names].join('|')})`;
 }
 
 const OP_COMMAND_PATTERN = opCommandPattern();
@@ -287,6 +300,12 @@ function check(toolName, toolInput, safetyLevel = SAFETY_LEVEL) {
   if (['Read', 'Edit', 'Write'].includes(toolName)) {
     return checkFilePath(toolInput?.file_path, safetyLevel);
   }
+  if (toolName === 'apply_patch') {
+    for (const match of (toolInput?.command ?? '').matchAll(/^\*\*\* (?:Add File|Delete File|Update File|Move to): (.+)$/gm)) {
+      const result = checkFilePath(match[1].trim(), safetyLevel);
+      if (result.blocked) return result;
+    }
+  }
   if (toolName === 'Bash') {
     return checkBashCommand(toolInput?.command, safetyLevel);
   }
@@ -306,7 +325,7 @@ async function main() {
     const data = JSON.parse(input);
     const { tool_name, tool_input, session_id, cwd, permission_mode } = data;
 
-    if (!['Read', 'Edit', 'Write', 'Bash', 'Grep'].includes(tool_name)) {
+    if (!['Read', 'Edit', 'Write', 'Bash', 'Grep', 'apply_patch'].includes(tool_name)) {
       return console.log('{}');
     }
 
@@ -314,10 +333,10 @@ async function main() {
 
     if (result.blocked) {
       const p = result.pattern;
-      const target = tool_input?.file_path || tool_input?.command?.slice(0, 100) || tool_input?.path || tool_input?.glob;
+      const target = tool_name === 'apply_patch' ? 'patch' : tool_input?.file_path || tool_input?.command?.slice(0, 100) || tool_input?.path || tool_input?.glob;
       log({ level: 'BLOCKED', id: p.id, priority: p.level, tool: tool_name, target, session_id, cwd, permission_mode });
 
-      const action = { Read: 'read', Edit: 'modify', Write: 'write to', Bash: 'execute', Grep: 'search' }[tool_name];
+      const action = { apply_patch: 'modify', Read: 'read', Edit: 'modify', Write: 'write to', Bash: 'execute', Grep: 'search' }[tool_name];
       return console.log(JSON.stringify({
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
@@ -333,7 +352,7 @@ async function main() {
   }
 }
 
-if (require.main === module) {
+if (typeof require === 'undefined' || require.main === module) {
   main();
 } else {
   module.exports = {

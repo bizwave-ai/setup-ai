@@ -6,6 +6,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 interface HookGroup {
@@ -76,6 +77,7 @@ export function preToolUse(
     for (const hook of group.hooks) {
       const result = spawnSync(hook.command, {
         shell: true,
+        env: { ...process.env, OMP_HOOK_DIR: dirname(CONFIG) },
         cwd,
         input,
         encoding: 'utf8',

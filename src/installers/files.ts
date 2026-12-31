@@ -1,15 +1,23 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { ITEMS } from '../catalog/catalog.ts';
 import type { Agent, ClaudeMdSource, FilesItem, HookSpec } from '../catalog/types.ts';
 import { type Section, sectionId, updateClaudeMd } from '../claude-md.ts';
+import { evalSection } from '../evals.ts';
 import { writeFileAtomic } from '../fs.ts';
 import { type ResolvedHook, type SettingsPatch, updateSettingsFile } from '../settings.ts';
 import { PAYLOAD_DIR, type Target } from '../target.ts';
+import { t } from '../ui/locale.ts';
+import { logWrite } from './messages.ts';
 import type { Change, InstallContext, Installer } from './types.ts';
 
 /** Global paths are absolute so they work for any `CLAUDE_CONFIG_DIR`; project paths stay portable. */
 export function scriptPath(script: string, target: Target): string {
+  if (target.scope === 'project' && target.agent === 'omp') return `"$OMP_HOOK_DIR"/${script}`;
+  // Codex sets cwd to the session directory, which can be below the Git root.
+  if (target.scope === 'project' && target.agent === 'codex') {
+    return `"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.codex/${script}"`;
+  }
   return target.scope === 'global'
     ? `"${join(target.dir, script)}"`
     : `"$CLAUDE_PROJECT_DIR"/.claude/${script}`;
@@ -55,6 +63,7 @@ function settingsPatch(item: FilesItem, target: Target): SettingsPatch | undefin
   const values = target.agent === 'claude' ? item.settings : undefined;
   if (!item.hooks?.length && !statusLine && !values) return undefined;
   return {
+    // Codex also matches Edit and Write for apply_patch, whose input the secret hook handles.
     hooks: item.hooks?.map((hook) => resolveHook(hook, target)),
     statusLine: statusLine && scriptPath(statusLine.script, target),
     values,
@@ -83,14 +92,17 @@ const isRule = (file: string) => file.startsWith('rules/');
  * own dir and rules in `~/.agents/rules`, or `<project>/.agents/rules` for a shared project
  * document, which oh-my-pi loads and Codex is pointed to.
  */
-function copies(item: FilesItem, target: Target): Copy[] {
+function copies(item: FilesItem, target: Target, successfulPlugins?: ReadonlySet<string>): Copy[] {
   const copy = (from: string, dir: string, to = from): Copy => ({
     from,
     path: join(dir, to),
     executable: isExecutable(to),
   });
   const claudeFiles = item.files.filter(
-    (file) => !item.coveredByPlugin?.some((covered) => covered.file === file),
+    (file) =>
+      !item.coveredByPlugin?.some(
+        ({ file: covered, plugin }) => covered === file && successfulPlugins?.has(plugin),
+      ),
   );
   if (sharesProjectDocument(target)) {
     const list = target.projectDocument.nativeClaude
@@ -126,7 +138,8 @@ function rulesIndexId(item: FilesItem, target: Target): string | undefined {
     return 'engineering-rules-index';
   }
   const indexed = target.agent === 'codex' && target.agentsDir && item.files.some(isRule);
-  return indexed ? `${item.id}-index` : undefined;
+  const section = item.id === 'tests' ? 'engineering-rules' : item.id;
+  return indexed ? `${section}-index` : undefined;
 }
 
 async function rulesIndex(item: FilesItem, agentsDir: string, id: string): Promise<Section> {
@@ -138,11 +151,14 @@ async function rulesIndex(item: FilesItem, agentsDir: string, id: string): Promi
       return [path, `- \`${path}\`${description ? ` — ${description}` : ''}`] as const;
     }),
   );
-  const fullItem = ITEMS.find(
-    (candidate) => candidate.id === item.id && candidate.kind === 'files',
+  const orderedFiles = ITEMS.flatMap((candidate) =>
+    candidate.kind === 'files' &&
+    (candidate.id === item.id ||
+      (id === 'engineering-rules-index' && candidate.category === 'engineering-rules'))
+      ? candidate.files.filter(isRule)
+      : [],
   );
-  const order =
-    fullItem?.kind === 'files' ? fullItem.files.filter(isRule) : item.files.filter(isRule);
+  const order = orderedFiles.length ? orderedFiles : item.files.filter(isRule);
   return {
     id,
     body: (previous) => mergeRuleIndex(previous, selected, order, agentsDir),
@@ -180,11 +196,27 @@ function sectionIds(item: FilesItem, target: Target): string[] {
   return [...(item.claudeMd ?? []).map(sectionId), ...(index ? [index] : [])];
 }
 
-async function sectionBody(source: ClaudeMdSource): Promise<string> {
+async function sectionBody(source: ClaudeMdSource, target: Target): Promise<string> {
   if (typeof source !== 'string') return source.text;
+  if (source === 'claude-md/evals.md') {
+    const agents = target.projectDocument?.agents ?? [target.agent];
+    return evalSection(agents);
+  }
+  if (source === 'claude-md/tool-hygiene.md') {
+    const agents = target.projectDocument?.agents ?? [target.agent];
+    const fragments = [source, ...agents.map((agent) => `claude-md/tool-hygiene-${agent}.md`)];
+    return (
+      await Promise.all(
+        fragments.map((fragment) => readFile(new URL(fragment, PAYLOAD_DIR), 'utf8')),
+      )
+    ).join('\n');
+  }
   // Absolute paths are the user's own sections, saved from their answers.
   return readFile(isAbsolute(source) ? source : new URL(source, PAYLOAD_DIR), 'utf8');
 }
+
+const opCommandsPath = (target: Target) =>
+  join(target.projectDir, '.agents', '1password-commands.json');
 
 export class FileInstaller implements Installer<FilesItem> {
   plan(item: FilesItem, target: Target): Change[] {
@@ -193,6 +225,9 @@ export class FileInstaller implements Installer<FilesItem> {
       type: 'write-file',
       path,
     }));
+    for (const dir of item.directories ?? [])
+      changes.push({ type: 'mkdir', path: join(target.projectDir, dir) });
+    if (item.projectOpCommands) changes.push({ type: 'write-file', path: opCommandsPath(target) });
     const sections = sectionIds(item, target);
     if (sections.length) {
       changes.push({
@@ -213,21 +248,42 @@ export class FileInstaller implements Installer<FilesItem> {
     return changes;
   }
 
-  async install(item: FilesItem, target: Target, { log, backups }: InstallContext): Promise<void> {
+  async install(
+    item: FilesItem,
+    target: Target,
+    { log, backups, successfulPlugins }: InstallContext,
+  ): Promise<void> {
     const layout = LAYOUT[target.agent];
-    for (const { from, path, executable } of copies(item, target)) {
+    for (const dir of item.directories ?? []) {
+      const path = join(target.projectDir, dir);
+      if (await mkdir(path, { recursive: true })) logWrite(log, 'created', path);
+    }
+    for (const { from, path, executable } of copies(item, target, successfulPlugins)) {
       const content = await readFile(new URL(from, PAYLOAD_DIR));
       const result = await writeFileAtomic(path, content, executable ? 0o755 : undefined, backups);
-      log(`${result}: ${path}`);
+      logWrite(log, result, path);
     }
 
+    if (item.projectOpCommands) {
+      const path = opCommandsPath(target);
+      logWrite(
+        log,
+        await writeFileAtomic(
+          path,
+          `${JSON.stringify(item.projectOpCommands)}\n`,
+          undefined,
+          backups,
+        ),
+        path,
+      );
+    }
     const indexId = rulesIndexId(item, target);
     if (item.claudeMd?.length || indexId) {
       const sections = await Promise.all(
         (item.claudeMd ?? []).map(
           async (source): Promise<Section> => ({
             id: sectionId(source),
-            body: await sectionBody(source),
+            body: await sectionBody(source, target),
           }),
         ),
       );
@@ -236,16 +292,22 @@ export class FileInstaller implements Installer<FilesItem> {
         sections.push(await rulesIndex(item, indexDir, indexId));
       }
       const path = instructionsPath(target);
-      log(`${await updateClaudeMd(path, sections, backups)}: ${path}`);
+      logWrite(log, await updateClaudeMd(path, sections, backups), path);
     }
 
     const patch = settingsPatch(item, target);
     if (patch) {
       const path = join(target.dir, layout.hooks);
       const result = await updateSettingsFile(path, patch, backups);
-      log(`${result}: ${path}`);
+      logWrite(log, result, path);
       if (target.agent === 'codex' && result !== 'unchanged') {
-        log('Codex runs new or changed hooks only after you trust them in /hooks');
+        log(
+          t(
+            'Zatwierdź nowe i zmienione hooki w /hooks w Codexie.',
+            'Codex runs new or changed hooks only after you trust them in /hooks',
+          ),
+          'info',
+        );
       }
     }
   }

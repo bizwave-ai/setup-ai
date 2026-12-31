@@ -128,6 +128,11 @@ export function onePasswordSection(
     lines.push(
       `- Reach for ${commands} first: ${runs} \`op\` on a service-account token, so no`,
       `  sign-in prompt stops you. Output is JSON.${vaultNote}`,
+      `  For a single JSON field, capture the result before extracting its value. Stop if either step fails.`,
+      '  ```bash',
+      `  field=$(${serviceAccounts[0]?.name} item get ITEM_ID --fields label=notesPlain --reveal 2>/dev/null) &&`,
+      '    T=$(jq -er \'.value | strings | select(length > 0)\' <<< "$field")',
+      '  ```',
       `  Capture values the same way: \`T=$(${serviceAccounts[0]?.name} read 'op://…' 2>/dev/null)\``,
     );
   }
@@ -136,7 +141,9 @@ export function onePasswordSection(
     const choiceHint = choosing ? ` Choose one this way: ${choosing.replace(/\.?$/, '.')}` : '';
     lines.push(
       `- Accounts: ${list}.${choiceHint}`,
-      '  When an item is not in the first one you try, try the others.',
+      ...(accounts.length > 1
+        ? ['  When an item is not in the first one you try, try the others.']
+        : []),
       serviceAccounts.length > 0
         ? '- Only when no service-account command has the item, use plain `op` with\n  `--account <address>` on every call'
         : '- Pass `--account <address>` on every `op` call',

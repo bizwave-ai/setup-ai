@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -83,7 +83,7 @@ describe('FileInstaller', () => {
     ]);
   });
 
-  it('leaves rules a plugin covers to the other agents', () => {
+  it('only leaves test rules to the plugin after a confirmed installation', async () => {
     const testsRule = {
       ...item,
       files: ['rules/tests.md'],
@@ -100,8 +100,39 @@ describe('FileInstaller', () => {
       agentsDir: join(root, 'agents'),
     });
 
-    expect(claude).not.toContain(join(root, 'cfg/rules/tests.md'));
+    const fallback = join(root, 'cfg/rules/tests.md');
+    expect(claude).toContain(fallback);
     expect(codex).toContain(join(root, 'agents/rules/tests.md'));
+    const target = resolveTarget('global', root, { CLAUDE_CONFIG_DIR: join(root, 'cfg') });
+    await installer.install(testsRule, target, {
+      log,
+      successfulPlugins: new Set(['test-writing']),
+    });
+    expect(existsSync(fallback)).toBe(false);
+    await installer.install(testsRule, target, { log });
+    expect(existsSync(fallback)).toBe(true);
+  });
+
+  it('writes and selects a project output style while preserving other settings', async () => {
+    const style = ITEMS.find((item) => item.id === 'attention-kind' && item.kind === 'files');
+    if (style?.kind !== 'files') throw new Error('Missing output style');
+    const target = resolveTarget('project', root);
+    await mkdir(target.dir);
+    const settings = join(target.dir, 'settings.json');
+    await writeFile(settings, '{"model":"keep-me"}');
+    const backups = new Set<string>();
+    const ctx = { log, backups };
+    await installer.install(style, target, ctx);
+    expect(JSON.parse(await readFile(settings, 'utf8'))).toEqual({
+      model: 'keep-me',
+      outputStyle: 'Attention-kind',
+    });
+    expect(await readFile(join(target.dir, 'output-styles/attention-kind.md'), 'utf8')).toContain(
+      'name: Attention-kind',
+    );
+    const before = await readFile(settings, 'utf8');
+    await installer.install(style, target, ctx);
+    expect(await readFile(settings, 'utf8')).toBe(before);
   });
 
   it('adds a fragment given by absolute path as its own section', async () => {
@@ -158,7 +189,10 @@ describe('FileInstaller', () => {
       (entry): entry is FilesItem => entry.id === 'engineering-rules' && entry.kind === 'files',
     );
     if (!full) throw new Error('Missing engineering rules');
+    const tests = ITEMS.find((entry) => entry.id === 'tests');
+    if (tests?.kind !== 'files') throw new Error('Missing test rules');
     await installer.install(full, target, { log });
+    await installer.install(tests, target, { log });
     const path = join(target.dir, 'AGENTS.md');
     const original = await readFile(path, 'utf8');
     const testsPointer = `- \`${join(target.agentsDir, 'rules', 'tests.md')}\``;
@@ -175,7 +209,7 @@ describe('FileInstaller', () => {
       .join('\n');
     await writeFile(path, `User introduction\n\n${stale}\nUser conclusion\n`);
 
-    await installer.install({ ...full, files: ['rules/tests.md'], claudeMd: [] }, target, { log });
+    await installer.install(tests, target, { log });
 
     const result = await readFile(path, 'utf8');
     expect(result.startsWith('User introduction\n')).toBe(true);

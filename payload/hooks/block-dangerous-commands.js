@@ -19,8 +19,8 @@
  * }
  */
 
-const fs = require('fs');
-const path = require('path');
+const fs = process.getBuiltinModule('fs');
+const path = process.getBuiltinModule('path');
 
 const SAFETY_LEVEL = 'high';
 const RM = /(?:^\s*|[;&|(`\n{!]\s*|\b(?:then|do|else|sudo|xargs|command|exec|nohup|time|timeout|nice|env|doas|eval)\s+|\b(?:ba|z)?sh\s+-\w*c\s+["']\s*)(?:(?:-|\d|[A-Za-z_]\w*=)\S*\s+)*(?:\S*\/|\\)?["']?rm["']?/.source;
@@ -119,7 +119,7 @@ async function main() {
   }
 }
 
-if (require.main === module) {
+if (typeof require === 'undefined' || require.main === module) {
   main();
 } else {
   module.exports = { PATTERNS, LEVELS, SAFETY_LEVEL, checkCommand };
