@@ -13,6 +13,7 @@ import {
   fits,
   header,
   pressAction,
+  scrollHelp,
   scrolling,
   wrapped,
 } from './layout.ts';
@@ -232,7 +233,7 @@ export function details(content: Label, title: Label) {
       if (!fits(f)) return;
       const y = promptHeader(f, label(title));
       scroll.draw(f, label(content), { y, rows: f.rect.rows - y - 4 });
-      draw(f, 2, f.rect.rows - 3, t('↑↓ PgUp/PgDn przewiń', '↑↓ PgUp/PgDn scroll'), f.theme.muted);
+      scrollHelp(f);
       buttons = actions(f, [
         { label: t('Zamknij', 'Close'), focused: true, onPress: () => finish() },
       ]);
@@ -383,7 +384,7 @@ export function languageGrid(
     view(f) {
       if (!fits(f)) return;
       const w = f.rect.columns;
-      const col = Math.min(38, Math.floor(w * 0.56));
+      const col = languageColumn(w);
       const names = new Intl.DisplayNames([locale], { type: 'language' });
       header(f, stageTitle(), t('Języki', 'Languages'));
       LANGUAGE_USES.forEach(({ key, label: english }, i) => {
@@ -424,7 +425,7 @@ export function languageGrid(
       if (mouse?.action === 'press' && mouse.button === 'left') {
         if (mouse.y >= BODY_TOP && mouse.y < BODY_TOP + LANGUAGE_USES.length) {
           at = mouse.y - BODY_TOP;
-          const col = Math.min(38, Math.floor(f.rect.columns * 0.56));
+          const col = languageColumn(f.rect.columns);
           if (mouse.x >= col) move(mouse.x - col < 3 ? -1 : 1);
         } else return false;
       } else if (key.name === 'up' || key.name === 'down')
@@ -440,6 +441,8 @@ export function languageGrid(
     },
   };
 }
+
+const languageColumn = (columns: number) => Math.min(38, Math.floor(columns * 0.56));
 
 export function assignLanguages(languages: string[]) {
   return show<LanguageAnswers | null>((finish) => languageGrid(languages, finish));

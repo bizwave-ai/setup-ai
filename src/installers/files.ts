@@ -213,12 +213,9 @@ function sectionIds(item: FilesItem, target: Target): string[] {
 
 async function sectionBody(source: ClaudeMdSource, target: Target): Promise<string> {
   if (typeof source !== 'string') return source.text;
-  if (source === 'claude-md/evals.md') {
-    const agents = target.projectDocument?.agents ?? [target.agent];
-    return evalSection(agents);
-  }
+  const agents = target.projectDocument?.agents ?? [target.agent];
+  if (source === 'claude-md/evals.md') return evalSection(agents);
   if (source === 'claude-md/tool-hygiene.md') {
-    const agents = target.projectDocument?.agents ?? [target.agent];
     const fragments = [source, ...agents.map((agent) => `claude-md/tool-hygiene-${agent}.md`)];
     return (
       await Promise.all(

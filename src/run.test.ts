@@ -58,7 +58,6 @@ vi.mock('./ui/prompts.ts', () => ({
   outro: vi.fn(),
   note: vi.fn(),
   cancel: vi.fn(),
-  isCancel: vi.fn(() => false),
 
   select: vi.fn(async ({ initialValue }) => initialValue),
   confirm: vi.fn(),

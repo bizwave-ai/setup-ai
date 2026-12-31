@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from 'node:util';
+import { messageOf } from './errors.ts';
 import type { Log } from './installers/types.ts';
 import type { PlannedItem } from './selection.ts';
 import { filesDir, sharesInstructions } from './target.ts';
@@ -112,7 +113,7 @@ export async function execute(planned: readonly PlannedItem[], results: Results,
 
       results.set(entry, { status: available && !changed ? 'available' : 'installed', details });
     } catch (error) {
-      const reason = cleanDiagnostic(error instanceof Error ? error.message : String(error));
+      const reason = cleanDiagnostic(messageOf(error));
       results.set(entry, {
         status: attempt.signal.aborted ? 'interrupted' : 'failed',
         reason,

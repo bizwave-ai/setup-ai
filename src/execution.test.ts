@@ -12,6 +12,7 @@ import {
 import { report } from './report.ts';
 import { installationBlockers, requirements, sharedProfileBlockers } from './requirements.ts';
 import { type PlannedItem, resolveItems } from './selection.ts';
+import { firecrawlState } from './test-fixtures.ts';
 
 let home: string;
 beforeEach(async () => {
@@ -115,18 +116,7 @@ describe('per-target execution', () => {
     );
     const blocked = await sharedProfileBlockers(items, { HOME: home });
     expect([...blocked.values()].join('')).toContain('work');
-    await writeFile(
-      join(work, '.claude.json'),
-      JSON.stringify({
-        mcpServers: {
-          firecrawl: {
-            type: 'http',
-            url: 'https://mcp.firecrawl.dev/v2/mcp',
-            headers: { Authorization: 'Bearer stored-key' },
-          },
-        },
-      }),
-    );
+    await writeFile(join(work, '.claude.json'), firecrawlState('Bearer stored-key'));
     expect((await sharedProfileBlockers(items, { HOME: home })).size).toBe(0);
   });
 
@@ -160,18 +150,7 @@ describe('per-target execution', () => {
     expect((await requirements(items, { HOME: home })).join(' ')).toContain(
       'Registration and dependent rules are blocked',
     );
-    await writeFile(
-      join(home, '.claude.json'),
-      JSON.stringify({
-        mcpServers: {
-          firecrawl: {
-            type: 'http',
-            url: 'https://mcp.firecrawl.dev/v2/mcp',
-            headers: { Authorization: 'Bearer secret' },
-          },
-        },
-      }),
-    );
+    await writeFile(join(home, '.claude.json'), firecrawlState('Bearer secret'));
     const notes = (await requirements(items, { HOME: home })).join(' ');
     expect(notes).not.toContain('blocked');
     expect(notes).toContain('before launch');
@@ -241,18 +220,7 @@ it('rechecks successful Firecrawl registrations before retrying only WebFetch', 
       results.set(entry, { status: 'installed', details: [] });
   const retry = async () => installationBlockers(items, { HOME: home }, results);
   expect([...(await retry()).keys()].map((e) => e.item.id)).toEqual(['claude-no-web-fetch']);
-  await writeFile(
-    join(home, '.claude.json'),
-    JSON.stringify({
-      mcpServers: {
-        firecrawl: {
-          type: 'http',
-          url: 'https://mcp.firecrawl.dev/v2/mcp',
-          headers: { Authorization: 'Bearer stored-key' },
-        },
-      },
-    }),
-  );
+  await writeFile(join(home, '.claude.json'), firecrawlState('Bearer stored-key'));
   expect((await retry()).size).toBe(0);
 });
 
@@ -268,18 +236,7 @@ it('allows retrying a failed search rule for a deferred runtime key', async () =
     home,
     { HOME: home },
   );
-  await writeFile(
-    join(home, '.mcp.json'),
-    JSON.stringify({
-      mcpServers: {
-        firecrawl: {
-          type: 'http',
-          url: 'https://mcp.firecrawl.dev/v2/mcp',
-          headers: { Authorization: `Bearer \${FIRECRAWL_API_KEY}` },
-        },
-      },
-    }),
-  );
+  await writeFile(join(home, '.mcp.json'), firecrawlState(`Bearer \${FIRECRAWL_API_KEY}`));
   const results: Results = new Map();
   for (const entry of items)
     if (entry.item.id === 'firecrawl') results.set(entry, { status: 'installed', details: [] });

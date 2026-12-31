@@ -1,3 +1,5 @@
+import type { Scope } from '../catalog/types.ts';
+
 export function detectLocale(env: NodeJS.ProcessEnv) {
   const value =
     env.SETUP_AI_LANG ||
@@ -7,6 +9,9 @@ export function detectLocale(env: NodeJS.ProcessEnv) {
     Intl.DateTimeFormat().resolvedOptions().locale;
   return /^pl(?:$|[-_.@])/i.test(value) ? 'pl' : 'en';
 }
+
+export const scopeName = (scope: Scope) =>
+  scope === 'project' ? t('Projekt', 'Project') : t('Globalnie', 'Global');
 
 export let locale = detectLocale(process.env);
 

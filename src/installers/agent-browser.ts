@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { NonZeroExitError } from 'tinyexec';
 import type { InstallerItem } from '../catalog/types.ts';
+import { messageOf } from '../errors.ts';
 import { capture, type ExecOptions, exec } from '../exec.ts';
 import { homeOf, type Target } from '../target.ts';
 import { ExternalInstaller } from './external.ts';
@@ -80,7 +81,7 @@ export class AgentBrowserInstaller extends ExternalInstaller {
       await (interactive ? withTerminal(repair) : repair());
     } catch (error) {
       signal?.throwIfAborted();
-      const detail = lastLine || (error instanceof Error ? error.message : String(error));
+      const detail = lastLine || messageOf(error);
       throw new Error(
         `Could not install Chromium system libraries: ${detail}. Run \`${REPAIR_COMMAND}\` interactively as your normal user, then rerun setup-ai.`,
         { cause: error },

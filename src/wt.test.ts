@@ -20,7 +20,6 @@ vi.mock('./ui/prompts.ts', () => ({
   outro: vi.fn(),
   note: vi.fn(),
   cancel: vi.fn(),
-  isCancel: vi.fn(() => false),
   log: { info: vi.fn(), step: vi.fn(), message: vi.fn(), error: vi.fn() },
 }));
 

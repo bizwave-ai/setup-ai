@@ -12,6 +12,7 @@ import {
 } from './answers.ts';
 import type { Agent, ClaudeMdSource, FilesItem, Item, Scope } from './catalog/types.ts';
 import { savedSection, sectionId } from './claude-md.ts';
+import { messageOf } from './errors.ts';
 import {
   defaultEvalRules,
   type EvalDrafts,
@@ -40,7 +41,6 @@ import { t } from './ui/locale.ts';
 import * as p from './ui/prompts.ts';
 
 const MODELS_ITEM = 'claude-models';
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const interviewUi: InterviewUi = {
   ask: async (question, hint) => {

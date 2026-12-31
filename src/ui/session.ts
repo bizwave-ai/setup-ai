@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from 'node:util';
-import { type AppOptions, type Frame, type Key, runApp, text, truncate } from 'tui';
+import { type AppOptions, type Frame, type Key, runApp, text } from 'tui';
 import {
   type ActionHitbox,
   actions,
@@ -8,6 +8,7 @@ import {
   header,
   largeEnough,
   pressAction,
+  scrollHelp,
   scrolling,
 } from './layout.ts';
 import { switchLocale, t } from './locale.ts';
@@ -153,13 +154,7 @@ class TerminalSession {
     const log = this.transcript.map(formatMessage).join('\n');
     const scroll = this.detail ? this.detailScroll : this.activityScroll;
     scroll.draw(f, log, { y: BODY_TOP, rows: f.rect.rows - BODY_TOP - 4 });
-    text(
-      f,
-      2,
-      f.rect.rows - 3,
-      truncate(t('↑↓ PgUp/PgDn przewiń', '↑↓ PgUp/PgDn scroll'), f.rect.columns - 4),
-      f.theme.muted,
-    );
+    scrollHelp(f);
     if (this.detail) {
       this.detailActions = actions(f, [
         {

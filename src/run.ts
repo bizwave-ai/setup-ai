@@ -30,6 +30,7 @@ import {
   recommendModel,
   setModelCommand,
 } from './embedding.ts';
+import { messageOf } from './errors.ts';
 import {
   cleanDiagnostic,
   credentialExclusions,
@@ -154,8 +155,6 @@ const DEFAULT_CATEGORIES: readonly CategoryId[] = CATEGORIES.filter((c) => !c.op
 const RECOMMENDED_GLOBAL: readonly CategoryId[] = CATEGORIES.filter(
   (c) => c.recommendedScope === 'global',
 ).map((c) => c.id);
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function shortener(projectDir: string): (path: string) => string {
   const home = homedir();
@@ -570,8 +569,7 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
     if (!planned.length) {
       const title = t('Pominięto wszystko', 'All items skipped');
       const reasons = [...skips, ...notices].join('\n');
-      if (options.interactive) await p.details(reasons, title);
-      else p.note(reasons, title);
+      await presentText(options.interactive, reasons, title);
       p.outro(t('Nic nie zainstalowano.', 'Nothing was installed.'));
       return [];
     }
@@ -596,9 +594,7 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
       );
     }
     if (notices.length) {
-      const title = t('Wymagania', 'Requirements');
-      if (options.interactive) await p.details(notices.join('\n'), title);
-      else p.note(notices.join('\n'), title);
+      await presentText(options.interactive, notices.join('\n'), t('Wymagania', 'Requirements'));
     }
     if (options.interactive) p.stage(() => t('Konfiguracja', 'Configuration'), 5);
     notices.push(
@@ -655,8 +651,7 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
         importPath,
       );
     if (options.dryRun) {
-      if (options.interactive) await p.details(summary(), 'Plan');
-      else p.note(summary(), 'Plan');
+      await presentText(options.interactive, summary(), 'Plan');
       p.outro(t('Symulacja zakończona. Nic nie zapisano.', 'Dry run: nothing was written.'));
       return planned;
     }
@@ -701,6 +696,11 @@ async function configure(options: RunOptions): Promise<PlannedItem[]> {
     );
     return planned;
   }
+}
+
+async function presentText(interactive: boolean, content: string, title: string) {
+  if (interactive) await p.details(content, title);
+  else p.note(content, title);
 }
 
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;

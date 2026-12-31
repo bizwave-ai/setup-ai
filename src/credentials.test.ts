@@ -8,6 +8,7 @@ import { installItem } from './installers/index.ts';
 import { readOpp } from './opp.ts';
 import { mcpFindings, requirements } from './requirements.ts';
 import { resolveItems } from './selection.ts';
+import { firecrawlState } from './test-fixtures.ts';
 import * as p from './ui/prompts.ts';
 
 vi.mock('./exec.ts', () => ({ capture: vi.fn(), exec: vi.fn() }));
@@ -53,18 +54,7 @@ afterEach(async () => {
 it('distinguishes runtime targets, optional keys and compatible profiles without reading opp', async () => {
   const work = join(home, '.ccs/instances/work');
   await mkdir(work, { recursive: true });
-  await writeFile(
-    join(work, '.claude.json'),
-    JSON.stringify({
-      mcpServers: {
-        firecrawl: {
-          type: 'http',
-          url: 'https://mcp.firecrawl.dev/v2/mcp',
-          headers: { Authorization: `Bearer ${sentinel}` },
-        },
-      },
-    }),
-  );
+  await writeFile(join(work, '.claude.json'), firecrawlState(`Bearer ${sentinel}`));
   const planned = plan(['firecrawl', 'context7']);
   const findings = await mcpFindings(planned);
   expect(findings.filter((f) => f.blocking)).toMatchObject([

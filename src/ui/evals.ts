@@ -14,7 +14,7 @@ import {
 } from '../evals.ts';
 import { AGENT_LABELS } from '../selection.ts';
 import { fits } from './layout.ts';
-import { t } from './locale.ts';
+import { scopeName, t } from './locale.ts';
 import * as p from './prompts.ts';
 import { header, show } from './screen.ts';
 import { stageTitle } from './session.ts';
@@ -95,11 +95,7 @@ export function evalGrid(
       const { available, left, columns } = evalGridLayout(w);
       let x = 2 + left;
       if (!fits(f)) return;
-      header(
-        f,
-        stageTitle(),
-        `Evals · ${scope === 'project' ? t('Projekt', 'Project') : t('Globalnie', 'Global')}`,
-      );
+      header(f, stageTitle(), `Evals · ${scopeName(scope)}`);
       for (const [i, field] of EVAL_FIELDS.entries()) {
         const width = columns[i] ?? 1;
         draw(

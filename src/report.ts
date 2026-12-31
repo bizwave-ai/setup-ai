@@ -1,6 +1,6 @@
 import { isComplete, type Results } from './execution.ts';
 import type { PlannedItem } from './selection.ts';
-import { t } from './ui/locale.ts';
+import { scopeName, t } from './ui/locale.ts';
 
 export interface ReportNotes {
   skips: readonly string[];
@@ -63,11 +63,7 @@ export function report(
         return n ? `${label} · ${n}` : '';
       })
       .filter(Boolean);
-    lines.push(
-      (scope === 'project' ? t('Projekt', 'Project') : t('Globalnie', 'Global')) +
-        ` (${entries.length})   ` +
-        counts.join('   '),
-    );
+    lines.push(scopeName(scope) + ` (${entries.length})   ` + counts.join('   '));
     if (expanded)
       for (const [entry, result] of entries) {
         lines.push(

@@ -28,6 +28,11 @@ export function wrapped(value: string, columns: number) {
   return value.split(/\r?\n/).flatMap((line) => (line ? wrap(line, Math.max(1, columns)) : ['']));
 }
 
+export function scrollHelp(f: Frame) {
+  const help = t('↑↓ PgUp/PgDn przewiń', '↑↓ PgUp/PgDn scroll');
+  text(f, 2, f.rect.rows - 3, truncate(help, f.rect.columns - 4), f.theme.muted);
+}
+
 export function scrollKey(key: Key) {
   const mouse = key.mouse?.action;
   if (mouse === 'scroll-up') return 'pageup';

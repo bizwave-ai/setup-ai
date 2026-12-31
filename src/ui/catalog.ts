@@ -8,7 +8,7 @@ import {
 } from '../dependencies.ts';
 import { AGENT_LABELS, PERSONAL_SECTION, placementChoices, type Selection } from '../selection.ts';
 import { preview } from './copy.ts';
-import { t } from './locale.ts';
+import { scopeName, t } from './locale.ts';
 
 export interface Context {
   selection: Selection;
@@ -202,10 +202,9 @@ export function describe(entry: Entry) {
   const destinations = (['project', 'global'] as const).flatMap((s) => {
     const row = targets[s];
     if (!row) return [];
-    const label = s === 'project' ? t('Projekt', 'Project') : t('Globalnie', 'Global');
     return [
       (preferred === s ? '› ' : '  ') +
-        label +
+        scopeName(s) +
         ' · ' +
         row.consumers.map((a) => AGENT_LABELS[a]).join(', '),
     ];
@@ -219,7 +218,7 @@ export function describe(entry: Entry) {
     title,
     detail,
     extra: destinations,
-    badge: scope === 'project' ? t('Projekt', 'Project') : scope ? t('Globalnie', 'Global') : '—',
+    badge: scope ? scopeName(scope) : '—',
   };
 }
 

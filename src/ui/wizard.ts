@@ -1,4 +1,4 @@
-import { type AppOptions, text, truncate } from 'tui';
+import type { AppOptions } from 'tui';
 import { ALL_AGENTS } from '../catalog/catalog.ts';
 import type { Scope } from '../catalog/types.ts';
 import { AGENT_LABELS, type Selection, selectedAgents } from '../selection.ts';
@@ -11,9 +11,10 @@ import {
   header,
   largeEnough,
   pressAction,
+  scrollHelp,
   scrolling,
 } from './layout.ts';
-import { switchLocale, t } from './locale.ts';
+import { scopeName, switchLocale, t } from './locale.ts';
 import { draw, geometry, type Line, show } from './screen.ts';
 import { cancelSession } from './session.ts';
 
@@ -83,7 +84,7 @@ export function wizard(
   let buttons: ActionHitbox[] = [];
   let details = scrolling();
   const allEntries = () => model?.groups.flatMap((g) => g.entries) ?? [];
-  const severalClaudeProfiles = () => configs.filter((c) => c.agent === 'claude').length > 1;
+  const claudeProfiles = () => configs.filter((c) => c.agent === 'claude');
   function base(): Selection {
     return {
       ...selection,
@@ -152,7 +153,7 @@ export function wizard(
     }
     at = 0;
     if (stage === 'agents') return finish(null);
-    if (stage === 'catalog' && mixed && severalClaudeProfiles()) stage = 'instances';
+    if (stage === 'catalog' && mixed && claudeProfiles().length > 1) stage = 'instances';
     else if (stage === 'catalog' || stage === 'instances') {
       stage = 'scope';
       at = chosenScopeIndex;
@@ -205,14 +206,12 @@ export function wizard(
         },
       ];
     if (stage === 'instances')
-      return configs
-        .filter((c) => c.agent === 'claude')
-        .map((c) => ({
-          mark: mark(instances.has(c.name)),
-          title: c.name,
-          detail: c.dir,
-          badge: '',
-        }));
+      return claudeProfiles().map((c) => ({
+        mark: mark(instances.has(c.name)),
+        title: c.name,
+        detail: c.dir,
+        badge: '',
+      }));
     return groups()?.map(folder) ?? current()?.entries.map(leaf) ?? [];
   }
   function leaf(entry: Entry): Line {
@@ -240,7 +239,7 @@ export function wizard(
     if (stage === 'scope') {
       mixed = chosenScopeIndex === 1;
       updateInstances();
-      if (mixed && severalClaudeProfiles()) {
+      if (mixed && claudeProfiles().length > 1) {
         stage = 'instances';
         at = 0;
       } else open();
@@ -269,7 +268,7 @@ export function wizard(
       if (agent && !agents.delete(agent)) agents.add(agent);
     } else if (stage === 'instances') {
       if (direction) return;
-      const config = configs.filter((c) => c.agent === 'claude')[at];
+      const config = claudeProfiles()[at];
       if (config && !instances.delete(config.name)) instances.add(config.name);
     } else if (stage === 'scope') {
       if (!direction && at < 2) chosenScopeIndex = at;
@@ -339,7 +338,7 @@ export function wizard(
       const rows = lines();
       const count = catalogPage ? model?.result() : undefined;
       const totals = count
-        ? `${t('Projekt', 'Project')} ${count.projectItems.length}${mixed ? ` · ${t('Globalnie', 'Global')} ${count.globalItems.length}` : ''}`
+        ? `${scopeName('project')} ${count.projectItems.length}${mixed ? ` · ${scopeName('global')} ${count.globalItems.length}` : ''}`
         : '';
       const progress = stage === 'agents' ? '1/8' : catalogPage ? '3/8' : '2/8';
       const heading = [title, ...path.map((p) => t(...p.group.titles))].join('  /  ');
@@ -352,13 +351,7 @@ export function wizard(
           [selected.detail, ...(selected.extra ?? []), ...(notice ? [notice] : [])].join('\n\n'),
           { y: BODY_TOP, rows: f.rect.rows - BODY_TOP - 4 },
         );
-        text(
-          f,
-          2,
-          f.rect.rows - 3,
-          truncate(t('↑↓ PgUp/PgDn przewiń', '↑↓ PgUp/PgDn scroll'), f.rect.columns - 4),
-          f.theme.muted,
-        );
+        scrollHelp(f);
         buttons = actions(f, [
           {
             label: t('Wstecz', 'Back'),
