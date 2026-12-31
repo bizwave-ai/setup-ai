@@ -226,7 +226,7 @@ export async function withPersonalSection(
         initialValue: choice.draft,
       });
       if (body === null) continue;
-      section = body?.trim() || null;
+      section = body.trim() || null;
     }
     draft.personal = section && (section.startsWith('## ') ? section : `## About me\n\n${section}`);
   }

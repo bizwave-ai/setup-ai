@@ -203,7 +203,7 @@ export function collegiumActions(entries: readonly PlannedItem[]) {
       .map(([key, value]) => (value === 'later' ? key : `${key}=${value}`))
       .join(', ');
     return [
-      `Collegium · ${profileName(target)} — ${t('w Claude Code uruchom', 'in Claude Code run')} /plugin configure ${id}${choices ? ` · ${choices}` : ''}`,
+      `Collegium · ${profileName(target)} — ${t('w Claude Code uruchom', 'in Claude Code run')} /plugin configure ${id} · ${choices}`,
     ];
   });
 }

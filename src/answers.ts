@@ -108,7 +108,7 @@ export async function askLanguages(): Promise<LanguageAnswers | undefined> {
         ),
       placeholder: () => t('polski, English', 'Polish, English'),
       validate: (value) => {
-        const { codes, unknown } = parseLanguages(value ?? '');
+        const { codes, unknown } = parseLanguages(value);
         if (unknown.length > 0) {
           return t(
             `Nieznany język lub kod ISO — ${unknown.join(', ')}. Spróbuj „polski” lub „pl”.`,
@@ -244,7 +244,7 @@ async function askAccounts(): Promise<Pick<OnePasswordAnswers, 'accounts' | 'cho
         ),
       placeholder: 'my.1password.com, acme.1password.com',
       validate: (value) =>
-        addresses(value ?? '').length < 2
+        addresses(value).length < 2
           ? t('Podaj przynajmniej dwa adresy.', 'List at least two addresses.')
           : undefined,
     }),

@@ -96,8 +96,7 @@ function configuration(item: PluginItem, target: Target): Command[] {
 /** omp fails on a repeated add or install, so both are looked up first. */
 async function installOmp(item: PluginItem, target: Target, ctx: InstallContext): Promise<void> {
   const options = { cwd: target.projectDir, env: target.env, signal: ctx.signal };
-  const run = (command: Command) =>
-    exec(command, { ...options, signal: ctx.signal, onLine: ctx.log });
+  const run = (command: Command) => exec(command, { ...options, onLine: ctx.log });
 
   // `marketplace list` has no JSON output: rows are `  <name>  <source>`.
   const listed = await capture({ cmd: 'omp', args: ['plugin', 'marketplace', 'list'] }, options);
