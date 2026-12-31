@@ -200,6 +200,26 @@ describe.skipIf(process.platform === 'win32')('Agent Browser runtime', () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining('may require sudo'));
   });
 
+  it('frees the terminal for the library repair only in an interactive run', async () => {
+    vi.stubEnv('FIXTURE_PROBE', 'repair');
+    const whileFree: string[][] = [];
+    const withTerminal = async <T>(run: () => Promise<T>) => {
+      const before = (await commands()).length;
+      const result = await run();
+      whileFree.push((await commands()).slice(before));
+      return result;
+    };
+
+    await installItem(
+      runtime,
+      target(),
+      { log: vi.fn(), interactive: true, withTerminal },
+      'linux',
+    );
+
+    expect(whileFree).toEqual([[repair]]);
+  });
+
   it.each([
     ['sandbox', 'No usable sandbox. Doctor suggests: Check the Chromium AppArmor profile'],
     ['malformed', 'did not return valid JSON'],

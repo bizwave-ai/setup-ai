@@ -28,7 +28,8 @@ const MAX_LOG_ENTRIES = 1000;
 
 class TerminalSession {
   readonly controller = new AbortController();
-  readonly app: ReturnType<typeof runApp>;
+  app: ReturnType<typeof runApp>;
+  private suspended = false;
   private scene?: Scene;
   private activity?: string;
   installation?: InstallProgress;
@@ -43,7 +44,11 @@ class TerminalSession {
   private completion?: Promise<unknown>;
 
   constructor() {
-    this.app = runApp({
+    this.app = this.start();
+  }
+
+  private start() {
+    const app = runApp({
       ...terminalStreams,
       mouse: true,
       view: (f) => this.render(f),
@@ -53,7 +58,20 @@ class TerminalSession {
         await this.completion?.catch(() => undefined);
       },
     });
-    this.app.done();
+    app.done();
+    return app;
+  }
+
+  async withPlainTerminal<T>(fn: () => Promise<T>): Promise<T> {
+    this.app.stop();
+    await this.app.done();
+    this.suspended = true;
+    try {
+      return await fn();
+    } finally {
+      this.suspended = false;
+      this.app = this.start();
+    }
   }
 
   abort() {
@@ -103,6 +121,7 @@ class TerminalSession {
     this.transcript.push(message);
     if (this.transcript.length > MAX_LOG_ENTRIES) this.transcript.shift();
     if (note) this.pendingNotes.push(message);
+    if (this.suspended) console.log(formatMessage(message));
     this.app.redraw();
   }
 
@@ -213,6 +232,11 @@ export async function withSession<T>(run: (signal: AbortSignal) => Promise<T>): 
     if (current.finalMessage) console.log(current.finalMessage);
   }
   process.exit(130);
+}
+
+/** Hands the terminal to a command that prompts on it, such as sudo, then draws the screen again. */
+export async function withPlainTerminal<T>(run: () => Promise<T>): Promise<T> {
+  return session ? session.withPlainTerminal(run) : run();
 }
 
 export function record(content: string, title?: string, note = false) {

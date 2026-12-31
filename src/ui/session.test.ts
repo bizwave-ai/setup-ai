@@ -6,6 +6,7 @@ it('restores terminal stream listeners after transitions, Escape and exceptions'
     import assert from 'node:assert/strict';
     import { show } from './src/ui/screen.ts';
     import * as prompt from './src/ui/prompts.ts';
+    import { record, withPlainTerminal } from './src/ui/session.ts';
 
     // Give the subprocess pipes terminal dimensions without leaving a mode on the Vitest runner.
     Object.defineProperties(process.stdout, {
@@ -40,6 +41,18 @@ it('restores terminal stream listeners after transitions, Escape and exceptions'
         assert.equal(await single[1](), null);
         assert.deepEqual(counts(), current);
       }
+      await assert.rejects(
+        withPlainTerminal(async () => {
+          assert.deepEqual(counts(), initial);
+          assert.equal(raw, false);
+          record('sudo output');
+          throw new Error('sudo failed');
+        }),
+        /sudo failed/,
+      );
+      assert.deepEqual(counts(), current);
+      assert.equal(raw, true);
+      assert.equal(await single[0](), 'ok');
     });
     assert.deepEqual(counts(), initial);
     assert.equal(raw, false);
@@ -62,5 +75,6 @@ it('restores terminal stream listeners after transitions, Escape and exceptions'
   );
   expect(result.stderr).toBe('');
   expect(result.status).toBe(0);
+  expect(result.stdout).toContain('sudo output\n');
   expect(result.stdout).toContain('terminal restored');
 });

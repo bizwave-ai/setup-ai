@@ -439,6 +439,25 @@ describe('run with saved answers', () => {
       ]);
   });
 
+  it('uses the shared eval file for an agent that has none of its own yet', async () => {
+    await writeFile(join(dir, 'evals.md'), '## Running evals\n\nshared account');
+
+    const planned = await run({
+      interactive: false,
+      dryRun: true,
+      agents: ['codex'],
+      globalItems: ['evals'],
+      projectItems: [],
+      answersDir: dir,
+      projectDir: '/proj',
+      env: { HOME: dir },
+    });
+
+    expect(sectionsOf(planned, 'engineering-rules')).toEqual([
+      { id: 'evals', text: '## Running evals\n\nshared account' },
+    ]);
+  });
+
   it('writes the saved evals rules and languages in place of their catalog rules', async () => {
     await writeFile(join(dir, 'evals.md'), '## Running evals\n\n- Run evals on acme\n');
     const uses = { conversation: 'pl', commits: 'en', pullRequests: 'en', code: 'en' };

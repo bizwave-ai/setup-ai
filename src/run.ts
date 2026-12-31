@@ -62,7 +62,7 @@ import { isHomeDir, PAYLOAD_DIR, type Target } from './target.ts';
 import { copy } from './ui/copy.ts';
 import { t } from './ui/locale.ts';
 import * as p from './ui/prompts.ts';
-import { installProgress } from './ui/session.ts';
+import { installProgress, withPlainTerminal } from './ui/session.ts';
 import { pick } from './ui/wizard.ts';
 
 export interface ModelFlags {
@@ -768,7 +768,8 @@ async function installPlan(
             target,
             {
               log,
-              interactive: false,
+              interactive: options.interactive,
+              withTerminal: withPlainTerminal,
               signal,
               backups,
               successfulPlugins,

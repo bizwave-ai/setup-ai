@@ -283,6 +283,8 @@ async function withGlobalEvals(
   const agents = [...new Set(relevant.map(({ target }) => target.agent))];
   const pathFor = (agent: Agent) =>
     agent === 'claude' ? path : join(dirname(path), `evals-${agent}.md`);
+  // Answers saved before each agent had its own file sit in the shared one.
+  const savedPathFor = (agent: Agent) => (existsSync(pathFor(agent)) ? pathFor(agent) : path);
   const configurable = agents.filter((agent) =>
     globalAnswerWanted(options, 'evals', pathFor(agent)),
   );
@@ -293,8 +295,8 @@ async function withGlobalEvals(
       initial[agent] =
         agent in cached
           ? cached[agent]
-          : existsSync(pathFor(agent))
-            ? evalBody(await readFile(pathFor(agent), 'utf8'))
+          : existsSync(savedPathFor(agent))
+            ? evalBody(await readFile(savedPathFor(agent), 'utf8'))
             : '';
     }
     const result = await askEvals(configurable, 'global', {
@@ -307,15 +309,14 @@ async function withGlobalEvals(
   }
 
   for (const agent of agents) {
-    const answerPath = pathFor(agent);
     let text: string | undefined;
     if (configurable.includes(agent)) {
       if (cached[agent] !== null) {
         text = evalHeading(cached[agent] || (await defaultEvalRules(agent)));
-        draft.writes.set(answerPath, `${text}\n`);
+        draft.writes.set(pathFor(agent), `${text}\n`);
       }
-    } else if (existsSync(answerPath)) {
-      text = (await readFile(answerPath, 'utf8')).trim();
+    } else if (existsSync(savedPathFor(agent))) {
+      text = (await readFile(savedPathFor(agent), 'utf8')).trim();
     } else {
       continue;
     }

@@ -20,8 +20,10 @@
  * }
  */
 
-const fs = process.getBuiltinModule('fs');
-const path = process.getBuiltinModule('path');
+// `require` covers Node versions without getBuiltinModule; the fallback covers ES module projects.
+const load = typeof require === 'function' ? require : process.getBuiltinModule;
+const fs = load('fs');
+const path = load('path');
 
 const SAFETY_LEVEL = 'high';
 

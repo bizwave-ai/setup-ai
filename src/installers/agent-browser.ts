@@ -48,7 +48,7 @@ export class AgentBrowserInstaller extends ExternalInstaller {
     await super.install(item, target, ctx);
     if (this.platform !== 'linux') return;
 
-    const { interactive, log, signal } = ctx;
+    const { interactive, log, signal, withTerminal = (run) => run() } = ctx;
     const options = { ...this.commandOptions(), signal };
     // tinyexec merges these overrides into the inherited environment.
     const env = Object.fromEntries(
@@ -62,10 +62,10 @@ export class AgentBrowserInstaller extends ExternalInstaller {
     if (!failure.missingLibrary) throw new Error(failure.message);
 
     signal?.throwIfAborted();
-    log(`Running ${REPAIR_COMMAND}; installing Linux system libraries may require sudo.`);
     let lastLine = '';
-    try {
-      await exec(REPAIR, {
+    const repair = () => {
+      log(`Running ${REPAIR_COMMAND}; installing Linux system libraries may require sudo.`);
+      return exec(REPAIR, {
         ...options,
         // Sudo can open /dev/tty even with stdin closed unless the child has no controlling terminal.
         detached: !interactive,
@@ -75,6 +75,9 @@ export class AgentBrowserInstaller extends ExternalInstaller {
           log(line);
         },
       });
+    };
+    try {
+      await (interactive ? withTerminal(repair) : repair());
     } catch (error) {
       signal?.throwIfAborted();
       const detail = lastLine || (error instanceof Error ? error.message : String(error));

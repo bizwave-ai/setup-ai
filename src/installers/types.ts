@@ -23,6 +23,8 @@ export interface InstallContext {
   oppReferences?: ReadonlyMap<string, string>;
   log: Log;
   interactive?: boolean;
+  /** Frees the terminal while a command that may prompt on it runs. */
+  withTerminal?: <T>(run: () => Promise<T>) => Promise<T>;
   /** Successful plugin ids at this target and scope. Used to keep fallback rules after failures. */
   successfulPlugins?: ReadonlySet<string>;
   signal?: AbortSignal;
