@@ -1,5 +1,5 @@
 #!/bin/bash
-# Offline fixture for scripts/test-omp.sh. Never record arguments, stdin or credentials.
+# Offline stand-in for the agent CLIs. Never record arguments, stdin or credentials.
 set -eu
 name=${0##*/}
 # Fail closed if a CLI received the fake value anywhere except its stdin.

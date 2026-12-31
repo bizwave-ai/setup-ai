@@ -119,11 +119,11 @@ export function claudeInterviewer(
       JSON.stringify(TURN_SCHEMA),
       ...(sessionId ? ['--resume', sessionId] : []),
     ];
-    // A neutral cwd keeps the project's CLAUDE.md out of the interview; answers go on stdin.
     let stdout: string;
     const signal = withTimeout(options.timeout ?? TURN_TIMEOUT, options.signal);
     signal.throwIfAborted();
     try {
+      // A neutral cwd keeps the project's CLAUDE.md out of the interview; answers go on stdin.
       stdout = await capture(
         { cmd: 'claude', args },
         { cwd: tmpdir(), env: childEnv, stdin: message, signal },

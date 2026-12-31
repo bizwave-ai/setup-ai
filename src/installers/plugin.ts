@@ -198,7 +198,7 @@ export class PluginInstaller implements Installer<PluginItem> {
       await run(installPlugin(item, target));
       return;
     }
-    // A project declares its marketplace in its own settings, so a user-level one is not enough.
+    // A non-strict project must declare the marketplace itself; a strict one already did so above.
     const marketplaceReady =
       target.scope === 'global' || target.strictProject
         ? (await listJson<KnownMarketplace>(['marketplace', 'list'], target, signal)).some(

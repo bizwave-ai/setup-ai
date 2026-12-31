@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Protect Secrets - PreToolUse Hook for Read|Edit|Write|Bash|Grep
+ * Protect Secrets - PreToolUse Hook for Read|Edit|Write|Bash|Grep and Codex's apply_patch
  * Prevents reading, modifying, or exfiltrating sensitive files.
  * Logs to: ~/.claude/hooks-logs/
  *
@@ -31,7 +31,7 @@ const ALLOWLIST = [
   /\.env\.schema$/i, /\.env\.defaults$/i, /env\.example$/i, /example\.env$/i,
 ];
 
-// Sensitive file patterns for Read, Edit, Write tools
+// Sensitive file patterns for every tool that names a path
 const SENSITIVE_FILES = [
   // CRITICAL
   { level: 'critical', id: 'env-file',           regex: /(?:^|\/)\.env(?:\.[^/]*)?$/,                    reason: '.env file contains secrets' },

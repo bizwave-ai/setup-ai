@@ -33,7 +33,7 @@ mkdir -p "$root"/{home,project,tmp}
 printf '%s\n' 'session.log can contain private answers. Use synthetic data only.'
 tool_path="$root/home/.local/bin:$PATH"
 if (( fixtures )); then
-  # Preserve older demo commands while presenting the same UUID prompt.
+  # The credential prompt prefills only item UUIDs, so map the demo references to them.
   case "$reference" in
     op://fixture/firecrawl/retry) reference=abcdefghijklmnopqrstuvwxyz ;;
     op://fixture/firecrawl/success) reference=zyxwvutsrqponmlkjihgfedcba ;;

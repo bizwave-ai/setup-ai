@@ -133,7 +133,7 @@ export interface McpServer {
   headers?: Readonly<Record<string, McpHeader>>;
 }
 
-/** A user-scope HTTP MCP server. */
+/** An HTTP MCP server. */
 export interface McpItem extends ItemBase {
   kind: 'mcp';
   server: McpServer;

@@ -76,7 +76,7 @@ function wantedHeaders(item: McpItem) {
   );
 }
 
-/** Codex and oh-my-pi read the key from the environment at start-up, so the file holds no secret. */
+/** These agents read the key from the environment at start-up, so the file holds no secret. */
 function remindOfVars(item: McpItem, agent: string, log: Log): void {
   const unset = wantedHeaders(item)
     .map(([, spec]) => spec.env)

@@ -213,8 +213,8 @@ const supports = (item: Item, platform: NodeJS.Platform) =>
 function availableProjectAgents(item: Item): readonly Agent[] {
   if (item.kind === 'files')
     return item.claudeMd?.length || item.hooks?.length ? agentsOf(item) : ['claude'];
-  // Codex plugin add only supports user installations.
   if (item.kind === 'skill' || item.kind === 'mcp') return agentsOf(item);
+  // Codex plugin add only supports user installations.
   return item.kind === 'plugin' ? agentsOf(item).filter((agent) => agent !== 'codex') : [];
 }
 
@@ -381,7 +381,7 @@ export function placementChoices(
           (!explicit.has(id) || selected.get(id) === scope)
         );
       },
-      // A named AI SDLC choice brings its plugins unless they were explicitly sent elsewhere.
+      // These named choices bring their prerequisites unless those were explicitly sent elsewhere.
       requested: new Set([...explicit].filter((id) => id === 'ai-sdlc' || id === 'agent-browser')),
       readiness,
     });
