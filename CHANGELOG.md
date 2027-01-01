@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/bizwave-ai/setup-ai/compare/v0.3.0...v0.4.0) (2027-01-01)
+
+
+### Features
+
+* rebuild setup-ai as a bilingual TUI with scoped installs and recovery ([#28](https://github.com/bizwave-ai/setup-ai/issues/28)) ([e1bf453](https://github.com/bizwave-ai/setup-ai/commit/e1bf4532e46f4239bf7b81cc2492f1e573843c77))
+
 ## [0.3.0](https://github.com/bizwave-ai/setup-ai/compare/v0.2.0...v0.3.0) (2026-12-25)
 
 
