@@ -135,9 +135,38 @@ function opCommandPattern() {
 }
 
 function projectCommandNames() {
-  if (!process.argv[1]) return [];
+  return projectCommandFiles().flatMap(readCommandNames);
+}
+
+function projectCommandFiles() {
+  const files = new Set();
   // Project hooks live at <root>/.<agent>/hooks, independently of the tool's cwd.
-  const file = path.resolve(path.dirname(process.argv[1]), '../../.agents/1password-commands.json');
+  if (process.argv[1]) files.add(projectCommandFile(path.resolve(path.dirname(process.argv[1]), '../..')));
+  // Global hooks find the project from where the agent runs.
+  for (const start of [workingDir(), process.env.CLAUDE_PROJECT_DIR]) {
+    if (!start) continue;
+    let dir = path.resolve(start);
+    while (path.dirname(dir) !== dir) {
+      files.add(projectCommandFile(dir));
+      dir = path.dirname(dir);
+    }
+  }
+  return [...files];
+}
+
+function workingDir() {
+  try {
+    return process.cwd();
+  } catch {
+    return undefined; // The directory was deleted; a crash here would let the command run.
+  }
+}
+
+function projectCommandFile(root) {
+  return path.join(root, '.agents', '1password-commands.json');
+}
+
+function readCommandNames(file) {
   try {
     const commands = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!Array.isArray(commands)) return [];

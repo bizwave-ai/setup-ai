@@ -150,9 +150,9 @@ Use `--interview` to rewrite an existing section in an interactive install.
 When you select Language, 1Password or Running evals for a project, the wizard
 asks for team preferences. These answers go directly into shared instructions
 after confirmation. Project setup can describe existing 1Password commands.
-Security hooks installed in the project read shared wrapper names from
-`.agents/1password-commands.json`. A later run adds names to that file and keeps the earlier
-ones; delete a name there to stop guarding it. Global hooks do not read the project's file.
+Security hooks read shared wrapper names from `.agents/1password-commands.json`. Global hooks
+look for it in the directory the agent runs in and its parents. A later run adds names to that
+file and keeps the earlier ones; delete a name there to stop guarding it.
 Project setup never requests token values or changes shell startup files.
 Each selected agent has separate eval rules. Leave its answer blank to use its defaults.
 
