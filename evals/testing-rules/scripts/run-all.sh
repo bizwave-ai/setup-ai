@@ -10,9 +10,9 @@ EVAL_DIR=$(dirname "$SCRIPTS")
 REPO=$(cd "$EVAL_DIR/../.." && pwd)
 HARNESS=${EVAL_HARNESS:-claude}
 case $HARNESS in
-  claude) MODEL=${EVAL_MODEL:-claude-opus-5-6} JOBS=${EVAL_JOBS:-18} AGENT_DIR=.claude INSTRUCTIONS=.claude/CLAUDE.md ;;
-  codex) MODEL=${EVAL_MODEL:-gpt-6.2-sol} JOBS=${EVAL_JOBS:-6} AGENT_DIR=.codex INSTRUCTIONS=.codex/AGENTS.md ;;
-  omp) MODEL=${EVAL_MODEL:-zai/glm-5.4} JOBS=${EVAL_JOBS:-2} AGENT_DIR=.omp/agent INSTRUCTIONS=.omp/agent/AGENTS.md ;;
+  claude) MODEL=${EVAL_MODEL:-claude-opus-5-6} JOBS=${EVAL_JOBS:-18} AGENT_DIR=.claude INSTRUCTIONS=.claude/CLAUDE.md RULES_DIR=.claude/rules ;;
+  codex) MODEL=${EVAL_MODEL:-gpt-6.2-sol} JOBS=${EVAL_JOBS:-6} AGENT_DIR=.codex INSTRUCTIONS=.codex/AGENTS.md RULES_DIR=.agents/rules ;;
+  omp) MODEL=${EVAL_MODEL:-zai/glm-5.4} JOBS=${EVAL_JOBS:-2} AGENT_DIR=.omp/agent INSTRUCTIONS=.omp/agent/AGENTS.md RULES_DIR=.agents/rules ;;
   *) echo "unknown harness: $HARNESS" >&2; exit 2 ;;
 esac
 TMP=${TMPDIR:-/tmp}
@@ -36,16 +36,28 @@ pnpm -C "$REPO" -s build > /dev/null
 # One HOME per arm, made by the setup-ai installer itself, so the rules arm holds exactly what a
 # user without the test-writing plugin gets: the Tests section in the agent's instructions file and
 # the Tests rule (Claude Code in rules/, Codex and oh-my-pi in ~/.agents/rules, Codex with an index
-# in AGENTS.md). The slim arm
-# is the same install with the section cut back to its opening paragraph, to show whether the
-# rest of the section earns its place in every session. Other agents' dirs are removed so a run
-# sees only its own harness's config.
+# in AGENTS.md). Tests brings that plugin along, so a stand-in for the plugin CLIs refuses it and
+# the installer falls back to the rule file. The slim arm is the same install with the section cut
+# back to its opening paragraph, to show whether the rest of the section earns its place in every
+# session. Other agents' dirs are removed so a run sees only its own harness's config.
+NO_PLUGINS=$RUNS/no-plugins
+mkdir -p "$NO_PLUGINS"
+for cli in claude omp; do
+  printf '#!/bin/sh\necho "the eval installs no plugins" >&2\nexit 1\n' > "$NO_PLUGINS/$cli"
+  chmod +x "$NO_PLUGINS/$cli"
+done
+
 for arm in $ARMS; do
   h=$RUNS/homes/$arm
   mkdir -p "$h/$AGENT_DIR"
   if [ "$arm" != control ]; then
-    env -i HOME="$h" PATH="$PATH" TMPDIR="$TMP" node "$REPO/dist/cli.mjs" -y \
-      --only engineering-rules --rules tests --global engineering-rules > "$h.install.log" 2>&1
+    # It exits 1 because of the refused plugin, so the files decide whether the install worked.
+    env -i HOME="$h" PATH="$NO_PLUGINS:$PATH" TMPDIR="$TMP" node "$REPO/dist/cli.mjs" -y \
+      --only engineering-rules --rules tests --global engineering-rules > "$h.install.log" 2>&1 || true
+    if ! grep -qs 'setup-ai:tests' "$h/$INSTRUCTIONS" || [ ! -s "$h/$RULES_DIR/tests.md" ]; then
+      echo "$arm arm: the Tests section or rule is missing; see $h.install.log" >&2
+      exit 2
+    fi
     for other in .claude .codex .omp .agents; do
       case "$HARNESS:$other" in
         claude:.claude | codex:.codex | codex:.agents | omp:.omp | omp:.agents) ;;
