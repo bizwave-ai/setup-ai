@@ -315,6 +315,8 @@ setup-ai is [MIT](LICENSE), except the attention-kind output style.
 [`payload/output-styles/attention-kind.md`](payload/output-styles/attention-kind.md) is a modified
 copy of attention-kind from [attention-span](https://github.com/alexgreensh/attention-span) 0.14 by
 Alex Greenshpun, and stays under [AGPL-3.0](payload/output-styles/LICENSE.attention-kind).
+The published bundle includes [tui](https://github.com/vercel-labs/tui) by Vercel Labs under
+Apache-2.0; its license ships as `dist/LICENSE.tui`.
 
 ## Testing the wizard locally
 
