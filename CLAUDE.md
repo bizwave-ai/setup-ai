@@ -87,9 +87,9 @@ for working on this repo.
   from a marked block in `~/.zshrc`, or for bash in `~/.bashrc` (`~/.bash_profile` on
   macOS). `protect-secrets.js` reads the command names from that file, so its path is
   fixed. Token values never pass through the CLI.
-- Claude Code settings are `files` items with a `settings` object. Only the WebFetch
-  switch supports project scope and requires Firecrawl and its rule in that scope. Their keys overwrite the
-  user's values; objects such as `env` merge key by key. The plan lists key names, so
+- Claude Code settings are `files` items with a `settings` object. The WebFetch
+  switch and `attention-kind` support project scope; the switch requires Firecrawl and its rule
+  in that scope. Their keys overwrite the user's values; objects such as `env` merge key by key. The plan lists key names, so
   `settings` never holds a secret. `models.json` (TUI prompts, or `--model`,
   `--subagent-model`, `--effort`) adds the model keys; effort goes to `modelSettings`
   under each model's canonical name, because user settings ignore a top-level
