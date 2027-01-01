@@ -21,7 +21,7 @@ export const CATEGORIES: readonly Category[] = [
   {
     id: 'engineering-plugins',
     label: 'Engineering plugins',
-    hint: 'fd3, dev-kit, code-review, tester, test-writing, code-story, anti-slop, pr-proof',
+    hint: 'fd3, dev-kit, code-review, tester, Collegium, code-story, anti-slop, pr-proof',
   },
   { id: 'process-flow', label: 'AI process flow', hint: 'plan first, plan review in Plannotator' },
   {
@@ -45,12 +45,13 @@ export const CATEGORIES: readonly Category[] = [
   {
     id: 'mcp-servers',
     label: 'MCP servers',
-    hint: 'global Context7 server, Firecrawl server with its web search rule; keys from $CONTEXT7_API_KEY, $FIRECRAWL_API_KEY',
+    hint: 'Context7 server, Firecrawl server with its web search rule; keys from $CONTEXT7_API_KEY, $FIRECRAWL_API_KEY',
   },
   {
     id: 'skills',
     label: 'Skills',
-    hint: 'writing for agents, humanizer, retro, teach, agent-browser, diagrams, Obsidian; always global',
+    hint: 'writing for agents, humanizer, retro, teach, agent-browser, diagrams, Obsidian',
+    recommendedScope: 'global',
   },
   {
     id: 'security-hooks',
@@ -79,16 +80,11 @@ export const CATEGORIES: readonly Category[] = [
   {
     id: 'claude-settings',
     label: 'Claude Code settings',
-    hint: 'global only: models, compaction, WebFetch, attribution, privacy; overwrites your values',
+    hint: 'models, compaction, attribution, privacy and optional WebFetch disabling with Firecrawl',
     optIn: true,
     recommendedScope: 'global',
   },
 ];
-
-export const RULE_GROUPS = [
-  { categories: ['engineering-rules', 'process-flow'], label: 'Engineering & planning' },
-  { categories: ['context-saving', 'tool-call-hygiene'], label: 'Context & tool use' },
-] as const satisfies readonly { categories: readonly CategoryId[]; label: string }[];
 
 /** Only global: settings a repository sets apply to everyone who opens it. */
 function claudeSettings(
@@ -101,7 +97,7 @@ function claudeSettings(
     id,
     category: 'claude-settings',
     label,
-    scopes: ['global'],
+    scopes: id === 'claude-no-web-fetch' ? BOTH : ['global'],
     files: [],
     settings,
   };
@@ -135,6 +131,7 @@ const aiDocs: FilesItem = {
   id: 'ai-docs',
   category: 'engineering-rules',
   label: 'AI documentation (.ai/ directory)',
+  directories: ['.ai/plans', '.ai/specs'],
   scopes: ['project'],
   agents: ALL_AGENTS,
   files: [],
@@ -147,6 +144,7 @@ const aiSdlc: FilesItem = {
   id: 'ai-sdlc',
   category: 'engineering-rules',
   label: 'AI SDLC',
+  agents: ['claude', 'omp'],
   scopes: BOTH,
   requires: 'engineering-plugins',
   files: [],
@@ -179,6 +177,7 @@ const toolCallHygiene: FilesItem = {
   id: 'tool-call-hygiene',
   category: 'tool-call-hygiene',
   label: 'Tool call hygiene rule',
+  agents: ALL_AGENTS,
   scopes: BOTH,
   files: [],
   claudeMd: ['claude-md/tool-hygiene.md'],
@@ -193,6 +192,18 @@ const engineeringRules = {
   agents: ALL_AGENTS,
 } satisfies Omit<FilesItem, 'files'>;
 
+const tests: FilesItem = {
+  kind: 'files',
+  id: 'tests',
+  category: 'engineering-rules',
+  label: 'Automated tests',
+  scopes: BOTH,
+  agents: ALL_AGENTS,
+  files: ['rules/tests.md'],
+  claudeMd: ['claude-md/tests.md'],
+  coveredByPlugin: [{ file: 'rules/tests.md', plugin: 'test-writing' }],
+};
+
 const contextRules = {
   kind: 'files',
   id: 'context-rules',
@@ -205,12 +216,9 @@ interface RuleChoice {
   id: string;
   category: CategoryId;
   label: string;
-  hint?: string;
   itemId: string;
   fragment?: string;
   scopedRulePath?: string;
-  /** Id of the plugin that gives Claude the same rules as the scoped rule. */
-  coveringPlugin?: string;
 }
 
 function fragmentRule(
@@ -218,33 +226,19 @@ function fragmentRule(
   id: string,
   label: string,
   scopedRulePath?: string,
-  coveringPlugin?: string,
 ): RuleChoice {
   return {
     id,
     category: batch.category,
     label,
-    hint: ruleHint(batch),
     itemId: batch.id,
     fragment: `claude-md/${id}.md`,
     scopedRulePath,
-    coveringPlugin,
   };
 }
 
-function ruleHint({ scopes, agents }: Pick<Item, 'scopes' | 'agents'>, hint?: string) {
-  const restrictions = [
-    !scopes.includes('project') && 'global only',
-    !scopes.includes('global') && 'project only',
-    !agents && 'Claude only',
-    hint,
-  ].filter(Boolean);
-  return restrictions.join(', ') || undefined;
-}
-
-function standaloneRule(item: Item, hint?: string): RuleChoice {
-  const { id, category, label } = item;
-  return { id, category, label, itemId: id, hint: ruleHint(item, hint) };
+function standaloneRule({ id, category, label }: Item): RuleChoice {
+  return { id, category, label, itemId: id };
 }
 
 export const RULE_CHOICES: readonly RuleChoice[] = [
@@ -258,14 +252,14 @@ export const RULE_CHOICES: readonly RuleChoice[] = [
     'Source code: readability and design',
     'rules/engineering-rules.md',
   ),
-  fragmentRule(engineeringRules, 'language', 'Language'),
+  fragmentRule(engineeringRules, 'language', 'Languages for conversation, code, commits and docs'),
   fragmentRule(engineeringRules, 'scope-discipline', 'Scope discipline'),
   fragmentRule(engineeringRules, 'commits', 'Commits'),
-  standaloneRule(aiDocs, 'saves plan mode plans to .ai/plans'),
-  fragmentRule(engineeringRules, 'tests', 'Tests', 'rules/tests.md', 'test-writing'),
+  standaloneRule(aiDocs),
+  standaloneRule(tests),
   fragmentRule(engineeringRules, 'evals', 'Running evals'),
-  standaloneRule(gitWorktrees, 'put ~/.local/bin on PATH (macOS and Linux)'),
-  standaloneRule(aiSdlc, 'installs only with Engineering plugins'),
+  standaloneRule(gitWorktrees),
+  standaloneRule(aiSdlc),
   standaloneRule(planFirst),
   standaloneRule(plannotator),
   fragmentRule(contextRules, 'save-context', 'Save context'),
@@ -276,15 +270,10 @@ export const RULE_CHOICES: readonly RuleChoice[] = [
 
 export const RULE_IDS: readonly string[] = RULE_CHOICES.map(({ id }) => id);
 
-function ruleFiles(
-  choices: readonly RuleChoice[],
-): Pick<FilesItem, 'files' | 'claudeMd' | 'coveredByPlugin'> {
+function ruleFiles(choices: readonly RuleChoice[]): Pick<FilesItem, 'files' | 'claudeMd'> {
   return {
     files: choices.flatMap(({ scopedRulePath }) => (scopedRulePath ? [scopedRulePath] : [])),
     claudeMd: choices.flatMap(({ fragment }) => (fragment ? [fragment] : [])),
-    coveredByPlugin: choices.flatMap(({ scopedRulePath, coveringPlugin }) =>
-      scopedRulePath && coveringPlugin ? [{ file: scopedRulePath, plugin: coveringPlugin }] : [],
-    ),
   };
 }
 
@@ -310,7 +299,7 @@ function skill(name: string, source: string, label: string): SkillItem {
     id: name,
     category: 'skills',
     label,
-    scopes: ['global'],
+    scopes: BOTH,
     agents: ALL_AGENTS,
     source,
     skill: name,
@@ -321,6 +310,12 @@ function ccToolkit(plugin: string, category: PluginItem['category'], label: stri
   return {
     kind: 'plugin',
     id: plugin,
+    agents:
+      plugin === 'code-review'
+        ? ALL_AGENTS
+        : category === 'engineering-plugins'
+          ? ['claude', 'omp']
+          : ['claude'],
     category,
     label,
     scopes: BOTH,
@@ -336,6 +331,15 @@ export const ITEMS: readonly Item[] = [
   },
   aiDocs,
   aiSdlc,
+  tests,
+  {
+    ...ccToolkit(
+      'test-writing',
+      'engineering-plugins',
+      'test-writing: automated testing practices',
+    ),
+    partOf: tests.id,
+  },
   gitWorktrees,
 
   ccToolkit('fd3', 'engineering-plugins', 'fd3: spec-driven delivery pipeline'),
@@ -343,11 +347,11 @@ export const ITEMS: readonly Item[] = [
   ccToolkit('dev-kit', 'engineering-plugins', 'dev-kit: CI fixes, PR shepherding, upgrades'),
   ccToolkit('pr-proof', 'engineering-plugins', 'pr-proof: proof that a PR works'),
   ccToolkit('tester', 'engineering-plugins', 'tester: test the running app from a spec or diff'),
-  ccToolkit(
-    'test-writing',
-    'engineering-plugins',
-    'test-writing: rules for writing automated tests',
-  ),
+  {
+    ...ccToolkit('collegium', 'engineering-plugins', 'Collegium: delegate to Codex or oh-my-pi'),
+    agents: ['claude'],
+    optIn: true,
+  },
   ccToolkit('code-story', 'engineering-plugins', 'code-story: explain a branch or PR as a page'),
   ccToolkit('anti-slop', 'engineering-plugins', 'anti-slop: rewrite AI-sounding prose'),
 
@@ -382,7 +386,7 @@ export const ITEMS: readonly Item[] = [
     id: 'context7',
     category: 'mcp-servers',
     label: 'context7: current library docs',
-    scopes: ['global'],
+    scopes: BOTH,
     agents: ALL_AGENTS,
     server: {
       name: 'context7',
@@ -396,7 +400,7 @@ export const ITEMS: readonly Item[] = [
     id: 'firecrawl',
     category: 'mcp-servers',
     label: 'firecrawl: web search and scraping, with a rule to use it',
-    scopes: ['global'],
+    scopes: BOTH,
     agents: ALL_AGENTS,
     server: {
       name: 'firecrawl',
@@ -410,7 +414,7 @@ export const ITEMS: readonly Item[] = [
     category: 'mcp-servers',
     label: 'Rule: search the web with firecrawl',
     partOf: 'firecrawl',
-    scopes: ['global'],
+    scopes: BOTH,
     agents: ALL_AGENTS,
     files: [],
     claudeMd: ['claude-md/web-search.md'],
@@ -489,7 +493,7 @@ export const ITEMS: readonly Item[] = [
     kind: 'files',
     id: '1password-rule',
     category: 'security-hooks',
-    label: '1Password secrets rule',
+    label: 'One Password Service Account',
     scopes: BOTH,
     agents: ALL_AGENTS,
     files: [],
@@ -516,7 +520,7 @@ export const ITEMS: readonly Item[] = [
     id: 'attention-kind',
     category: 'output-style',
     label: 'Attention-kind output style',
-    scopes: ['global'],
+    scopes: BOTH,
     files: ['output-styles/attention-kind.md'],
     settings: { outputStyle: 'Attention-kind' },
   },

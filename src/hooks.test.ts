@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -12,7 +13,7 @@ let dangerous: Check;
 let secrets: Check;
 let checkTool: (
   tool: string,
-  input: { pattern: string; path?: string; glob?: string },
+  input: { pattern?: string; path?: string; glob?: string; command?: string },
 ) => {
   blocked: boolean;
 };
@@ -167,4 +168,59 @@ describe('protect-secrets', () => {
   ])('allows a Grep search through other files: %o', (input) => {
     expect(checkTool('Grep', input).blocked).toBe(false);
   });
+
+  it.each([
+    '*** Update File: .env',
+    '  *** Add File: .env',
+    '*** Delete File: .env',
+    '*** Update File: notes.txt\n*** Move to: .env',
+    '*** Update File: src/a.ts\n@@\n-a\n+b\n*** Update File: .env',
+  ])('blocks a patch of a secret file: %j', (lines) => {
+    const command = `*** Begin Patch\n${lines}\n*** End Patch`;
+    expect(checkTool('apply_patch', { command }).blocked).toBe(true);
+  });
+
+  it('ignores an invalid project command name and still guards the valid ones', async () => {
+    const project = join(dir, 'project');
+    const hook = join(project, '.claude/hooks/protect-secrets.js');
+    await mkdir(join(project, '.claude/hooks'), { recursive: true });
+    await mkdir(join(project, '.agents'));
+    await copyFile(new URL('hooks/protect-secrets.js', PAYLOAD_DIR), hook);
+    await writeFile(join(project, '.agents/1password-commands.json'), '["opp", "("]');
+
+    const { stdout } = spawnSync(process.execPath, [hook], {
+      env: { HOME: dir },
+      encoding: 'utf8',
+      input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'opp read op://a/b/c' } }),
+    });
+
+    expect(JSON.parse(stdout).hookSpecificOutput.permissionDecision).toBe('deny');
+  });
+
+  it.each(['project directory variable', 'subdirectory of the project'])(
+    'guards project 1Password commands from a global hook, found by the %s',
+    async (source) => {
+      const home = await mkdtemp(join(dir, 'home-'));
+      const project = await mkdtemp(join(dir, 'team-'));
+      const hook = join(home, '.claude/hooks/protect-secrets.js');
+      await mkdir(join(home, '.claude/hooks'), { recursive: true });
+      await mkdir(join(project, '.agents'));
+      await mkdir(join(project, 'packages/app'), { recursive: true });
+      await copyFile(new URL('hooks/protect-secrets.js', PAYLOAD_DIR), hook);
+      await writeFile(join(project, '.agents/1password-commands.json'), '["opteam"]');
+      const byVariable = source === 'project directory variable';
+
+      const { stdout } = spawnSync(process.execPath, [hook], {
+        cwd: byVariable ? home : join(project, 'packages/app'),
+        env: { HOME: home, ...(byVariable ? { CLAUDE_PROJECT_DIR: project } : {}) },
+        encoding: 'utf8',
+        input: JSON.stringify({
+          tool_name: 'Bash',
+          tool_input: { command: 'opteam read op://a/b/c' },
+        }),
+      });
+
+      expect(JSON.parse(stdout).hookSpecificOutput?.permissionDecision).toBe('deny');
+    },
+  );
 });

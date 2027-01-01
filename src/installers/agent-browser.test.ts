@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ITEMS } from '../catalog/catalog.ts';
 import { resolveTarget } from '../target.ts';
+import { checkAgentBrowser } from './agent-browser.ts';
 import { installItem } from './index.ts';
 
 const runtime = ITEMS.find(({ id }) => id === 'agent-browser-runtime');
@@ -145,6 +146,17 @@ describe.skipIf(process.platform === 'win32')('Agent Browser runtime', () => {
   const install = (platform: NodeJS.Platform = 'linux', signal?: AbortSignal, log = vi.fn()) =>
     installItem(runtime, target(), { log, signal, interactive: false }, platform);
 
+  it('probes for an existing browser without running the installer', async () => {
+    expect(await checkAgentBrowser(process.env)).toBe(true);
+    expect(await commands()).toEqual([version, doctor]);
+  });
+
+  it('rejects an existing CLI when Chromium does not launch', async () => {
+    vi.stubEnv('FIXTURE_PROBE', 'missing');
+    expect(await checkAgentBrowser(process.env)).toBe(false);
+    expect(await commands()).toEqual([version, doctor]);
+  });
+
   it('installs the missing global CLI before downloading Chromium, outside the project', async () => {
     await rm(join(bin, 'agent-browser'));
 
@@ -186,6 +198,26 @@ describe.skipIf(process.platform === 'win32')('Agent Browser runtime', () => {
     }
     expect(log).toHaveBeenCalledWith(expect.stringContaining(`${repair};`));
     expect(log).toHaveBeenCalledWith(expect.stringContaining('may require sudo'));
+  });
+
+  it('frees the terminal for the library repair only in an interactive run', async () => {
+    vi.stubEnv('FIXTURE_PROBE', 'repair');
+    const whileFree: string[][] = [];
+    const withTerminal = async <T>(run: () => Promise<T>) => {
+      const before = (await commands()).length;
+      const result = await run();
+      whileFree.push((await commands()).slice(before));
+      return result;
+    };
+
+    await installItem(
+      runtime,
+      target(),
+      { log: vi.fn(), interactive: true, withTerminal },
+      'linux',
+    );
+
+    expect(whileFree).toEqual([[repair]]);
   });
 
   it.each([

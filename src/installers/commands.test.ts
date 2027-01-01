@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InstallerItem, PluginItem, SkillItem } from '../catalog/types.ts';
 import { capture, exec } from '../exec.ts';
+import { BACKUP_SUFFIX } from '../fs.ts';
 import { resolveTarget } from '../target.ts';
 import { ExternalInstaller } from './external.ts';
 import { PluginInstaller } from './plugin.ts';
@@ -108,6 +109,16 @@ describe('PluginInstaller for oh-my-pi', () => {
     ]);
   });
 
+  it('installs for this project even with a user installation', async () => {
+    ompListing('  cc-toolkit  grixu/cc-toolkit', [{ id: 'fd3@cc-toolkit', scope: 'user' }]);
+    await new PluginInstaller().install(
+      plugin,
+      { ...omp, scope: 'project', strictProject: true },
+      { log },
+    );
+    expect(recordedArgs(exec)).toEqual(['plugin install --scope project fd3@cc-toolkit']);
+  });
+
   it('skips what omp already has, since it fails on a repeat', async () => {
     ompListing('Configured Marketplaces:\n\n  cc-toolkit  grixu/cc-toolkit\n', [
       { id: 'fd3@cc-toolkit', scope: 'user' },
@@ -116,6 +127,30 @@ describe('PluginInstaller for oh-my-pi', () => {
     await new PluginInstaller().install(plugin, omp, { log });
 
     expect(exec).not.toHaveBeenCalled();
+  });
+});
+
+describe('PluginInstaller for Codex', () => {
+  const codeReview = { ...plugin, plugin: 'code-review' };
+  const codex = { ...global, agent: 'codex' as const };
+
+  it('uses Codex marketplace commands for user-scoped code-review', async () => {
+    vi.mocked(capture).mockResolvedValue('{"marketplaces":[]}');
+
+    await new PluginInstaller().install(codeReview, codex, { log });
+
+    expect(recordedArgs(exec)).toEqual([
+      'plugin marketplace add grixu/cc-toolkit',
+      'plugin add code-review@cc-toolkit',
+    ]);
+  });
+
+  it('does not add a marketplace Codex already has', async () => {
+    vi.mocked(capture).mockResolvedValue('{"marketplaces":[{"name":"cc-toolkit"}]}');
+
+    await new PluginInstaller().install(codeReview, codex, { log });
+
+    expect(recordedArgs(exec)).toEqual(['plugin add code-review@cc-toolkit']);
   });
 });
 
@@ -178,6 +213,111 @@ describe('SkillInstaller', () => {
       `dlx skills add blader/humanizer -g -a ${backend} -s humanizer -y`,
     ]);
   });
+
+  it.each([
+    { agent: 'claude', dir: '.claude', backend: 'claude-code' },
+    { agent: 'codex', dir: '.agents', backend: 'codex' },
+    { agent: 'omp', dir: '.agents', backend: 'codex' },
+  ] as const)('installs a project skill for $agent in $dir', async ({ agent, dir, backend }) => {
+    const root = await mkdtemp(join(tmpdir(), 'setup-ai-project-skill-'));
+    const target = { ...resolveTarget('project', root), agent, dir: join(root, dir) };
+    const installed = join(target.dir, 'skills', skill.skill);
+    const installer = new SkillInstaller();
+
+    try {
+      vi.mocked(capture).mockImplementationOnce(async () => {
+        await mkdir(installed, { recursive: true });
+        await writeFile(join(installed, 'SKILL.md'), '# Skill');
+        await writeFile(join(root, 'skills-lock.json'), 'fixture');
+        return '';
+      });
+      const plan = installer.plan(skill, target);
+      expect(plan).toContainEqual({ type: 'write-file', path: join(root, 'skills-lock.json') });
+      expect(plan).toContainEqual({ type: 'write-file', path: join(installed, 'SKILL.md') });
+      await installer.install(skill, target, { log });
+      await installer.install(skill, target, { log });
+      expect(recordedArgs(capture)).toEqual([
+        `dlx skills@1.13.1 add blader/humanizer -a ${backend} -s humanizer -y --no-config --no-gitignore --copy`,
+      ]);
+      expect(await readFile(join(root, 'skills-lock.json'), 'utf8')).toBe('fixture');
+      expect(capture).toHaveBeenCalledWith(
+        expect.objectContaining({ cmd: 'pnpm' }),
+        expect.objectContaining({ cwd: root }),
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('backs up the project lockfile before the skills CLI changes it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'setup-ai-project-skill-'));
+    const target = resolveTarget('project', root);
+    const lockfile = join(await realpath(root), 'skills-lock.json');
+    const backups = new Set<string>();
+    await writeFile(lockfile, 'original');
+    vi.mocked(capture).mockImplementationOnce(async () => {
+      const installed = join(target.dir, 'skills', skill.skill);
+      await mkdir(installed, { recursive: true });
+      await writeFile(join(installed, 'SKILL.md'), '# Skill');
+      await writeFile(lockfile, 'changed');
+      return '';
+    });
+
+    try {
+      await new SkillInstaller().install(skill, target, { log, backups });
+
+      expect(await readFile(lockfile + BACKUP_SUFFIX, 'utf8')).toBe('original');
+      expect([...backups]).toEqual([lockfile + BACKUP_SUFFIX]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('fails when the skills CLI ends without creating the project skill', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'setup-ai-project-skill-'));
+    vi.mocked(capture).mockResolvedValueOnce('');
+
+    try {
+      const install = new SkillInstaller().install(skill, resolveTarget('project', root), { log });
+
+      await expect(install).rejects.toThrow('did not install humanizer');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ['My Skill: PDF', 'my-skill-pdf'],
+    ['.hidden_skill-', 'hidden_skill'],
+    ['日本語 スキル', '日本語-スキル'],
+    ['!!!', 'unnamed-skill'],
+  ])('expects the skill %s in the directory the skills CLI creates', (name, dir) => {
+    const target = resolveTarget('project', '/proj');
+
+    expect(new SkillInstaller().plan({ ...skill, skill: name }, target)).toContainEqual({
+      type: 'write-file',
+      path: join(target.dir, 'skills', dir, 'SKILL.md'),
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'rejects project skill writes across directory symlinks',
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), 'setup-ai-project-skill-'));
+      try {
+        const project = join(root, 'project');
+        await mkdir(project);
+        await symlink(root, join(project, '.claude'));
+        const target = resolveTarget('project', project);
+        await expect(new SkillInstaller().install(skill, target, { log })).rejects.toThrow(
+          'Project write escapes',
+        );
+        expect(capture).not.toHaveBeenCalled();
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('skips a skill that is already installed', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'setup-ai-skill-'));

@@ -1,20 +1,26 @@
 import { existsSync, lstatSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, sep } from 'node:path';
-import { stripVTControlCharacters } from 'node:util';
-import * as p from '@clack/prompts';
+import { basename, join, sep } from 'node:path';
 import {
+  type AnswerDraft,
   answered,
   answerFiles,
-  askLanguages,
-  askModels,
-  askOnePassword,
+  commitAnswerDraft,
+  createAnswerDraft,
   type InterviewTopic,
 } from './answers.ts';
 import { ALL_AGENTS, CATEGORIES } from './catalog/catalog.ts';
-import type { Agent, CategoryId, ClaudeMdSource, FilesItem, Item, Scope } from './catalog/types.ts';
-import { sectionId, updateClaudeMd } from './claude-md.ts';
+import type { Agent, CategoryId, FilesItem, Item, Scope } from './catalog/types.ts';
+import { updateClaudeMd } from './claude-md.ts';
+import { collegiumActions, configureCollegium } from './collegium.ts';
+import {
+  withAnswers,
+  withModelSettings,
+  withPersonalSection,
+  withProjectAnswers,
+} from './configure-answers.ts';
+import { credentialChoices } from './credentials.ts';
 import {
   detectMachine,
   EMBEDDING_MODELS,
@@ -24,39 +30,41 @@ import {
   recommendModel,
   setModelCommand,
 } from './embedding.ts';
-import { removeInstallBackups, writeFileAtomic } from './fs.ts';
-import { installItem, planItem } from './installers/index.ts';
-import { STRICT_PROJECT_PLUGIN_HINT } from './installers/plugin.ts';
-import { type Change, describeChange } from './installers/types.ts';
-import { claudeInterviewer, type Interviewer, type InterviewUi, interview } from './interview.ts';
-import { languageSection, parseLanguageAnswers } from './languages.ts';
+import { messageOf } from './errors.ts';
 import {
-  type EffortLevel,
-  type MainModel,
-  type ModelAlias,
-  type ModelAnswers,
-  modelSettings,
-  modelsInUse,
-  parseModelAnswers,
-} from './models.ts';
-import { onePasswordSection, opFunctionsItem, parseOnePasswordAnswers } from './one-password.ts';
+  cleanDiagnostic,
+  credentialExclusions,
+  execute,
+  isComplete,
+  type Results,
+} from './execution.ts';
+import { removeInstallBackups, writeFileAtomic } from './fs.ts';
+import { checkAgentBrowser } from './installers/agent-browser.ts';
+import { installItem, planItem } from './installers/index.ts';
+import { logWrite } from './installers/messages.ts';
+import { type Change, describeChange, type Log } from './installers/types.ts';
+import type { Interviewer } from './interview.ts';
+import type { EffortLevel, MainModel, ModelAlias } from './models.ts';
 import { assertProjectWrites } from './project-boundary.ts';
 import { PROJECT_IMPORT_SECTION, sharedProjectLayout } from './project-instructions.ts';
+import { type ReportContent, type ReportNotes, report } from './report.ts';
+import { installationBlockers, requirements, sharedProfileBlockers } from './requirements.ts';
 import {
-  AGENT_LABELS,
   consumersOf,
   PERSONAL_SECTION,
-  PLACEMENT_SCOPES,
   type PlacementOptions,
-  type PlacementScope,
   type PlannedItem,
   placementChoices,
   type Selection,
-  selectedAgents,
+  usesLegacyTestWriting,
   validatePlacement,
 } from './selection.ts';
-import { mergeSettings } from './settings.ts';
-import { type ConfigDir, globalTarget, isHomeDir, PAYLOAD_DIR, type Target } from './target.ts';
+import { isHomeDir, PAYLOAD_DIR, type Target } from './target.ts';
+import { copy } from './ui/copy.ts';
+import { t } from './ui/locale.ts';
+import * as p from './ui/prompts.ts';
+import { installProgress, withPlainTerminal } from './ui/session.ts';
+import { pick } from './ui/wizard.ts';
 
 export interface ModelFlags {
   model?: MainModel;
@@ -65,14 +73,9 @@ export interface ModelFlags {
   effort?: EffortLevel;
 }
 
-const MODELS_ITEM = 'claude-models';
-
-const SCOPE_LABELS: Readonly<Record<PlacementScope, string>> = {
-  project: 'This project only',
-  'global-and-project': 'Global settings and this project',
-};
-
 export interface RunOptions extends PlacementOptions {
+  collegiumCodex?: 'on' | 'off';
+  collegiumOmp?: 'on' | 'off';
   interactive: boolean;
   dryRun: boolean;
   only?: readonly CategoryId[];
@@ -82,270 +85,18 @@ export interface RunOptions extends PlacementOptions {
   personal?: readonly Item[];
   /** zvec-grep model; recommended for this machine when omitted. */
   embedding?: string;
-  /** Where the interviews keep their answers (`personal.md`, `languages.json` …); none are asked or added without it. */
+  /** Storage for personal answers. Project interviews use only in-memory answers. */
   answersDir?: string;
   /** Topics to ask about again even when their answers exist. */
   reinterview?: readonly InterviewTopic[];
   /** Stands in for `claude -p` in both Claude interviews. */
   interviewer?: Interviewer;
+  signal?: AbortSignal;
   /** Model choices from flags, set over the saved ones without asking. */
   models?: ModelFlags;
   projectDir: string;
   env?: NodeJS.ProcessEnv;
   machine?: Machine;
-}
-
-const clackUi: InterviewUi = {
-  ask: async (question, hint) =>
-    answered(await p.text({ message: question, placeholder: hint, defaultValue: '' })),
-  review: async (section) => {
-    p.note(section, 'Your CLAUDE.md section');
-    const action = answered(
-      await p.select<'accept' | 'revise' | 'skip'>({
-        message: 'Use this section?',
-        options: [
-          { value: 'accept', label: 'Yes, save it' },
-          { value: 'revise', label: 'Change something' },
-          { value: 'skip', label: 'Skip the personal section' },
-        ],
-      }),
-    );
-    if (action !== 'revise') return { action };
-    return { action, feedback: answered(await p.text({ message: 'What should change?' })) };
-  },
-  thinking: async (work) => {
-    const spin = p.spinner();
-    spin.start('Claude is thinking');
-    try {
-      return await work;
-    } finally {
-      spin.stop('');
-    }
-  },
-};
-
-async function claudeSection(
-  options: RunOptions,
-  prompt: string,
-  label: string,
-): Promise<string | undefined> {
-  try {
-    return await interview(options.interviewer ?? claudeInterviewer(options.env, prompt), clackUi);
-  } catch (error) {
-    p.log.warn(`Skipped ${label}: ${messageOf(error)}`);
-    return undefined;
-  }
-}
-
-async function writePersonalSection(
-  options: RunOptions,
-  path: string,
-  backups: Set<string>,
-): Promise<void> {
-  if (existsSync(path) && !options.reinterview?.includes('personal')) return;
-  const section = await claudeSection(options, 'setup-ai/interview.md', 'the personal section');
-  if (!section) return;
-  await writeFileAtomic(path, `${section.trim()}\n`, undefined, backups);
-  savedTo(path);
-}
-
-async function writeEvalsRules(options: RunOptions, path: string): Promise<void> {
-  const wanted = answered(
-    await p.confirm({
-      message:
-        'Write rules for running evals with Claude? For example separate accounts, which tokens to use, usage caps.',
-    }),
-  );
-  if (!wanted) return;
-  const section = await claudeSection(
-    options,
-    'setup-ai/evals-interview.md',
-    'your rules for running evals',
-  );
-  if (section) await saveAnswer(path, `${section.trim()}\n`);
-}
-
-async function saveAnswer(path: string, content: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, content);
-  savedTo(path);
-}
-
-const savedTo = (path: string) =>
-  p.log.success(`Saved to ${path}; keep it next to your profile to reuse it on other machines.`);
-
-function saveJsonAnswer(path: string, value: unknown): Promise<void> {
-  return saveAnswer(path, `${JSON.stringify(value, null, 2)}\n`);
-}
-
-type AnswerFiles = ReturnType<typeof answerFiles>;
-
-/** The catalog fragment the plan installs globally for this CLAUDE.md section, if any. */
-function plannedFragment(planned: readonly PlannedItem[], id: string): string | undefined {
-  for (const { item, target } of planned) {
-    if (item.kind !== 'files' || target.scope !== 'global') continue;
-    const fragment = item.claudeMd?.find((source) => sectionId(source) === id);
-    if (typeof fragment === 'string') return fragment;
-  }
-  return undefined;
-}
-
-/**
- * Asks for the answers the planned rules need that are missing or asked for again, then puts the
- * saved ones in place of those rules' catalog text. Answers for rules outside the plan stay unused.
- */
-async function withAnswers(
-  planned: PlannedItem[],
-  options: RunOptions,
-  files: AnswerFiles,
-  configs: readonly ConfigDir[],
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-): Promise<PlannedItem[]> {
-  const fragments = {
-    evals: plannedFragment(planned, 'evals'),
-    language: plannedFragment(planned, 'language'),
-    onePassword: plannedFragment(planned, '1password'),
-  };
-  const shouldAsk = (topic: InterviewTopic) =>
-    options.interactive &&
-    !options.dryRun &&
-    (!existsSync(files[topic]) || Boolean(options.reinterview?.includes(topic)));
-
-  if (fragments.evals && shouldAsk('evals')) await writeEvalsRules(options, files.evals);
-  if (fragments.language && shouldAsk('language')) {
-    const languages = await askLanguages();
-    if (languages) await saveJsonAnswer(files.language, languages);
-  }
-  if (fragments.onePassword && shouldAsk('1password')) {
-    const onePassword = await askOnePassword();
-    if (onePassword) await saveJsonAnswer(files['1password'], onePassword);
-  }
-
-  const sections: { id: string; text: string }[] = [];
-  const extra: PlannedItem[] = [];
-  if (fragments.evals && existsSync(files.evals)) {
-    sections.push({ id: 'evals', text: (await readFile(files.evals, 'utf8')).trim() });
-  }
-  if (fragments.language && existsSync(files.language)) {
-    const raw = await readFile(files.language, 'utf8');
-    sections.push({
-      id: 'language',
-      text: languageSection(parseLanguageAnswers(raw, files.language)),
-    });
-  }
-  if (fragments.onePassword && existsSync(files['1password'])) {
-    const path = files['1password'];
-    const answers = parseOnePasswordAnswers(await readFile(path, 'utf8'), path);
-    const base = await readFile(new URL(fragments.onePassword, PAYLOAD_DIR), 'utf8');
-    sections.push({ id: '1password', text: onePasswordSection(base, answers) });
-    const functions = opFunctionsItem(answers, env, platform);
-    const strictProject = planned.some(({ target }) => target.strictProject);
-    if (functions && configs[0] && !strictProject) {
-      extra.push({
-        item: functions,
-        target: globalTarget(configs[0], options.projectDir),
-        forced: false,
-      });
-    } else if (answers.serviceAccounts.length > 0) {
-      p.log.warn(
-        strictProject
-          ? 'A project-only install writes nothing outside the project, so it skips the 1Password commands.'
-          : 'Your shell is neither zsh nor bash, so setup-ai cannot add the 1Password commands; source them yourself.',
-      );
-    }
-  }
-  return [...withSections(planned, sections), ...extra];
-}
-
-/**
- * Each globally planned rule with the user's own text in place of the catalog fragment with the
- * same id. Project targets keep the catalog text: a project's CLAUDE.md is committed and shared.
- */
-function withSections(
-  planned: readonly PlannedItem[],
-  sections: readonly { id: string; text: string }[],
-): PlannedItem[] {
-  if (sections.length === 0) return [...planned];
-  const replace = (source: ClaudeMdSource) =>
-    sections.find(({ id }) => id === sectionId(source)) ?? source;
-  // One new item per old one, since the install loop groups an item's targets by identity.
-  const replaced = new Map<Item, Item>();
-  return planned.map((entry) => {
-    const { item } = entry;
-    if (item.kind !== 'files' || !item.claudeMd || entry.target.scope !== 'global') return entry;
-    let next = replaced.get(item);
-    if (!next) {
-      next = { ...item, claudeMd: item.claudeMd.map(replace) };
-      replaced.set(item, next);
-    }
-    return { ...entry, item: next };
-  });
-}
-
-/** The planned model settings with the user's choices added, asked for when none are saved. */
-async function withModelSettings(
-  planned: PlannedItem[],
-  options: RunOptions,
-  path: string,
-): Promise<PlannedItem[]> {
-  const entry = planned.find(
-    ({ item, target }) => item.id === MODELS_ITEM && target.scope === 'global',
-  );
-  if (entry?.item.kind !== 'files') {
-    if (options.models) {
-      p.log.warn(
-        `--model, --subagent-model and --effort set the ${MODELS_ITEM} item, which is not planned. It installs globally only: add claude-settings to --only, or ${MODELS_ITEM} to --global-items.`,
-      );
-    }
-    return planned;
-  }
-  const answers = await modelAnswers(options, path);
-  const settings = answers && modelSettings(answers);
-  if (!settings || Object.keys(settings).length === 0) return planned;
-
-  const { item } = entry;
-  const next: FilesItem = {
-    ...item,
-    settings: mergeSettings({ ...item.settings }, { values: settings }),
-  };
-  return planned.map((planEntry) =>
-    planEntry.item === item ? { ...planEntry, item: next } : planEntry,
-  );
-}
-
-async function modelAnswers(options: RunOptions, path: string): Promise<ModelAnswers | undefined> {
-  const saved = existsSync(path)
-    ? parseModelAnswers(await readFile(path, 'utf8'), path)
-    : undefined;
-  if (options.models) return withModelFlags(saved ?? {}, options.models);
-
-  const ask =
-    options.interactive &&
-    !options.dryRun &&
-    (!saved || Boolean(options.reinterview?.includes('models')));
-  if (!ask) return saved;
-  const answers = await askModels();
-  await saveJsonAnswer(path, answers);
-  return answers;
-}
-
-function withModelFlags(saved: ModelAnswers, flags: ModelFlags): ModelAnswers {
-  const chosen: ModelAnswers = {
-    ...saved,
-    ...(flags.model ? { model: flags.model } : {}),
-    ...(flags.subagentModel ? { subagentModel: flags.subagentModel } : {}),
-  };
-  const { effort } = flags;
-  if (!effort) return chosen;
-  const models = modelsInUse(chosen);
-  if (models.length === 0) {
-    p.log.warn(
-      '--effort applies to the main and subagent models; choose one with --model or --subagent-model.',
-    );
-  }
-  const flagged = Object.fromEntries(models.map((alias) => [alias, effort]));
-  return { ...chosen, effort: { ...chosen.effort, ...flagged } };
 }
 
 function personalSection(path: string): FilesItem {
@@ -373,16 +124,23 @@ async function chooseEmbedding(options: RunOptions, machine: Machine): Promise<E
   }
   const multilingual = answered(
     await p.confirm({
-      message: 'Do your repositories hold non-English text (comments, docs, identifiers)?',
+      message: t(
+        'Czy w repozytoriach jest tekst w językach innych niż angielski?',
+        'Do your repositories hold non-English text (comments, docs, identifiers)?',
+      ),
     }),
   );
   const recommended = recommendModel(machine, multilingual);
   const model = answered(
     await p.select<string>({
-      message: `Which embedding model should zvec-grep use? Recommended: ${recommended.model}, because ${recommended.why}.`,
+      message: t(
+        `Którego modelu ma użyć zvec-grep? Zalecany jest ${recommended.model}.`,
+        `Which embedding model should zvec-grep use? Recommended: ${recommended.model}, because ${recommended.why}.`,
+      ),
       options: EMBEDDING_MODELS.map(({ model, hint }) => ({
         value: model,
-        label: model === recommended.model ? `${model} (recommended)` : model,
+        label:
+          model === recommended.model ? t(`${model} (zalecany)`, `${model} (recommended)`) : model,
         hint,
       })),
       initialValue: recommended.model,
@@ -398,89 +156,6 @@ const RECOMMENDED_GLOBAL: readonly CategoryId[] = CATEGORIES.filter(
   (c) => c.recommendedScope === 'global',
 ).map((c) => c.id);
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-async function ask(
-  selection: Selection,
-  options: RunOptions,
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-  personalDocument: Item | undefined,
-  personalExists: boolean,
-): Promise<Selection> {
-  const agents = answered(
-    await p.multiselect<Agent>({
-      message: 'Which agents are you setting up?',
-      options: ALL_AGENTS.map((value) => ({ value, label: AGENT_LABELS[value] })),
-      initialValues: [...selectedAgents(selection, env)],
-      required: true,
-    }),
-  );
-  const scope = answered(
-    await p.select<PlacementScope>({
-      message: 'Where should Setup AI install?',
-      options: PLACEMENT_SCOPES.map((value) => ({ value, label: SCOPE_LABELS[value] })),
-      initialValue: selection.scope ?? 'global-and-project',
-    }),
-  );
-
-  let answers: Selection = { ...selection, agents, scope };
-  const choices = () =>
-    placementChoices(answers, options.projectDir, env, platform, personalDocument);
-  if (scope === 'global-and-project') {
-    const { configs } = choices();
-    const claude = configs.filter(({ agent }) => agent === 'claude');
-    if (claude.length > 1) {
-      const instances = answered(
-        await p.multiselect<string>({
-          message: 'Which Claude Code config dirs should get the global items?',
-          options: claude.map(({ name, dir }) => ({ value: name, label: name, hint: dir })),
-          initialValues: claude.map(({ name }) => name),
-          required: false,
-        }),
-      );
-      answers = {
-        ...answers,
-        instances: [
-          ...instances,
-          ...configs.filter(({ agent }) => agent !== 'claude').map(({ name }) => name),
-        ],
-      };
-    }
-  }
-
-  async function pick(scope: Scope): Promise<string[]> {
-    const rows = choices().rows(scope);
-    if (!rows.length) return [];
-    const strictPluginHint = (item: Item) =>
-      scope === 'project' &&
-      answers.scope === 'project' &&
-      item.kind === 'plugin' &&
-      STRICT_PROJECT_PLUGIN_HINT;
-    const preselected = ({ checked, value }: (typeof rows)[number]) =>
-      checked &&
-      (value !== PERSONAL_SECTION || personalExists || selection.globalItems?.includes(value));
-    return answered(
-      await p.multiselect<string>({
-        message:
-          scope === 'global'
-            ? 'What should be installed globally?'
-            : 'What should be set up in this project?',
-        options: rows.map(({ value, label, hint, item }) => ({
-          value,
-          label,
-          hint: [hint, strictPluginHint(item)].filter(Boolean).join('; ') || undefined,
-        })),
-        initialValues: rows.filter(preselected).map(({ value }) => value),
-        required: false,
-      }),
-    );
-  }
-
-  answers = { ...answers, globalItems: scope === 'project' ? [] : await pick('global') };
-  return { ...answers, projectItems: await pick('project') };
-}
-
 function shortener(projectDir: string): (path: string) => string {
   const home = homedir();
   return (path) => {
@@ -490,37 +165,74 @@ function shortener(projectDir: string): (path: string) => string {
   };
 }
 
+const scopeLabel = (scope: Scope) => t(scope === 'project' ? 'projekt' : 'globalnie', scope);
+function itemLabel(item: Item) {
+  const batches: Record<string, string> = {
+    'engineering-rules': 'Reguły inżynierskie',
+    'context-rules': 'Reguły kontekstu',
+    'web-search-rule': 'Wyszukiwanie przez Firecrawl',
+    'op-functions': 'Polecenia 1Password',
+    'test-writing': 'test-writing: praktyki testów automatycznych',
+  };
+  return t(copy[item.id]?.[0] ?? batches[item.id] ?? item.label, item.label);
+}
 const targetLabel = (target: Target) =>
-  target.name ? `${target.scope}: ${target.name}` : target.scope;
+  target.name ? `${scopeLabel(target.scope)}: ${target.name}` : scopeLabel(target.scope);
 
 function plannedChanges({ item, target, commandCopies }: PlannedItem, platform: NodeJS.Platform) {
   const copies: Change[] = (commandCopies ?? []).map(({ path }) => ({ type: 'write-file', path }));
   return [...copies, ...planItem(item, target, platform)];
 }
 
-async function choosePlacement(options: RunOptions, env: NodeJS.ProcessEnv, machine: Machine) {
+async function choosePlacement(
+  options: RunOptions,
+  env: NodeJS.ProcessEnv,
+  machine: Machine,
+  previous?: Selection,
+) {
   const personalPath = options.answersDir && answerFiles(options.answersDir).personal;
   const personalExists = Boolean(personalPath && existsSync(personalPath));
   const canOfferPersonal = personalExists || (options.interactive && !options.dryRun);
   const personalDocument =
     personalPath && canOfferPersonal ? personalSection(personalPath) : undefined;
-  let selection: Selection = {
+  let selection: Selection = previous ?? {
     ...options,
     categories: options.only ?? DEFAULT_CATEGORIES,
     global: options.global ?? RECOMMENDED_GLOBAL,
   };
   validatePlacement(selection, selection.personal);
+  const probeBrowser =
+    options.interactive ||
+    options.globalItems?.includes('agent-browser') ||
+    options.projectItems?.includes('agent-browser') ||
+    (options.projectItems === undefined &&
+      (options.only ?? DEFAULT_CATEGORIES).includes('skills') &&
+      options.scope === 'project');
+  const readiness = probeBrowser
+    ? { agentBrowser: await checkAgentBrowser(env, options.signal) }
+    : {};
+  const context = {
+    projectDir: options.projectDir,
+    env,
+    platform: machine.platform,
+    personalDocument,
+    readiness,
+  };
   if (options.interactive) {
-    selection = await ask(
-      selection,
-      options,
-      env,
-      machine.platform,
-      personalDocument,
-      personalExists,
+    selection = await pick(
+      { ...context, selection, personalExists },
+      { startAtCatalog: !!previous },
     );
+    p.log.info(selection.agents?.join(', ') ?? '');
+    if (selection.globalItems?.length)
+      p.log.info(`${t('Globalnie', 'Global')} · ${selection.globalItems.join(', ')}`);
+    if (selection.projectItems?.length)
+      p.log.info(`${t('Projekt', 'Project')} · ${selection.projectItems.join(', ')}`);
   }
-  return placementChoices(selection, options.projectDir, env, machine.platform, personalDocument);
+  return {
+    ...placementChoices({ ...context, selection }),
+    selection,
+  };
 }
 
 type CommandCopy = NonNullable<PlannedItem['commandCopies']>[number];
@@ -531,13 +243,23 @@ async function installBundledCommands(
 ): Promise<void> {
   if (!required) return;
   if (await isUnmanagedCommand(required.path)) {
-    throw new Error(`Not overwriting an unmanaged command at ${required.path}`);
+    throw new Error(
+      t(
+        `Nie nadpiszę własnego polecenia w ${required.path}`,
+        `Not overwriting an unmanaged command at ${required.path}`,
+      ),
+    );
   }
   await writeBundledCommand(required, backups);
 
   for (const extra of extras) {
     if (await isUnmanagedCommand(extra.path)) {
-      p.log.warn(`Skipped ${basename(extra.path)}: keeping your own command at ${extra.path}`);
+      p.log.warn(
+        t(
+          `Zachowano istniejące polecenie w ${extra.path}`,
+          `Skipped ${basename(extra.path)}: keeping your own command at ${extra.path}`,
+        ),
+      );
     } else {
       await writeBundledCommand(extra, backups);
     }
@@ -557,7 +279,7 @@ async function writeBundledCommand(
 ): Promise<void> {
   const content = await readFile(new URL(from, PAYLOAD_DIR));
   const result = await writeFileAtomic(path, content, 0o755, backups);
-  p.log.message(`${result}: ${path}`);
+  logWrite(p.log.message, result, path);
 }
 
 function isManagedBy(content: string, marker: string): boolean {
@@ -580,14 +302,23 @@ function preflightWrites(
   projectDir: string,
   platform: NodeJS.Platform,
 ): void {
-  if (!planned.some(({ target }) => target.strictProject)) return;
-  const paths = planned.flatMap((entry) =>
-    plannedChanges(entry, platform).map((change) => {
-      if ('path' in change) return change.path;
-      throw new Error(`Not a project-local write: ${describeChange(change)}`);
-    }),
-  );
-  assertProjectWrites(projectDir, paths);
+  // Mixed installs may also include machine-wide wt commands. Check only the project's own targets.
+  const paths = planned
+    .filter((entry) => entry.target.scope === 'project')
+    .flatMap((entry) =>
+      planItem(entry.item, entry.target, platform).flatMap((change) => {
+        if ('path' in change) return [change.path];
+        if (entry.item.kind === 'skill' && change.type === 'run') return [];
+        if (entry.item.kind === 'plugin' && change.type === 'run') {
+          if (entry.target.agent !== 'omp') return [join(entry.target.dir, 'settings.json')];
+          return ['installed_plugins.json', 'omp-plugins.lock.json', 'node_modules'].map((path) =>
+            join(entry.target.dir, 'plugins', path),
+          );
+        }
+        throw new Error(`Not a project-local write: ${describeChange(change)}`);
+      }),
+    );
+  if (paths.length) assertProjectWrites(projectDir, paths);
 }
 
 async function attachEmbedding(
@@ -622,14 +353,17 @@ function planSummary(
   return planned
     .map((entry) => {
       const { item, target, forced } = entry;
-      const claudeOnly =
-        target.scope === 'project' &&
-        agents.length > 1 &&
-        consumersOf(item, 'project').length === 1;
+      const recipients = target.name
+        ? []
+        : agents.filter(
+            (a) =>
+              consumersOf(item, target.scope).includes(a) &&
+              (target.scope === 'project' || a === target.agent),
+          );
       const scope = [
         targetLabel(target),
-        forced && 'the only scope it supports',
-        claudeOnly && 'Claude Code only',
+        forced && t('jedyny dostępny zakres', 'the only scope it supports'),
+        recipients.join(', '),
       ]
         .filter(Boolean)
         .join(', ');
@@ -643,13 +377,16 @@ function planSummary(
         changes.splice(entry.commandCopies?.length ?? 0, 0, change);
         showImport = false;
       }
-      const lines = changes.map((change) => `    ${describeChange(change, shorten)}`);
-      return [`${item.label} (${scope})`, ...lines].join('\n');
+      const lines = changes.map(
+        (change) => `    ${describeChange(change, shorten, t('pl', 'en'))}`,
+      );
+      return [`${itemLabel(item)} (${scope})`, ...lines].join('\n');
     })
     .join('\n');
 }
 
-function logAgentSkips(planned: readonly PlannedItem[], agents: readonly Agent[]): void {
+function agentSkips(planned: readonly PlannedItem[], agents: readonly Agent[]) {
+  const notes: string[] = [];
   for (const agent of agents) {
     const skipped = [
       ...new Set(
@@ -658,145 +395,680 @@ function logAgentSkips(planned: readonly PlannedItem[], agents: readonly Agent[]
           .map(({ item }) => item.id),
       ),
     ];
-    if (skipped.length) p.log.info(`Not set up for ${agent}: ${skipped.join(', ')}`);
+    if (skipped.length)
+      notes.push(
+        t(
+          `Pominięto dla ${agent} — ${skipped.join(', ')}`,
+          `Not set up for ${agent}: ${skipped.join(', ')}`,
+        ),
+      );
   }
+  return notes;
 }
 
 export async function run(options: RunOptions): Promise<PlannedItem[]> {
-  p.intro('setup-ai');
+  if (!options.interactive) return configure(options);
+  return p.withSession((signal) => configure({ ...options, signal }));
+}
 
+async function configure(options: RunOptions): Promise<PlannedItem[]> {
+  p.intro('setup-ai');
+  const draft = createAnswerDraft();
   const env = options.env ?? process.env;
   const machine = options.machine ?? detectMachine();
   const platform = machine.platform;
-  const placement = await choosePlacement(options, env, machine);
-  let planned = placement.resolve();
-  for (const item of placement.skippedPlatform()) {
-    p.log.info(`Skipped on ${platform}: ${item.label} (${item.platforms?.join(', ')} only)`);
-  }
-  if (planned.length === 0) {
-    p.outro('Nothing to set up.');
+  let previous: Selection | undefined;
+
+  while (true) {
+    draft.writes.clear();
+    const placement = await choosePlacement(options, env, machine, previous);
+    const skips = placementSkips(placement, platform);
+    let planned = placement.resolve();
+    if (planned.length === 0) {
+      await reportNothingToSetUp(skips, options.interactive);
+      return planned;
+    }
+    if (rejectHomeProject(planned, options, env)) return [];
+
+    const shared = placeSharedInstructions(planned);
+    planned = shared.planned;
+    skips.push(...shared.skips);
+    if (!planned.length) {
+      p.outro(t('Brak dalszych elementów.', 'Nothing else to set up.'));
+      return planned;
+    }
+    preflightConfiguredProject(planned, options, platform);
+
+    const credentials = await resolveCredentials(planned, options, env);
+    if (credentials.action === 'back') {
+      previous = placement.selection;
+      continue;
+    }
+    if (credentials.action === 'cancel') {
+      p.cancel(t('Nic nie zainstalowano.', 'Nothing was installed.'));
+      return [];
+    }
+    planned = credentials.planned;
+    skips.push(...credentials.skips);
+    const { notices } = credentials;
+    if (!planned.length) {
+      const reasons = [...skips, ...notices].join('\n');
+      await presentText(options.interactive, reasons, t('Pominięto wszystko', 'All items skipped'));
+      p.outro(t('Nic nie zainstalowano.', 'Nothing was installed.'));
+      return [];
+    }
+    notices.push(...testRuleNotices(planned, options));
+    if (notices.length)
+      await presentText(options.interactive, notices.join('\n'), t('Wymagania', 'Requirements'));
+
+    const configured = await collectAnswers(planned, placement, options, env, platform, draft);
+    planned = configured.planned;
+    notices.push(...configured.notices);
+    skips.push(...configured.skips);
+    await attachEmbedding(planned, options, machine);
+
+    if (options.interactive) p.stage(() => t('Przegląd zmian', 'Review changes'), 'review');
+    const compatibility = agentSkips(planned, placement.agents);
+    for (const skip of [...skips, ...compatibility]) p.log.info(skip);
+    const decision = await confirmPlan(options, () =>
+      previewChanges(
+        planned,
+        placement.agents,
+        options.projectDir,
+        platform,
+        draft,
+        options.answersDir && answerFiles(options.answersDir).personal,
+        [...skips, ...compatibility, ...notices],
+        shared.importPath,
+      ),
+    );
+    if (decision === 'back') {
+      previous = placement.selection;
+      continue;
+    }
+    if (decision === 'stop') return planned;
+
+    options.signal?.throwIfAborted();
+    await new InstallRun({
+      planned,
+      options,
+      platform,
+      draft,
+      references: credentials.references,
+      importPath: shared.importPath,
+      reportNotes: {
+        skips,
+        compatibility,
+        issues: [],
+        actions: [...credentials.reminders, ...credentials.notes],
+      },
+    }).start();
     return planned;
   }
-  // Here ./.claude is ~/.claude, and project hooks there point at $CLAUDE_PROJECT_DIR, which breaks in every other project.
+}
+
+type Placement = Awaited<ReturnType<typeof choosePlacement>>;
+
+function placementSkips(placement: Placement, platform: NodeJS.Platform): string[] {
+  return [
+    ...placement
+      .skippedDependencies()
+      .map(({ id, requires }) =>
+        t(`Pominięto ${id}. Wymaga ${requires.id}.`, `Skipped ${id}. Requires ${requires.id}.`),
+      ),
+    ...placement
+      .skippedPlatform()
+      .map((item) =>
+        t(
+          `Pominięto na ${platform} — ${itemLabel(item)}`,
+          `Skipped on ${platform}: ${itemLabel(item)} (${item.platforms?.join(', ')} only)`,
+        ),
+      ),
+  ];
+}
+
+async function reportNothingToSetUp(skips: readonly string[], interactive: boolean) {
+  const title = t('Brak elementów do skonfigurowania.', 'Nothing to set up.');
+  for (const skip of skips) p.log.info(skip);
+  if (interactive) await p.details(skips.join('\n'), title);
+  p.outro(title);
+}
+
+/** In the home directory ./.claude is ~/.claude, and project hooks there point at $CLAUDE_PROJECT_DIR, which breaks in every other project. */
+function rejectHomeProject(
+  planned: readonly PlannedItem[],
+  options: RunOptions,
+  env: NodeJS.ProcessEnv,
+): boolean {
   const projectCategories = [
     ...new Set(
       planned.filter(({ target }) => target.scope === 'project').map(({ item }) => item.category),
     ),
   ];
-  if (projectCategories.length > 0 && isHomeDir(options.projectDir, env)) {
-    const globalAdvice =
-      options.scope === 'project' || options.projectItems
-        ? ''
-        : `, or install them globally: --global ${projectCategories.join(',')}`;
-    p.cancel(
+  if (projectCategories.length === 0 || !isHomeDir(options.projectDir, env)) return false;
+
+  const globalAdvice =
+    options.scope === 'project' || options.projectItems
+      ? ''
+      : `, or install them globally: --global ${projectCategories.join(',')}`;
+  p.cancel(
+    t(
+      'Nie można instalować ustawień projektu w katalogu domowym. Uruchom setup-ai z katalogu projektu.',
       `Project items cannot go to your home directory. Run setup-ai from a project${globalAdvice}`,
-    );
-    process.exitCode = 1;
-    return [];
-  }
-  let importPath: string | undefined;
+    ),
+  );
+  process.exitCode = 1;
+  return true;
+}
+
+/** Without a usable shared document, the items that need it are left out and the rest goes on. */
+function placeSharedInstructions(planned: PlannedItem[]): {
+  planned: PlannedItem[];
+  skips: string[];
+  importPath?: string;
+} {
   try {
-    importPath = prepareSharedProject(planned);
+    return { planned, skips: [], importPath: prepareSharedProject(planned) };
   } catch (error) {
     if (planned.some(({ target }) => target.strictProject)) throw error;
-    p.log.info(`Skipping shared project instructions: ${messageOf(error)}`);
-    planned = planned.filter(({ target }) => !target.projectDocument?.shared);
-    if (!planned.length) {
-      p.outro('Nothing else to set up.');
-      return planned;
-    }
+    const skip =
+      t('Pominięto wspólne instrukcje projektu — ', 'Skipping shared project instructions: ') +
+      messageOf(error);
+    p.log.info(skip);
+    return {
+      planned: planned.filter(({ target }) => !target.projectDocument?.shared),
+      skips: [skip],
+    };
   }
-  const files = options.answersDir && answerFiles(options.answersDir);
-  if (files) {
-    planned = await withAnswers(planned, options, files, placement.configs, env, platform);
-    planned = await withModelSettings(planned, options, files.models);
-  }
-  preflightWrites(planned, options.projectDir, platform);
-  await attachEmbedding(planned, options, machine);
-  p.note(planSummary(planned, placement.agents, options.projectDir, platform, importPath), 'Plan');
-  logAgentSkips(planned, placement.agents);
-  if (options.dryRun) {
-    p.outro('Dry run: nothing was written.');
-    return planned;
-  }
-  if (options.interactive && !answered(await p.confirm({ message: 'Install?' }))) {
-    p.cancel('Nothing was installed.');
-    return planned;
-  }
+}
 
-  const backups = new Set<string>();
-  if (options.interactive && files && planned.some(({ item }) => item.id === PERSONAL_SECTION)) {
-    await writePersonalSection(options, files.personal, backups);
-    if (!existsSync(files.personal)) {
-      planned = planned.filter(({ item }) => item.id !== PERSONAL_SECTION);
-    }
+function preflightConfiguredProject(
+  planned: readonly PlannedItem[],
+  { dryRun, projectDir }: RunOptions,
+  platform: NodeJS.Platform,
+) {
+  if (!dryRun || existsSync(projectDir)) preflightWrites(planned, projectDir, platform);
+}
+
+async function resolveCredentials(
+  planned: PlannedItem[],
+  { interactive, dryRun }: RunOptions,
+  env: NodeJS.ProcessEnv,
+) {
+  if (interactive) p.stage(() => t('Wymagania', 'Requirements'), 'requirements');
+  const gaps = await sharedProfileBlockers(planned, env);
+  const gapReasons = [...new Set(gaps.values())];
+  const choices = await credentialChoices(planned, {
+    interactive,
+    dryRun,
+    env,
+    coverage: (entry) => [affectedBySkip(planned, entry), ...gapReasons].filter(Boolean).join('\n'),
+  });
+  if (choices.action !== 'continue') return { ...choices, planned, skips: [], notices: [] };
+
+  const excluded = credentialExclusions(planned, choices.skipped, choices.deferred);
+  if (interactive) for (const entry of gaps.keys()) excluded.add(entry);
+  const kept = planned.filter((entry) => !excluded.has(entry));
+  return {
+    ...choices,
+    planned: kept,
+    skips: [...excluded].map(
+      ({ item, target }) =>
+        `${t('Pominięto ', 'Skipped ') + itemLabel(item)} · ${targetLabel(target)}`,
+    ),
+    notices: [
+      ...choices.notes,
+      ...gapReasons,
+      ...(await requirements(kept, env, choices.references)),
+    ],
+  };
+}
+
+function testRuleNotices(planned: readonly PlannedItem[], options: RunOptions): string[] {
+  const notices: string[] = [];
+  if (usesLegacyTestWriting(options))
+    notices.push(
+      t(
+        'Stary wpis test-writing wybiera teraz Testy razem z pluginem w tym samym zakresie.',
+        'Legacy test-writing now selects Tests together with the plugin in the same scope.',
+      ),
+    );
+  const ruleFilterDropsTests =
+    options.only?.includes('engineering-plugins') &&
+    options.rules &&
+    !options.rules.includes('tests') &&
+    !planned.some(({ item }) => item.id === 'tests');
+  if (ruleFilterDropsTests)
+    notices.push(
+      t(
+        'Filtr reguł pomija Testy. Razem z nimi pominięto plugin test-writing. Dodaj tests do listy reguł, aby zainstalować oba elementy.',
+        'The rule filter excludes Tests and its test-writing plugin. Add tests to the rule list to install both.',
+      ),
+    );
+  return notices;
+}
+
+async function collectAnswers(
+  selected: PlannedItem[],
+  placement: Placement,
+  options: RunOptions,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  draft: AnswerDraft,
+) {
+  const asks = options.interactive && !options.dryRun;
+  if (options.interactive) p.stage(() => t('Konfiguracja', 'Configuration'), 'configuration');
+  const notices = await configureCollegium(selected, env, asks, options);
+
+  let planned = selected;
+  if (options.answersDir) {
+    const files = answerFiles(options.answersDir);
+    planned = await withAnswers(planned, options, files, placement.configs, env, platform, draft);
+    planned = await withModelSettings(planned, options, files.models, draft);
+    if (asks) planned = await withPersonalSection(planned, options, files.personal, draft);
   }
+  planned = await withProjectAnswers(planned, draft, asks);
+  preflightConfiguredProject(planned, options, platform);
 
-  const abort = new AbortController();
-  const onSigint = () => abort.abort();
-  process.once('SIGINT', onSigint);
+  const skips = evalSkips(placement, draft);
+  const hasPersonal = (entries: readonly PlannedItem[]) =>
+    entries.some(({ item }) => item.id === PERSONAL_SECTION);
+  if (hasPersonal(selected) && !hasPersonal(planned))
+    skips.unshift(
+      t(
+        'Pominięto sekcję osobistą zgodnie z wyborem w konfiguracji.',
+        'Personal section skipped during configuration.',
+      ),
+    );
+  return { planned, notices, skips };
+}
 
-  const failed: string[] = [];
-  let blockedByCommand: Item | undefined;
-  for (const [index, { item, target, commandCopies }] of planned.entries()) {
-    if (abort.signal.aborted) break;
-    if (item === blockedByCommand) continue;
-    const title = `${item.label} (${targetLabel(target)})`;
-    // The plan keeps each item's targets adjacent and gives them the same item object.
-    if (planned[index - 1]?.item !== item) {
-      p.log.step(planned[index + 1]?.item === item ? `${item.label} (${target.scope})` : title);
-    }
-    if (commandCopies) {
-      try {
-        await installBundledCommands(commandCopies, backups);
-      } catch (error) {
-        blockedByCommand = item;
-        failed.push(title);
-        p.log.error(`${title}: ${messageOf(error)}`);
-        continue;
-      }
-    }
-    try {
-      if (importPath && target.projectDocument?.shared) {
-        await updateClaudeMd(importPath, [PROJECT_IMPORT_SECTION], backups);
-        importPath = undefined;
-      }
-      await installItem(
-        item,
-        target,
-        {
-          log: (line) => p.log.message(stripVTControlCharacters(line)),
-          interactive: options.interactive,
-          signal: abort.signal,
-          backups,
-        },
-        platform,
+function evalSkips({ agents, selection }: Placement, draft: AnswerDraft): string[] {
+  return (['global', 'project'] as const).flatMap((scope) => {
+    const items = selection[scope === 'global' ? 'globalItems' : 'projectItems'];
+    if (!items?.includes('evals')) return [];
+    return agents
+      .filter((agent) => draft[scope].evals[agent] === null)
+      .map((agent) =>
+        t(
+          `Pominięto Evals dla ${agent} (${scopeLabel(scope)}) zgodnie z wyborem.`,
+          `Skipped Evals for ${agent} (${scope}) by choice.`,
+        ),
       );
-    } catch (error) {
-      failed.push(title);
-      p.log.error(`${title}: ${messageOf(error)}`);
+  });
+}
+
+async function confirmPlan(
+  { interactive, dryRun }: RunOptions,
+  summary: () => string,
+): Promise<'install' | 'back' | 'stop'> {
+  if (dryRun) {
+    await presentText(interactive, summary(), 'Plan');
+    p.outro(t('Symulacja zakończona. Nic nie zapisano.', 'Dry run: nothing was written.'));
+    return 'stop';
+  }
+  if (!interactive) {
+    p.note(summary(), 'Plan');
+    return 'install';
+  }
+
+  const choice = await p.select({
+    context: summary,
+    message: () => t('Przejrzyj plan przed zapisem', 'Review the plan before writing'),
+    options: [
+      { value: 'install', label: () => t('Zainstaluj', 'Install') },
+      { value: 'back', label: () => t('Wstecz do katalogu', 'Back to catalog') },
+      { value: 'cancel', label: () => t('Anuluj', 'Cancel') },
+    ],
+    initialValue: 'install',
+    escapeValue: 'back',
+  });
+  if (choice === 'install' || choice === 'back') return choice;
+  p.cancel(t('Nic nie zainstalowano.', 'Nothing was installed.'));
+  return 'stop';
+}
+
+function affectedBySkip(planned: readonly PlannedItem[], entry: PlannedItem) {
+  const affected = [...credentialExclusions(planned, new Set([entry]), new Set())]
+    .filter((p) => p !== entry)
+    .map((p) => itemLabel(p.item));
+  return affected.length
+    ? t('Pominięcie serwera pominie też ', 'Skipping this server also skips ') + affected.join(', ')
+    : '';
+}
+
+function previewChanges(
+  planned: readonly PlannedItem[],
+  agents: readonly Agent[],
+  projectDir: string,
+  platform: NodeJS.Platform,
+  draft: AnswerDraft,
+  personalPath: string | undefined,
+  notes: readonly string[],
+  importPath?: string,
+) {
+  const preview = [
+    ...(draft.personal && personalPath && draft.writes.has(personalPath) ? [draft.personal] : []),
+    planSummary(planned, agents, projectDir, platform, importPath),
+    ...[...draft.writes.keys()].map((path) => t('Zapisz odpowiedzi · ', 'Save answers · ') + path),
+  ];
+  const projectPlugins = planned.filter(
+    ({ item, target }) => item.kind === 'plugin' && target.scope === 'project',
+  );
+  if (projectPlugins.length) {
+    preview.push(
+      t(
+        'Pluginy projektu używają marketplace i pamięci podręcznej użytkownika. Po instalacji otwórz nową sesję.',
+        'Project plugins use the agent’s marketplace and user cache. Open a new session after setup.',
+      ) +
+        (projectPlugins.some(({ target }) => target.agent === 'claude')
+          ? t(
+              ' W otwartej sesji Claude Code uruchom /reload-plugins.',
+              ' In an open Claude Code session, run /reload-plugins.',
+            )
+          : ''),
+    );
+  }
+  return [...preview, ...notes].join('\n');
+}
+
+async function presentText(interactive: boolean, content: string, title: string) {
+  if (interactive) await p.details(content, title);
+  else p.note(content, title);
+}
+
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
+const entryTitle = ({ item, target }: PlannedItem) => `${itemLabel(item)} (${targetLabel(target)})`;
+
+interface InstallPlan {
+  planned: PlannedItem[];
+  options: RunOptions;
+  platform: NodeJS.Platform;
+  draft: AnswerDraft;
+  references: ReadonlyMap<PlannedItem, ReadonlyMap<string, string>>;
+  reportNotes: ReportNotes;
+  importPath?: string;
+}
+
+/** One confirmed plan, installed and retried until the user finishes. */
+class InstallRun {
+  private planned: PlannedItem[];
+  private references: InstallPlan['references'];
+  private reportNotes: ReportNotes;
+  private importPath?: string;
+  private lastStarted?: Item;
+  private readonly options: RunOptions;
+  private readonly platform: NodeJS.Platform;
+  private readonly draft: AnswerDraft;
+  private readonly commands: readonly PlannedItem[];
+  private readonly commandsDone = new Set<Item>();
+  private readonly results: Results = new Map();
+  private readonly backups = new Set<string>();
+  private readonly abort = new AbortController();
+  private readonly signal: AbortSignal;
+
+  constructor(plan: InstallPlan) {
+    this.planned = plan.planned;
+    this.references = plan.references;
+    this.reportNotes = plan.reportNotes;
+    this.importPath = plan.importPath;
+    this.options = plan.options;
+    this.platform = plan.platform;
+    this.draft = plan.draft;
+    this.commands = plan.planned.filter((entry) => entry.commandCopies);
+    const outer = plan.options.signal;
+    this.signal = outer ? AbortSignal.any([outer, this.abort.signal]) : this.abort.signal;
+  }
+
+  async start() {
+    for (;;) {
+      const answerFailures = await this.attemptInstall();
+      if (this.signal.aborted) return this.stopInterrupted();
+
+      const summary = await summarizeAttempt(
+        this.results,
+        this.backups,
+        answerFailures,
+        this.reportNotes,
+      );
+      const retry = await showReport({
+        content: summary.content,
+        errors: summary.errors,
+        interactive: this.options.interactive,
+        signal: this.signal,
+      });
+      if (retry && !this.signal.aborted && (await this.prepareRetry())) continue;
+      return finishRun(summary);
     }
   }
-  process.off('SIGINT', onSigint);
 
-  if (abort.signal.aborted) {
-    p.cancel('Interrupted; files already written are complete, the rest was skipped.');
-    process.exit(130);
+  private async attemptInstall(): Promise<string[]> {
+    const { interactive, projectDir, env = process.env } = this.options;
+    if (interactive) p.stage(() => t('Instalacja', 'Installation'), 'installation');
+    preflightWrites(this.planned, projectDir, this.platform);
+    if (this.importPath) assertProjectWrites(projectDir, [this.importPath]);
+
+    this.lastStarted = undefined;
+    const onStopSignal = () => this.abort.abort();
+    for (const name of STOP_SIGNALS) process.once(name, onStopSignal);
+    try {
+      const answerFailures = await this.saveAnswers();
+      await execute(this.planned, this.results, {
+        blockers: await installationBlockers(this.planned, env, this.results),
+        signal: this.signal,
+        log: (line) => p.log.message(line),
+        start: (entry) => this.announce(entry),
+        failed: (entry, reason) => p.log.error(`${entryTitle(entry)}: ${reason}`),
+        run: (entry, successfulPlugins, log) => this.installEntry(entry, successfulPlugins, log),
+      });
+      return answerFailures;
+    } finally {
+      for (const name of STOP_SIGNALS) process.off(name, onStopSignal);
+    }
   }
-  if (failed.length > 0) {
-    process.exitCode = 1;
-    p.outro(`Done with errors in: ${failed.join(', ')}`);
-    return planned;
+
+  private async saveAnswers(): Promise<string[]> {
+    const failures: string[] = [];
+    for (const [path, error] of await commitAnswerDraft(this.draft, this.backups, this.signal)) {
+      const message =
+        t(`Zapis odpowiedzi w ${path}`, `Save answers to ${path}`) +
+        ' — ' +
+        cleanDiagnostic(messageOf(error));
+      failures.push(message);
+      p.log.error(message);
+    }
+    return failures;
   }
-  const leftovers = await removeInstallBackups(backups);
-  for (const { path, error } of leftovers) {
-    p.log.error(`Could not remove backup ${path}: ${messageOf(error)}`);
+
+  private announce(entry: PlannedItem) {
+    const { planned, results } = this;
+    if (this.options.interactive)
+      installProgress({ planned, results, current: entry, title: entryTitle });
+    const { item, target } = entry;
+    if (this.lastStarted !== item)
+      p.log.step(
+        planned.filter((other) => other.item === item).length > 1
+          ? `${itemLabel(item)} (${scopeLabel(target.scope)})`
+          : entryTitle(entry),
+      );
+    this.lastStarted = item;
   }
-  if (leftovers.length > 0) {
-    process.exitCode = 1;
-    p.outro('Installed, but could not remove some backups.');
-  } else {
-    p.outro('Done.');
+
+  private async installEntry(entry: PlannedItem, successfulPlugins: ReadonlySet<string>, log: Log) {
+    const { item, target } = entry;
+    const copies = this.commands.find((command) => command.item === item)?.commandCopies;
+    if (copies && !this.commandsDone.has(item)) {
+      await installBundledCommands(copies, this.backups);
+      this.commandsDone.add(item);
+    }
+    if (this.importPath && target.projectDocument?.shared) {
+      await updateClaudeMd(this.importPath, [PROJECT_IMPORT_SECTION], this.backups);
+      this.importPath = undefined;
+    }
+    await installItem(
+      item,
+      target,
+      {
+        log,
+        interactive: this.options.interactive,
+        withTerminal: withPlainTerminal,
+        signal: this.signal,
+        backups: this.backups,
+        successfulPlugins,
+        oppReferences: this.references.get(entry),
+      },
+      this.platform,
+    );
   }
-  return planned;
+
+  private stopInterrupted() {
+    const retained = [...this.backups].filter((path) => existsSync(path));
+    p.cancel(
+      t(
+        'Przerwano. Zapisane pliki są kompletne. Pozostałe pominięto.',
+        'Interrupted; files already written are complete, the rest was skipped.',
+      ) +
+        '\n' +
+        report(
+          {
+            results: this.results,
+            title: entryTitle,
+            backups: retained,
+            notes: this.reportNotes,
+          },
+          true,
+        ),
+    );
+    if (!this.options.interactive) process.exit(130);
+    process.exitCode = 130;
+  }
+
+  /** Asks again for the missing credentials; false when the user gives up on the retry. */
+  private async prepareRetry(): Promise<boolean> {
+    const { env = process.env } = this.options;
+    const pending = [...this.results]
+      .filter(([, result]) => !isComplete(result))
+      .map(([entry]) => entry);
+    p.stage(() => t('Wymagania', 'Requirements'), 'requirements');
+    const decision = await credentialChoices(pending, {
+      interactive: true,
+      dryRun: false,
+      env,
+      retry: true,
+      coverage: (entry) => affectedBySkip(this.planned, entry),
+    });
+    if (decision.action !== 'continue') return false;
+
+    this.references = decision.references;
+    const excluded = credentialExclusions(this.planned, decision.skipped, decision.deferred);
+    this.planned = this.planned.filter((entry) => !excluded.has(entry));
+    const { skips, actions } = this.reportNotes;
+    this.reportNotes = {
+      ...this.reportNotes,
+      skips: [...skips, ...[...excluded].map(entryTitle)],
+      actions: [...new Set([...actions, ...decision.reminders, ...decision.notes])],
+    };
+    const notes = await requirements(
+      pending.filter((entry) => !excluded.has(entry)),
+      env,
+      this.references,
+    );
+    for (const entry of pending) this.results.delete(entry);
+    if (notes.length) await p.details(notes.join('\n'), t('Wymagania', 'Requirements'));
+    return true;
+  }
+}
+
+function finishRun({ failed, errors }: AttemptSummary) {
+  if (!errors) {
+    p.outro(t('Gotowe.', 'Done.'));
+    return;
+  }
+  process.exitCode = 1;
+  p.cancel(
+    failed.length
+      ? t(`Błędy instalacji — ${failed.join(', ')}`, `Done with errors in: ${failed.join(', ')}`)
+      : t(
+          'Zainstalowano, ale nie udało się usunąć części kopii zapasowych.',
+          'Installed, but could not remove some backups.',
+        ),
+  );
+}
+
+interface AttemptSummary {
+  failed: string[];
+  content: ReportContent;
+  errors: boolean;
+}
+
+async function summarizeAttempt(
+  results: Results,
+  backups: Set<string>,
+  answerFailures: readonly string[],
+  reportNotes: ReportNotes,
+): Promise<AttemptSummary> {
+  const failed = [...results].filter(([, r]) => !isComplete(r)).map(([entry]) => entryTitle(entry));
+  failed.push(...answerFailures);
+  const leftovers = failed.length ? [] : await removeInstallBackups(backups);
+  const cleanupIssues = leftovers.map(
+    ({ path, error }) =>
+      t(`Nie udało się usunąć kopii ${path}`, `Could not remove backup ${path}`) +
+      ' — ' +
+      cleanDiagnostic(messageOf(error)),
+  );
+  for (const issue of cleanupIssues) p.log.error(issue);
+  const retained = failed.length
+    ? [...backups].filter((path) => existsSync(path))
+    : leftovers.map((f) => f.path);
+  const notes: ReportNotes = {
+    ...reportNotes,
+    issues: answerFailures,
+    cleanupIssues,
+    actions: [
+      ...reportNotes.actions,
+      ...collegiumActions(
+        [...results].filter(([, result]) => isComplete(result)).map(([entry]) => entry),
+      ),
+    ],
+  };
+  const errors = failed.length > 0 || leftovers.length > 0;
+  const content = { results, title: entryTitle, backups: retained, notes };
+  return { failed, content, errors };
+}
+
+interface ReportOptions {
+  content: ReportContent;
+  errors: boolean;
+  interactive: boolean;
+  signal: AbortSignal;
+}
+async function showReport({ content, errors, interactive, signal }: ReportOptions) {
+  const heading = () =>
+    errors ? t('Instalacja z błędami', 'Installation errors') : t('Podsumowanie', 'Summary');
+  if (!interactive) {
+    p.note(report(content, true), heading());
+    return false;
+  }
+
+  p.stage(heading, 'summary');
+  let retry = false;
+  do {
+    const action = await p.select({
+      message: heading,
+      context: () => report(content),
+      initialValue: 'finish',
+      options: [
+        ...(errors ? [{ value: 'retry', label: () => t('Ponów nieudane', 'Retry failed') }] : []),
+        { value: 'details', label: () => t('Pokaż szczegóły', 'Show details') },
+        { value: 'finish', label: () => t('Zakończ', 'Finish') },
+      ],
+    });
+    if (action === 'details') await p.details(() => report(content, true), heading);
+    else {
+      retry = action === 'retry';
+      break;
+    }
+  } while (!signal.aborted);
+  return retry;
 }

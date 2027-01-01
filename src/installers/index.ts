@@ -1,4 +1,5 @@
 import type { Item, ItemKind } from '../catalog/types.ts';
+import { BROWSER_RUNTIME } from '../dependencies.ts';
 import type { Target } from '../target.ts';
 import { AgentBrowserInstaller } from './agent-browser.ts';
 import { ExternalInstaller } from './external.ts';
@@ -20,7 +21,7 @@ const installers: { [K in ItemKind]: Installer<Extract<Item, { kind: K }>> } = {
 };
 
 function installerFor(item: Item, platform: NodeJS.Platform): Installer<Item> {
-  if (item.kind === 'installer' && item.id === 'agent-browser-runtime') {
+  if (item.kind === 'installer' && item.id === BROWSER_RUNTIME) {
     return new AgentBrowserInstaller(platform);
   }
   return installers[item.kind] as Installer<Item>;

@@ -5,14 +5,15 @@ import { BACKUP_SUFFIX } from './fs.ts';
 // Linux's MAXSYMLINKS: the kernel itself fails with ELOOP past this depth.
 const MAX_SYMLINK_HOPS = 40;
 
+export function isInside(base: string, path: string): boolean {
+  const rel = relative(base, path);
+  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
 /** Refuse project writes whose destination or recovery copy escapes the project. */
 export function assertProjectWrites(projectDir: string, paths: readonly string[]): void {
   const root = resolve(projectDir);
   const realRoot = realpathSync(root);
-  const inside = (base: string, path: string) => {
-    const rel = relative(base, path);
-    return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-  };
   const fail = (path: string): never => {
     throw new Error(`Project write escapes ${root}: ${path}`);
   };
@@ -27,11 +28,11 @@ export function assertProjectWrites(projectDir: string, paths: readonly string[]
       if (!part || part === '.') continue;
       if (part === '..') {
         current = dirname(current);
-        if (!inside(realRoot, current)) fail(current);
+        if (!isInside(realRoot, current)) fail(current);
         continue;
       }
       const next = resolve(current, part);
-      if (!inside(realRoot, next)) fail(next);
+      if (!isInside(realRoot, next)) fail(next);
       if (!lstatSync(next, { throwIfNoEntry: false })?.isSymbolicLink()) {
         current = next;
         continue;
@@ -56,7 +57,7 @@ export function assertProjectWrites(projectDir: string, paths: readonly string[]
 
   for (const path of paths) {
     const absolute = resolve(path);
-    if (!inside(root, absolute)) fail(absolute);
+    if (!isInside(root, absolute)) fail(absolute);
     const mapped = resolve(realRoot, relative(root, absolute));
     const destination = resolveWithin(mapped);
     const stat = lstatSync(destination, { throwIfNoEntry: false });

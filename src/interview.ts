@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { stripVTControlCharacters } from 'node:util';
 import { NonZeroExitError } from 'tinyexec';
-import { capture } from './exec.ts';
+import { capture, withTimeout } from './exec.ts';
+import { redactCredentials } from './redact.ts';
 import { PAYLOAD_DIR } from './target.ts';
 
 export interface Turn {
@@ -44,14 +45,62 @@ export interface InterviewUi {
 /** Five topics plus a follow-up each. */
 export const MAX_QUESTIONS = 10;
 
+const AUTH_TIMEOUT = 5_000;
+const TURN_TIMEOUT = 120_000;
+
+export type ClaudeInterviewStatus = 'ready' | 'missing-cli' | 'login-required' | 'unknown';
+
+function claudeEnv(env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv {
+  // A session marks itself with CLAUDECODE, and `claude -p` refuses to start inside one.
+  return { ...(env ?? process.env), CLAUDECODE: undefined };
+}
+
+/** Reads local authentication status without sending a prompt or printing account details. */
+export async function claudeInterviewStatus(
+  env?: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<ClaudeInterviewStatus> {
+  signal?.throwIfAborted();
+  const childEnv = claudeEnv(env);
+  let output: string;
+  try {
+    output = await capture(
+      { cmd: 'claude', args: ['auth', 'status', '--json'] },
+      { cwd: tmpdir(), env: childEnv, signal: withTimeout(AUTH_TIMEOUT, signal) },
+    );
+  } catch (error) {
+    signal?.throwIfAborted();
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing-cli';
+    if (!(error instanceof NonZeroExitError)) return 'unknown';
+    output = error.output?.stdout ?? '';
+  }
+  signal?.throwIfAborted();
+  try {
+    const { loggedIn } = JSON.parse(output) as { loggedIn?: unknown };
+    if (loggedIn === true) return 'ready';
+    // Older versions may miss credentials supplied directly through the environment.
+    const credentialInEnv =
+      childEnv.CLAUDE_CODE_OAUTH_TOKEN ||
+      childEnv.ANTHROPIC_API_KEY ||
+      childEnv.ANTHROPIC_AUTH_TOKEN ||
+      childEnv.CLAUDE_CODE_USE_BEDROCK ||
+      childEnv.CLAUDE_CODE_USE_VERTEX ||
+      childEnv.CLAUDE_CODE_USE_FOUNDRY;
+    if (loggedIn === false && !credentialInEnv) return 'login-required';
+  } catch {
+    // Older versions may lack the status command or its JSON output.
+  }
+  return 'unknown';
+}
+
 /** `prompt` is the system prompt's path inside `payload/`. */
 export function claudeInterviewer(
   env?: NodeJS.ProcessEnv,
   prompt = 'setup-ai/interview.md',
+  options: { signal?: AbortSignal; timeout?: number } = {},
 ): Interviewer {
   const systemPrompt = readFile(new URL(prompt, PAYLOAD_DIR), 'utf8');
-  // A session marks itself with CLAUDECODE, and `claude -p` refuses to start inside one.
-  const childEnv = { ...env, CLAUDECODE: undefined };
+  const childEnv = claudeEnv(env);
   return async (message, sessionId) => {
     const args = [
       '-p',
@@ -66,26 +115,43 @@ export function claudeInterviewer(
       JSON.stringify(TURN_SCHEMA),
       ...(sessionId ? ['--resume', sessionId] : []),
     ];
-    // A neutral cwd keeps the project's CLAUDE.md out of the interview; answers go on stdin.
     let stdout: string;
+    const signal = withTimeout(options.timeout ?? TURN_TIMEOUT, options.signal);
+    signal.throwIfAborted();
     try {
+      // A neutral cwd keeps the project's CLAUDE.md out of the interview; answers go on stdin.
       stdout = await capture(
         { cmd: 'claude', args },
-        { cwd: tmpdir(), env: childEnv, stdin: message },
+        { cwd: tmpdir(), env: childEnv, stdin: message, signal },
       );
     } catch (error) {
+      options.signal?.throwIfAborted();
+      signal.throwIfAborted();
       // tinyexec's own message quotes the whole command, the system prompt and schema included.
-      if (error instanceof NonZeroExitError) throw interviewFailure(error);
+      if (error instanceof NonZeroExitError) throw interviewFailure(error, childEnv);
       throw error;
     }
-    const out = JSON.parse(stdout) as {
+    signal.throwIfAborted();
+    let out: {
       session_id: string;
       is_error?: boolean;
       result?: string;
       structured_output?: Turn;
     };
-    if (out.is_error || !out.structured_output) {
-      throw new Error(`claude did not answer: ${out.result ?? 'no structured output'}`);
+    try {
+      out = JSON.parse(stdout);
+    } catch {
+      throw new Error('claude returned invalid JSON');
+    }
+    if (
+      !out ||
+      out.is_error ||
+      typeof out.session_id !== 'string' ||
+      (out.structured_output?.status !== 'ask' && out.structured_output?.status !== 'done')
+    ) {
+      throw new Error(
+        `claude did not answer: ${cleanDetail(out?.result, childEnv) || 'no structured output'}`,
+      );
     }
     return { sessionId: out.session_id, turn: out.structured_output };
   };
@@ -95,19 +161,21 @@ export function claudeInterviewer(
 const DETAIL_LIMIT = 600;
 
 /** Says why `claude` failed, in Claude's words where it gave any, and keeps tinyexec's error as cause. */
-function interviewFailure(error: NonZeroExitError): Error {
+function interviewFailure(error: NonZeroExitError, env: NodeJS.ProcessEnv): Error {
   const reason =
     error.signalCode === null
       ? `claude interview exited with status ${error.exitCode}`
       : `claude interview was killed by ${error.signalCode}`;
-  const detail = interviewFailureDetail(error);
+  const detail = cleanDetail(
+    error.output?.stderr?.trim() || errorResult(error.output?.stdout),
+    env,
+  );
   return new Error(detail ? `${reason}: ${detail}` : reason, { cause: error });
 }
 
-/** stderr first, else the `result` of an error envelope on stdout; plain text, capped. */
-function interviewFailureDetail(error: NonZeroExitError): string {
-  const stderr = stripVTControlCharacters(error.output?.stderr ?? '').trim();
-  const detail = stderr || errorResult(error.output?.stdout);
+function cleanDetail(raw: unknown, env: NodeJS.ProcessEnv): string {
+  if (typeof raw !== 'string') return '';
+  const detail = redactCredentials(stripVTControlCharacters(raw).trim(), env);
   return detail.length > DETAIL_LIMIT ? `${detail.slice(0, DETAIL_LIMIT)}…` : detail;
 }
 

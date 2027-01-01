@@ -1,6 +1,7 @@
 import type { ShellInitItem } from '../catalog/types.ts';
 import { readIfExists, writeFileAtomic } from '../fs.ts';
 import type { Target } from '../target.ts';
+import { logWrite } from './messages.ts';
 import type { Change, InstallContext, Installer } from './types.ts';
 
 const begin = '# >>> setup-ai >>>';
@@ -27,7 +28,11 @@ export class ShellInitInstaller implements Installer<ShellInitItem> {
   }
 
   async install(item: ShellInitItem, _target: Target, { log, backups }: InstallContext) {
-    log(`${await writeFileAtomic(item.script, item.content, undefined, backups)}: ${item.script}`);
+    logWrite(
+      log,
+      await writeFileAtomic(item.script, item.content, undefined, backups),
+      item.script,
+    );
     const rc = (await readIfExists(item.rcFile))?.toString('utf8') ?? '';
     const result = await writeFileAtomic(
       item.rcFile,
@@ -35,6 +40,6 @@ export class ShellInitInstaller implements Installer<ShellInitItem> {
       undefined,
       backups,
     );
-    log(`${result}: ${item.rcFile}`);
+    logWrite(log, result, item.rcFile);
   }
 }

@@ -1,11 +1,13 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PluginItem } from '../catalog/types.ts';
+import { capture, exec } from '../exec.ts';
 import type { Target } from '../target.ts';
-import { PluginInstaller, STRICT_PROJECT_PLUGIN_HINT } from './plugin.ts';
+import { PluginInstaller } from './plugin.ts';
 
+vi.mock('../exec.ts', () => ({ capture: vi.fn(async () => '[]'), exec: vi.fn() }));
 const roots: string[] = [];
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
@@ -40,7 +42,7 @@ async function fixture() {
 }
 
 describe('strict project plugin declaration', () => {
-  it('plans and writes only project settings while preserving user settings', async () => {
+  it('preserves settings and installs before the first session', async () => {
     const { target, path } = await fixture();
     await writeFile(
       path,
@@ -51,8 +53,18 @@ describe('strict project plugin declaration', () => {
       {
         type: 'merge-settings',
         path,
-        entries: [`example@market (${STRICT_PROJECT_PLUGIN_HINT})`],
+        entries: ['example@market'],
       },
+      expect.objectContaining({
+        type: 'run',
+        cmd: 'claude',
+        args: ['plugin', 'marketplace', 'add', 'owner/repo', '--scope', 'project'],
+      }),
+      expect.objectContaining({
+        type: 'run',
+        cmd: 'claude',
+        args: ['plugin', 'install', 'example@market', '--scope', 'project'],
+      }),
     ]);
 
     const backups = new Set<string>();
@@ -62,6 +74,10 @@ describe('strict project plugin declaration', () => {
       enabledPlugins: { 'other@market': true, 'example@market': true },
       extraKnownMarketplaces: { market: { source: { source: 'github', repo: 'owner/repo' } } },
     });
+    expect(exec).toHaveBeenCalledWith(
+      { cmd: 'claude', args: ['plugin', 'install', 'example@market', '--scope', 'project'] },
+      expect.anything(),
+    );
     expect(backups.has(`${path}.bak-setup-ai`)).toBe(true);
 
     const once = await readFile(path, 'utf8');
@@ -82,4 +98,18 @@ describe('strict project plugin declaration', () => {
     );
     expect(await readFile(path, 'utf8')).toBe(original);
   });
+});
+
+it('does not count disabled plugins as working providers of test rules', async () => {
+  const { target } = await fixture();
+  vi.mocked(capture)
+    .mockResolvedValueOnce('[{"name":"market"}]')
+    .mockResolvedValueOnce('[{"id":"test-writing@market","scope":"user","enabled":false}]');
+  await expect(
+    new PluginInstaller().install(
+      { ...item, id: 'test-writing', plugin: 'test-writing' },
+      { ...target, scope: 'global' },
+      { log: () => {} },
+    ),
+  ).rejects.toThrow('is disabled');
 });

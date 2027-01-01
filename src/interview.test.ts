@@ -7,6 +7,7 @@ import { answersDir } from './answers.ts';
 import { capture } from './exec.ts';
 import {
   claudeInterviewer,
+  claudeInterviewStatus,
   type Interviewer,
   type InterviewUi,
   interview,
@@ -246,5 +247,65 @@ describe.skipIf(process.platform === 'win32')('claudeInterviewer', () => {
     await expect(claudeInterviewer({ PATH: dir })('Start the interview.')).rejects.toMatchObject({
       code: 'ENOENT',
     });
+  });
+
+  it('cancels a turn that exceeds its time limit', async () => {
+    const PATH = await claudeOnPath('setInterval(() => {}, 1_000)');
+    const claude = claudeInterviewer({ PATH }, undefined, { timeout: 100 });
+    await expect(claude('Start')).rejects.toMatchObject({ name: 'TimeoutError' });
+  });
+
+  it('redacts known credential values in subprocess errors', async () => {
+    const token = 'sk-ant-dummy-example-01234';
+    const PATH = await claudeOnPath(failsWith('', `Rejected ${token}`));
+    const claude = claudeInterviewer({ PATH, CLAUDE_CODE_OAUTH_TOKEN: token });
+    await expect(claude('Start')).rejects.toMatchObject({
+      message: 'claude interview exited with status 1: Rejected [redacted]',
+    });
+  });
+
+  it.each([
+    { name: 'a token of any shape set in the environment', token: 'plain-0123', known: true },
+    {
+      name: 'an Anthropic token missing from the environment',
+      token: 'sk-ant-dummy',
+      known: false,
+    },
+  ])('redacts $name', async ({ token, known }) => {
+    const PATH = await claudeOnPath(failsWith('', `Rejected ${token}`));
+    const claude = claudeInterviewer({ PATH, ...(known ? { SERVICE_TOKEN: token } : {}) });
+
+    await expect(claude('Start')).rejects.toMatchObject({
+      message: 'claude interview exited with status 1: Rejected [redacted]',
+    });
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('Claude interview authentication status', () => {
+  it('checks status inside the chosen config environment without sending a model prompt', async () => {
+    const PATH = await claudeOnPath(`
+      if (process.argv.slice(2).join(' ') !== 'auth status --json') process.exit(2);
+      if (process.env.CLAUDECODE) process.exit(2);
+      console.log(JSON.stringify({ loggedIn: process.env.CLAUDE_CONFIG_DIR === '/selected-instance' }));
+    `);
+    await expect(
+      claudeInterviewStatus({ PATH, CLAUDECODE: '1', CLAUDE_CONFIG_DIR: '/selected-instance' }),
+    ).resolves.toBe('ready');
+  });
+
+  it('recognizes a logged-out status returned with exit code 1', async () => {
+    const PATH = await claudeOnPath('console.log(\'{"loggedIn":false}\'); process.exitCode = 1;');
+    await expect(claudeInterviewStatus({ PATH })).resolves.toBe('login-required');
+    await expect(
+      claudeInterviewStatus({ PATH, CLAUDE_CODE_OAUTH_TOKEN: 'synthetic' }),
+    ).resolves.toBe('unknown');
+  });
+
+  it('reports an absent command and an unknown legacy status separately', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'setup-ai-interview-'));
+    fixtureDirs.push(dir);
+    await expect(claudeInterviewStatus({ PATH: dir })).resolves.toBe('missing-cli');
+    const PATH = await claudeOnPath('console.error("Unknown subcommand"); process.exitCode = 2;');
+    await expect(claudeInterviewStatus({ PATH })).resolves.toBe('unknown');
   });
 });

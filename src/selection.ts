@@ -1,13 +1,13 @@
 import { basename, join } from 'node:path';
-import {
-  ALL_AGENTS,
-  CATEGORIES,
-  ITEMS,
-  narrowRuleItem,
-  RULE_CHOICES,
-  RULE_GROUPS,
-} from './catalog/catalog.ts';
+import { ALL_AGENTS, CATEGORIES, ITEMS, narrowRuleItem, RULE_CHOICES } from './catalog/catalog.ts';
 import type { Agent, CategoryId, FilesItem, Item, Scope } from './catalog/types.ts';
+import {
+  BROWSER_RUNTIME,
+  type ItemRef,
+  reconcilePlacement,
+  requiredItems,
+  type SelectionReadiness,
+} from './dependencies.ts';
 import { PROJECT_DOCUMENT } from './project-instructions.ts';
 import {
   type ConfigDir,
@@ -45,6 +45,7 @@ export interface PlannedItem {
   target: Target;
   /** True when the item cannot go where its category was sent. */
   forced: boolean;
+  requiredItems?: readonly ItemRef[];
   commandCopies?: readonly { from: string; path: string }[];
 }
 
@@ -57,8 +58,6 @@ export function isCategoryId(value: string): value is CategoryId {
 interface Leaf {
   id: string;
   item: Item;
-  label: string;
-  hint?: string;
   rule?: boolean;
 }
 
@@ -66,15 +65,16 @@ const catalogLeaves: readonly Leaf[] = ITEMS.flatMap((item): Leaf[] => {
   if (item.partOf) return [];
   const choices = RULE_CHOICES.filter(({ itemId }) => itemId === item.id);
   return choices.length
-    ? choices.map(({ id, label, hint }) => ({ id, item, label, hint, rule: true }))
-    : [{ id: item.id, item, label: item.label }];
+    ? choices.map(({ id }) => ({ id, item, rule: true }))
+    : [{ id: item.id, item }];
 });
-
-/** Catalog hint parts the placement pickers replace with their own agent and scope hints. */
-const PLACEMENT_HINT_PARTS = new Set(['Claude only', 'global only', 'project only']);
 
 export const PLACEMENT_IDS: readonly string[] = catalogLeaves.map(({ id }) => id);
 export const PERSONAL_SECTION = 'personal-section';
+
+export const canonicalItemId = (id: string) => (id === 'test-writing' ? 'tests' : id);
+export const usesLegacyTestWriting = (options: PlacementOptions) =>
+  [options.globalItems, options.projectItems].some((ids) => ids?.includes('test-writing'));
 export const AGENT_LABELS: Readonly<Record<Agent, string>> = {
   claude: 'Claude Code',
   codex: 'Codex',
@@ -103,13 +103,17 @@ export function validatePlacement(
     if (catalogIds.has(id) || ids.has(id)) fail(`duplicate item ID: ${id}`);
     ids.add(id);
   }
-  for (const id of [...(globalItems ?? []), ...(projectItems ?? [])]) {
+  for (const value of [...(globalItems ?? []), ...(projectItems ?? [])]) {
+    const id = canonicalItemId(value);
     const whole = ITEMS.find((item) => item.id === id)?.partOf;
     if (whole) fail(`${id} installs with ${whole}; list ${whole} instead`);
     if (!ids.has(id)) fail(`unknown item ID: ${id}`);
   }
-  const duplicate = globalItems?.find((id) => projectItems?.includes(id));
-  if (duplicate) fail(`item ${duplicate} is in both globalItems and projectItems`);
+  const duplicate = globalItems
+    ?.map(canonicalItemId)
+    .find((id) => projectItems?.map(canonicalItemId).includes(id));
+  if (duplicate)
+    fail(`item ${duplicate} is in both globalItems and projectItems; choose one scope`);
   if (scope === 'project' && globalItems?.length) {
     fail('globalItems must be empty with project-only scope');
   }
@@ -196,23 +200,43 @@ const supports = (item: Item, platform: NodeJS.Platform) =>
   !item.platforms || item.platforms.includes(platform);
 
 function availableProjectAgents(item: Item): readonly Agent[] {
-  if (item.kind === 'files') return item.claudeMd?.length ? agentsOf(item) : ['claude'];
-  return item.kind === 'plugin' ? ['claude'] : [];
+  if (item.kind === 'files')
+    return item.claudeMd?.length || item.hooks?.length ? agentsOf(item) : ['claude'];
+  if (item.kind === 'skill' || item.kind === 'mcp') return agentsOf(item);
+  // Codex plugin add only supports user installations.
+  return item.kind === 'plugin' ? agentsOf(item).filter((agent) => agent !== 'codex') : [];
+}
+
+function selectedByLegacyPluginCategory(leaf: Leaf, selection: Selection): boolean {
+  return (
+    leaf.id === 'tests' &&
+    !selection.categories.includes('engineering-rules') &&
+    selection.categories.includes('engineering-plugins') &&
+    selection.rules === undefined
+  );
 }
 
 const desiredScope = (leaf: Leaf, selection: Selection): Scope =>
-  leaf.item.category === 'personal' ||
-  (selection.scope !== 'project' && selection.global.includes(leaf.item.category))
+  selection.scope !== 'project' &&
+  (leaf.item.category === 'personal' ||
+    leaf.item.kind === 'skill' ||
+    leaf.item.kind === 'mcp' ||
+    selection.global.includes(leaf.item.category) ||
+    (selectedByLegacyPluginCategory(leaf, selection) &&
+      selection.global.includes('engineering-plugins')))
     ? 'global'
     : 'project';
 
 function defaultScope(leaf: Leaf, selection: Selection): Scope | undefined {
   const { item } = leaf;
   const unselected =
-    item.category !== 'personal' &&
-    (!selection.categories.includes(item.category) ||
-      (leaf.rule && selection.rules && !selection.rules.includes(leaf.id)) ||
-      (item.requires && !selection.categories.includes(item.requires)));
+    (item.category === 'personal' && selection.scope === 'project') ||
+    item.optIn ||
+    (!selectedByLegacyPluginCategory(leaf, selection) &&
+      item.category !== 'personal' &&
+      (!selection.categories.includes(item.category) ||
+        (leaf.rule && selection.rules && !selection.rules.includes(leaf.id)) ||
+        (item.requires && !selection.categories.includes(item.requires))));
   if (unselected) return undefined;
   const wanted = desiredScope(leaf, selection);
   if (item.scopes.includes(wanted)) return wanted;
@@ -230,31 +254,42 @@ export function selectedAgents(selection: Selection, env: NodeJS.ProcessEnv): re
   return selection.agents ?? (detected.length ? detected : ['claude']);
 }
 
-export function placementChoices(
-  selection: Selection,
-  projectDir: string,
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-  personalDocument?: Item,
-) {
+export interface PlacementContext {
+  selection: Selection;
+  projectDir: string;
+  env: NodeJS.ProcessEnv;
+  platform: NodeJS.Platform;
+  personalDocument?: Item;
+  readiness?: SelectionReadiness;
+}
+
+export function placementChoices({
+  selection,
+  projectDir,
+  env,
+  platform,
+  personalDocument,
+  readiness,
+}: PlacementContext) {
   const agents = selectedAgents(selection, env);
   const configs = chosenConfigDirs(selection.instances, env, selection.agents).filter(({ agent }) =>
     agents.includes(agent),
   );
   const strictProject = selection.scope === 'project';
   const nativeClaude = agents.includes('claude');
-  const sharedAgent = agents.find((agent) => agent !== 'claude');
+
   const project = { ...resolveTarget('project', projectDir, env), strictProject };
   const leaves: Leaf[] = [
     ...catalogLeaves,
-    ...(selection.personal ?? []).map((item) => ({ id: item.id, item, label: item.label })),
-    ...(personalDocument
-      ? [{ id: PERSONAL_SECTION, item: personalDocument, label: personalDocument.label }]
-      : []),
+    ...(selection.personal ?? []).map((item) => ({ id: item.id, item })),
+    ...(personalDocument ? [{ id: PERSONAL_SECTION, item: personalDocument }] : []),
   ];
 
   const globalAgents = [...new Set(configs.map(({ agent }) => agent))];
-  const exact = { global: selection.globalItems, project: selection.projectItems };
+  const exact = {
+    global: selection.globalItems?.map(canonicalItemId),
+    project: selection.projectItems?.map(canonicalItemId),
+  };
   const otherScope = { global: 'project', project: 'global' } as const;
 
   function agentsAt({ item }: Leaf, scope: Scope, checkPlatform = true): readonly Agent[] {
@@ -274,30 +309,13 @@ export function placementChoices(
   }
 
   function rows(scope: Scope) {
-    const exclude = scope === 'project' ? exact.global : undefined;
     return leaves.flatMap((leaf) => {
       const consumers = agentsAt(leaf, scope);
-      if (!consumers.length || exclude?.includes(leaf.id)) return [];
-      const group = RULE_GROUPS.find(({ categories }) =>
-        (categories as readonly CategoryId[]).includes(leaf.item.category),
-      );
-      const prefix =
-        group?.label ?? CATEGORIES.find(({ id }) => id === leaf.item.category)?.label ?? 'Personal';
-      const hint = [
-        leaf.hint
-          ?.split(', ')
-          .filter((part) => !PLACEMENT_HINT_PARTS.has(part))
-          .join(', '),
-        consumers.length < agents.length &&
-          `${consumers.map((agent) => AGENT_LABELS[agent]).join(', ')} only`,
-      ]
-        .filter(Boolean)
-        .join('; ');
+      if (!consumers.length) return [];
       return [
         {
           value: leaf.id,
-          label: `${prefix}: ${leaf.label}`,
-          hint: hint || undefined,
+          consumers,
           item: leaf.item,
           checked: checkedFor(leaf, scope),
         },
@@ -318,21 +336,36 @@ export function placementChoices(
     }
   }
 
-  function checkedLeaves(): Record<Scope, Set<string>> {
-    const checked = { global: new Set<string>(), project: new Set<string>() };
+  function reconciled() {
+    const selected = new Map<string, Scope>();
+    const explicit = new Set([...(exact.global ?? []), ...(exact.project ?? [])]);
     for (const scope of ['global', 'project'] as const) {
       for (const leaf of leaves) {
-        if (checkedFor(leaf, scope) && agentsAt(leaf, scope).length) checked[scope].add(leaf.id);
+        if (checkedFor(leaf, scope) && agentsAt(leaf, scope).length) selected.set(leaf.id, scope);
       }
     }
-    return checked;
+    return reconcilePlacement(selected, {
+      available: ({ id, scope }) => {
+        const leaf = leaves.find((row) => row.id === id);
+        return (
+          leaf !== undefined &&
+          agentsAt(leaf, scope).length > 0 &&
+          (id !== BROWSER_RUNTIME || exact.global === undefined || exact.global.includes(id)) &&
+          (!explicit.has(id) || selected.get(id) === scope)
+        );
+      },
+      // These named choices bring their prerequisites unless those were explicitly sent elsewhere.
+      requested: new Set([...explicit].filter((id) => id === 'ai-sdlc' || id === 'agent-browser')),
+      readiness,
+    });
   }
 
   function groupByItem(): Map<Item, Leaf[]> {
     const groups = new Map<Item, Leaf[]>();
     for (const leaf of leaves) {
       const parts = ITEMS.filter(({ partOf }) => partOf === leaf.item.id);
-      for (const item of [leaf.item, ...parts]) {
+      // Install a covering plugin first so the file installer can keep its rule on failure.
+      for (const item of leaf.id === 'tests' ? [...parts, leaf.item] : [leaf.item, ...parts]) {
         const group = groups.get(item);
         if (group) group.push(leaf);
         else groups.set(item, [leaf]);
@@ -349,48 +382,96 @@ export function placementChoices(
     const shared = sharedConsumer !== undefined;
     let path = join(project.dir, 'CLAUDE.md');
     if (shared) path = join(projectDir, PROJECT_DOCUMENT);
-    else if (sharedAgent && item.id === 'tool-call-hygiene') {
-      path = join(project.dir, 'rules', 'tool-call-hygiene.md');
-    }
+
     return {
       ...project,
       agent: nativeClaude ? 'claude' : (sharedConsumer ?? 'claude'),
-      projectDocument: { path, shared, nativeClaude },
+      projectDocument: { path, shared, nativeClaude, agents },
     };
+  }
+
+  function projectTargets(item: Item): Target[] {
+    if (item.kind === 'skill') {
+      const supported = agents.filter((agent) => agentsOf(item).includes(agent));
+      const shared = supported.filter((agent) => agent !== 'claude');
+      return [
+        ...(supported.includes('claude') ? [project] : []),
+        ...(shared[0]
+          ? [
+              {
+                ...project,
+                agent: shared[0],
+                dir: join(projectDir, '.agents'),
+                name: shared.join(', '),
+              },
+            ]
+          : []),
+      ];
+    }
+    if (item.kind === 'mcp') {
+      const paths = { claude: '.mcp.json', codex: '.codex/config.toml', omp: '.omp/mcp.json' };
+      return agents
+        .filter((agent) => agentsOf(item).includes(agent))
+        .map((agent) => ({
+          ...project,
+          agent,
+          name: agent,
+          dir: join(projectDir, `.${agent}`),
+          mcpConfig: join(projectDir, paths[agent]),
+        }));
+    }
+    if (item.kind !== 'plugin' && !(item.kind === 'files' && item.hooks?.length))
+      return [projectTargetFor(item)];
+    return agents
+      .filter((agent) => availableProjectAgents(item).includes(agent))
+      .map((agent) => ({
+        ...project,
+        agent,
+        dir: join(projectDir, `.${agent}`),
+        name: agent,
+      }));
   }
 
   function resolve(): PlannedItem[] {
     assertExactAvailable();
-    const checked = checkedLeaves();
-    const catalogSkills = new Set(
-      catalogLeaves.flatMap(({ id, item }) =>
-        item.kind === 'skill' && checked.global.has(id) ? [item.skill] : [],
-      ),
-    );
+    const { selected } = reconciled();
+    const checked = {
+      global: new Set([...selected].filter(([, scope]) => scope === 'global').map(([id]) => id)),
+      project: new Set([...selected].filter(([, scope]) => scope === 'project').map(([id]) => id)),
+    };
+    const catalogSkillsFor = (scope: Scope) =>
+      new Set(
+        catalogLeaves.flatMap(({ id, item }) =>
+          item.kind === 'skill' && checked[scope].has(id) ? [item.skill] : [],
+        ),
+      );
+    const catalogSkills = {
+      global: catalogSkillsFor('global'),
+      project: catalogSkillsFor('project'),
+    };
     const planned: PlannedItem[] = [];
     for (const [parent, group] of groupByItem()) {
-      if (
-        parent.category === 'personal' &&
-        parent.kind === 'skill' &&
-        catalogSkills.has(parent.skill)
-      )
-        continue;
       for (const scope of ['global', 'project'] as const) {
         const first = group.find(({ id }) => checked[scope].has(id));
         if (!first) continue;
-        const item = withPlannedCoverage(
-          narrowRuleItem(parent, checked[scope]) ?? parent,
-          checked[scope],
-        );
+        if (
+          parent.category === 'personal' &&
+          parent.kind === 'skill' &&
+          catalogSkills[scope].has(parent.skill)
+        )
+          continue;
+        const item = narrowRuleItem(parent, checked[scope]) ?? parent;
+        const required = requiredItems({ id: item.id, scope }, readiness);
+        // The bundled rule only exists after expanding Firecrawl into installation steps.
+        if (item.id === 'claude-no-web-fetch') required.push({ id: 'web-search-rule', scope });
         const targets =
-          scope === 'global'
-            ? globalTargets(item, configs, projectDir, env)
-            : [projectTargetFor(item)];
+          scope === 'global' ? globalTargets(item, configs, projectDir, env) : projectTargets(item);
         const commands = item.kind === 'files' ? (item.bundledCommands ?? []) : [];
         for (const [index, target] of targets.entries()) {
           planned.push({
             item,
             target,
+            ...(required.length ? { requiredItems: required } : {}),
             forced:
               scope === 'global' &&
               exact.global === undefined &&
@@ -424,18 +505,13 @@ export function placementChoices(
     ),
   ];
 
-  return { agents, configs, rows, resolve, skippedPlatform };
-}
-
-/**
- * A covered file stays unless its plugin goes to the same scope: teammates who open the project
- * don't have the plugins one user installed globally.
- */
-function withPlannedCoverage(item: Item, plannedInScope: ReadonlySet<string>): Item {
-  if (item.kind !== 'files' || !item.coveredByPlugin?.length) return item;
   return {
-    ...item,
-    coveredByPlugin: item.coveredByPlugin.filter(({ plugin }) => plannedInScope.has(plugin)),
+    agents,
+    configs,
+    rows,
+    resolve,
+    skippedPlatform,
+    skippedDependencies: () => reconciled().removed,
   };
 }
 
@@ -446,7 +522,7 @@ export function resolveItems(
   platform: NodeJS.Platform = process.platform,
 ): PlannedItem[] {
   validatePlacement(selection, selection.personal);
-  return placementChoices(selection, projectDir, env, platform).resolve();
+  return placementChoices({ selection, projectDir, env, platform }).resolve();
 }
 
 export function consumersOf(item: Item, scope: Scope): readonly Agent[] {

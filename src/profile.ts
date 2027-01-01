@@ -126,6 +126,7 @@ export function parseProfile(raw: string, path: string): Profile {
     return {
       ...personal,
       kind: 'mcp',
+      scopes: ['global', 'project'],
       id: `mcp-${server.name}`,
       label: `MCP server ${server.name}`,
       agents: agentList(path, `MCP server ${server.name}`, agents),
@@ -140,6 +141,7 @@ export function parseProfile(raw: string, path: string): Profile {
     return {
       ...personal,
       kind: 'skill',
+      scopes: ['global', 'project'],
       id: `skill-${skill.name}`,
       label: `Skill ${skill.name} (${skill.source})`,
       agents: agentList(path, `skill ${skill.name}`, skill.agents),

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -40,7 +40,9 @@ const writeState = (servers: object) =>
 beforeEach(async () => {
   vi.clearAllMocks();
   dir = await mkdtemp(join(tmpdir(), 'setup-ai-mcp-'));
-  target = resolveTarget('global', '/proj', { CLAUDE_CONFIG_DIR: dir, HOME: '/no-home' });
+  const project = join(dir, 'project');
+  await mkdir(project);
+  target = resolveTarget('global', project, { CLAUDE_CONFIG_DIR: dir, HOME: '/no-home' });
 });
 
 afterEach(async () => {
@@ -52,14 +54,25 @@ describe('McpInstaller', () => {
   it('names the secret variables in the plan, not their values', () => {
     vi.stubEnv('TEST_FC_KEY', 'fc-secret');
 
-    expect(installer.plan(item)).toEqual([
+    expect(installer.plan(item, target)).toEqual([
       {
         type: 'register-mcp-server',
+        path: target.mcpConfig,
         name: 'firecrawl',
         url: 'https://mcp.example/mcp',
         secretVars: ['TEST_FC_KEY'],
       },
     ]);
+  });
+
+  it('keeps global environment keys out of a profile inside the checkout', async () => {
+    vi.stubEnv('TEST_FC_KEY', 'fc-secret');
+    const nested = resolveTarget('global', target.projectDir, {
+      CLAUDE_CONFIG_DIR: join(target.projectDir, '.claude'),
+      HOME: dir,
+    });
+    await expect(installer.install(item, nested, { log })).rejects.toThrow('outside the project');
+    expect(exec).not.toHaveBeenCalled();
   });
 
   it('registers the server through stdin in the target config dir', async () => {
@@ -119,11 +132,90 @@ describe('McpInstaller', () => {
   });
 
   it('keeps a registered server when its key is not set', async () => {
-    await writeState({ firecrawl: { type: 'http', url: 'https://mcp.example/mcp' } });
+    await writeState({
+      firecrawl: {
+        type: 'http',
+        url: 'https://mcp.example/mcp',
+        headers: { Authorization: 'Bearer stored-key' },
+      },
+    });
 
     await installer.install(item, target, { log });
 
     expect(exec).not.toHaveBeenCalled();
+  });
+
+  it('does not trust an unauthenticated registration on the correct URL', async () => {
+    await writeState({ firecrawl: { type: 'http', url: item.server.url } });
+    await expect(installer.install(item, target, { log })).rejects.toThrow('set $TEST_FC_KEY');
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a literal reference Claude never expands here
+    { name: 'an unexpanded variable', authorization: 'Bearer ${TEST_FC_KEY}' },
+    { name: 'an empty key', authorization: 'Bearer ' },
+  ])('does not trust a registration that holds $name', async ({ authorization }) => {
+    await writeState({
+      firecrawl: { type: 'http', url: item.server.url, headers: { Authorization: authorization } },
+    });
+
+    await expect(installer.install(item, target, { log })).rejects.toThrow('set $TEST_FC_KEY');
+  });
+
+  it('keeps the key out of a config file hard-linked into the project', async () => {
+    vi.stubEnv('TEST_FC_KEY', 'fc-secret');
+    await writeState({});
+    await link(target.mcpConfig, join(target.projectDir, 'claude.json'));
+
+    await expect(installer.install(item, target, { log })).rejects.toThrow('outside the project');
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it('registers a server with a key when run from the home directory', async () => {
+    vi.stubEnv('TEST_FC_KEY', 'fc-secret');
+    vi.stubEnv('HOME', dir);
+    vi.stubEnv('USERPROFILE', dir);
+
+    await installer.install(item, resolveTarget('global', dir, { HOME: dir }), { log });
+
+    expect(ran().map(({ args }) => args)).toEqual(['mcp add-json -s user firecrawl -']);
+  });
+
+  it('keeps the original registration for recovery when replacing a server fails', async () => {
+    vi.stubEnv('TEST_FC_KEY', 'new-key');
+    await writeState({
+      firecrawl: {
+        type: 'http',
+        url: item.server.url,
+        headers: { Authorization: 'Bearer original-key' },
+      },
+    });
+    const old = await readFile(target.mcpConfig, 'utf8');
+    const backups = new Set<string>();
+    vi.mocked(exec).mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('offline'));
+    await expect(installer.install(item, target, { log, backups })).rejects.toThrow('offline');
+    expect(await readFile(target.mcpConfig + BACKUP_SUFFIX, 'utf8')).toEqual(old);
+    expect(backups.size).toBe(1);
+  });
+
+  it('keeps the fields the user added when a retry follows a failed replacement', async () => {
+    vi.stubEnv('TEST_FC_KEY', 'new-key');
+    await writeState({
+      firecrawl: { type: 'http', url: 'https://old.example/mcp', alwaysLoad: true },
+    });
+    vi.mocked(exec).mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('offline'));
+    await expect(installer.install(item, target, { log })).rejects.toThrow('offline');
+    await writeState({});
+
+    await installer.install(item, target, { log });
+
+    expect(JSON.parse(ran().at(-1)?.stdin ?? '{}')).toEqual({
+      type: 'http',
+      url: item.server.url,
+      headers: { Authorization: 'Bearer new-key' },
+      alwaysLoad: true,
+    });
   });
 
   it('asks for the missing key when the server moved to another URL', async () => {

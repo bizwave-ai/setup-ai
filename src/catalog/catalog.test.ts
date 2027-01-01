@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { placementChoices, resolveItems } from '../selection.ts';
 import { PAYLOAD_DIR } from '../target.ts';
+import { copy } from '../ui/copy.ts';
 import { CATEGORIES, ITEMS, RULE_IDS } from './catalog.ts';
 import type { CategoryId } from './types.ts';
 
@@ -13,6 +14,22 @@ describe('catalog', () => {
     const ids = ITEMS.map((item) => item.id);
 
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('ships bilingual descriptions for every selectable built-in row', () => {
+    const rows = new Set([
+      ...RULE_IDS,
+      ...ITEMS.filter(
+        ({ id, partOf }) => !partOf && id !== 'engineering-rules' && id !== 'context-rules',
+      ).map(({ id }) => id),
+    ]);
+    for (const id of rows) {
+      expect(copy[id], id).toHaveLength(4);
+      expect(
+        copy[id]?.every((line) => line.length > 0),
+        id,
+      ).toBe(true);
+    }
   });
 
   it('gives every category at least one item', () => {
@@ -109,8 +126,9 @@ describe('rule selection', () => {
 
   it('separates test and source-design content', () => {
     expect(select(['engineering-rules'], ['tests'])).toMatchObject([
+      { id: 'test-writing', kind: 'plugin' },
       {
-        id: 'engineering-rules',
+        id: 'tests',
         files: ['rules/tests.md'],
         claudeMd: ['claude-md/tests.md'],
       },
@@ -128,7 +146,7 @@ describe('rule selection', () => {
     const all = select(['engineering-rules']);
     expect(all.map((item) => item.id)).toContain('git-worktrees');
     expect(all.find((item) => item.id === 'engineering-rules')).toMatchObject({
-      files: ['rules/comments.md', 'rules/engineering-rules.md', 'rules/tests.md'],
+      files: ['rules/comments.md', 'rules/engineering-rules.md'],
     });
     expect(select(['engineering-rules'], [])).toEqual([]);
   });
@@ -169,38 +187,51 @@ describe('rule selection', () => {
     expect(planned.filter(({ target }) => target.scope === 'project')).toEqual([]);
   });
 
-  it.each([
-    { rules: 'global', plugin: undefined, covered: [] },
-    { rules: 'global', plugin: 'project', covered: [] },
-    { rules: 'global', plugin: 'global', covered: ['rules/tests.md'] },
-    { rules: 'project', plugin: 'global', covered: [] },
-    { rules: 'project', plugin: 'project', covered: ['rules/tests.md'] },
-  ])(
-    'lets Claude skip $covered with $rules rules and the test-writing plugin in $plugin',
-    ({ rules, plugin, covered }) => {
-      const itemsIn = (scope: string) => [
-        ...(rules === scope ? ['tests'] : []),
-        ...(plugin === scope ? ['test-writing'] : []),
-      ];
-
-      const planned = resolveItems(
-        {
-          categories: [],
-          global: [],
-          globalItems: itemsIn('global'),
-          projectItems: itemsIn('project'),
-        },
-        '/project',
+  it.each(['global', 'project'] as const)(
+    'installs tests and the matching plugin together in %s scope',
+    (scope) => {
+      const selection = {
+        agents: ['claude', 'codex', 'omp'] as const,
+        categories: [],
+        global: [],
+        globalItems: scope === 'global' ? ['tests', 'test-writing'] : [],
+        projectItems: scope === 'project' ? ['tests', 'test-writing'] : [],
+      };
+      const choices = placementChoices({
+        selection,
+        projectDir: '/project',
         env,
-        'linux',
-      );
-
-      const item = planned.map((entry) => entry.item).find(({ id }) => id === 'engineering-rules');
-      expect(item?.kind === 'files' && item.coveredByPlugin?.map(({ file }) => file)).toEqual(
-        covered,
+        platform: 'linux',
+      });
+      expect(choices.rows(scope).map(({ value }) => value)).toContain('tests');
+      expect(choices.rows(scope).map(({ value }) => value)).not.toContain('test-writing');
+      const planned = choices.resolve();
+      const plugins = planned.filter(({ item }) => item.id === 'test-writing');
+      expect(plugins.map(({ target }) => [target.scope, target.agent])).toEqual([
+        [scope, 'claude'],
+        [scope, 'omp'],
+      ]);
+      expect(planned.filter(({ item }) => item.id === 'tests')).toHaveLength(
+        scope === 'global' ? 3 : 1,
       );
     },
   );
+
+  it('treats test-writing as a legacy alias and reports scope conflicts', () => {
+    const selection = { categories: [], global: [], projectItems: ['test-writing'] };
+    const plan = resolveItems(selection, '/project', env, 'linux');
+    expect(plan.map(({ item }) => item.id)).toEqual(['test-writing', 'tests']);
+    expect(() =>
+      resolveItems({ ...selection, globalItems: ['tests'] }, '/project', env, 'linux'),
+    ).toThrow('item tests is in both globalItems and projectItems');
+  });
+
+  it('keeps test-writing selectable by its legacy plugin category without bypassing a rule filter', () => {
+    expect(select(['engineering-plugins']).map(({ id }) => id)).toContain('test-writing');
+    expect(
+      select(['engineering-rules', 'engineering-plugins'], []).map(({ id }) => id),
+    ).not.toContain('test-writing');
+  });
 
   it('leaves the AI SDLC rule out without the engineering plugins', () => {
     expect(select(['engineering-rules'], ['ai-sdlc'])).toEqual([]);
@@ -212,13 +243,78 @@ describe('rule selection', () => {
     expect(items.map((item) => item.id)).toContain('ai-sdlc');
   });
 
-  it('offers firecrawl as one choice that brings its web search rule', () => {
-    const choices = placementChoices(
-      { categories: [], global: [], globalItems: ['firecrawl'] },
-      '/project',
+  it('offers Collegium only to Claude and keeps it opt-in', () => {
+    const selection = { categories: ['engineering-plugins'] as const, global: [] };
+    const opts = (agents: readonly ('claude' | 'codex' | 'omp')[]) =>
+      placementChoices({
+        selection: { ...selection, agents },
+        projectDir: '/project',
+        env,
+        platform: 'linux',
+      });
+    expect(
+      opts(['codex', 'omp'])
+        .rows('project')
+        .map(({ value }) => value),
+    ).not.toContain('collegium');
+    const choices = opts(['claude', 'codex', 'omp']);
+    expect(choices.rows('project').find(({ value }) => value === 'collegium')).toMatchObject({
+      checked: false,
+      consumers: ['claude'],
+    });
+    expect(choices.rows('global').find(({ value }) => value === 'collegium')).toMatchObject({
+      checked: false,
+      consumers: ['claude'],
+    });
+    expect(choices.resolve().some(({ item }) => item.id === 'collegium')).toBe(false);
+  });
+
+  it('plans project skill targets and output style separately', () => {
+    const selection = {
+      agents: ['claude', 'codex', 'omp'] as const,
+      scope: 'project' as const,
+      categories: [],
+      global: [],
+      projectItems: ['humanizer', 'attention-kind'],
+    };
+    const planned = resolveItems(selection, '/project', env, 'linux');
+    expect(planned.map(({ item, target }) => [item.id, target.dir, target.agent])).toEqual([
+      ['humanizer', '/project/.claude', 'claude'],
+      ['humanizer', '/project/.agents', 'codex'],
+      ['attention-kind', '/project/.claude', 'claude'],
+    ]);
+  });
+
+  it('reports an unavailable project browser skill without installing global tools', () => {
+    const choices = placementChoices({
+      selection: {
+        scope: 'project',
+        categories: [],
+        global: [],
+        projectItems: ['agent-browser'],
+      },
+      projectDir: '/project',
       env,
-      'linux',
-    );
+      platform: 'linux',
+      readiness: { agentBrowser: false },
+    });
+    expect(choices.resolve()).toEqual([]);
+    expect(choices.skippedDependencies()).toEqual([
+      {
+        id: 'agent-browser',
+        scope: 'project',
+        requires: { id: 'agent-browser-runtime', scope: 'global' },
+      },
+    ]);
+  });
+
+  it('offers firecrawl as one choice that brings its web search rule', () => {
+    const choices = placementChoices({
+      selection: { categories: [], global: [], globalItems: ['firecrawl'] },
+      projectDir: '/project',
+      env,
+      platform: 'linux',
+    });
 
     const offered = [...choices.rows('global'), ...choices.rows('project')].map(
       ({ value }) => value,
@@ -279,12 +375,12 @@ describe('rule selection', () => {
 
   it('distinguishes unsupported rows from disabled default rules', () => {
     const choose = (rules: string[]) =>
-      placementChoices(
-        { categories: ['engineering-rules'], global: [], rules },
-        '/project',
+      placementChoices({
+        selection: { categories: ['engineering-rules'], global: [], rules },
+        projectDir: '/project',
         env,
-        'win32',
-      );
+        platform: 'win32',
+      });
     expect(choose([]).skippedPlatform()).toEqual([]);
     expect(
       choose(['git-worktrees'])
@@ -297,4 +393,27 @@ describe('rule selection', () => {
         .map(({ value }) => value),
     ).not.toContain('git-worktrees');
   });
+});
+
+it('respects explicit global exclusions when resolving a project browser skill', () => {
+  const selection = {
+    scope: 'global-and-project',
+    agents: ['claude'],
+    global: [],
+    categories: [],
+    projectItems: ['agent-browser'],
+  } as const;
+  const resolve = (globalItems?: string[]) =>
+    placementChoices({
+      selection: { ...selection, globalItems },
+      projectDir: '/project',
+      env: { HOME: '/tmp/home' },
+      platform: 'linux',
+      readiness: { agentBrowser: false },
+    })
+      .resolve()
+      .map(({ item }) => item.id);
+  expect(resolve([])).toEqual([]);
+  expect(resolve(['context7'])).toEqual(['context7']);
+  expect(resolve()).toEqual(['agent-browser-runtime', 'agent-browser']);
 });

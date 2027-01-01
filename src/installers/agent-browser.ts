@@ -1,14 +1,16 @@
 import { homedir } from 'node:os';
 import { NonZeroExitError } from 'tinyexec';
 import type { InstallerItem } from '../catalog/types.ts';
-import { capture, type ExecOptions, exec } from '../exec.ts';
-import type { Target } from '../target.ts';
+import { messageOf } from '../errors.ts';
+import { capture, type ExecOptions, exec, withTimeout } from '../exec.ts';
+import { homeOf, type Target } from '../target.ts';
 import { ExternalInstaller } from './external.ts';
 import type { Change, InstallContext } from './types.ts';
 
 const DOCTOR = { cmd: 'agent-browser', args: ['doctor', '--offline', '--json'] };
 const REPAIR = { cmd: 'agent-browser', args: ['install', '--with-deps'] };
 const REPAIR_COMMAND = [REPAIR.cmd, ...REPAIR.args].join(' ');
+const PROBE_TIMEOUT_MS = 8000;
 const MISSING_LIBRARY = /error while loading shared libraries:|cannot open shared object file/i;
 
 interface LaunchFailure {
@@ -47,7 +49,7 @@ export class AgentBrowserInstaller extends ExternalInstaller {
     await super.install(item, target, ctx);
     if (this.platform !== 'linux') return;
 
-    const { interactive, log, signal } = ctx;
+    const { interactive, log, signal, withTerminal = (run) => run() } = ctx;
     const options = { ...this.commandOptions(), signal };
     // tinyexec merges these overrides into the inherited environment.
     const env = Object.fromEntries(
@@ -61,10 +63,10 @@ export class AgentBrowserInstaller extends ExternalInstaller {
     if (!failure.missingLibrary) throw new Error(failure.message);
 
     signal?.throwIfAborted();
-    log(`Running ${REPAIR_COMMAND}; installing Linux system libraries may require sudo.`);
     let lastLine = '';
-    try {
-      await exec(REPAIR, {
+    const repair = () => {
+      log(`Running ${REPAIR_COMMAND}; installing Linux system libraries may require sudo.`);
+      return exec(REPAIR, {
         ...options,
         // Sudo can open /dev/tty even with stdin closed unless the child has no controlling terminal.
         detached: !interactive,
@@ -74,9 +76,12 @@ export class AgentBrowserInstaller extends ExternalInstaller {
           log(line);
         },
       });
+    };
+    try {
+      await (interactive ? withTerminal(repair) : repair());
     } catch (error) {
       signal?.throwIfAborted();
-      const detail = lastLine || (error instanceof Error ? error.message : String(error));
+      const detail = lastLine || messageOf(error);
       throw new Error(
         `Could not install Chromium system libraries: ${detail}. Run \`${REPAIR_COMMAND}\` interactively as your normal user, then rerun setup-ai.`,
         { cause: error },
@@ -86,6 +91,33 @@ export class AgentBrowserInstaller extends ExternalInstaller {
     if (remaining) {
       throw new Error(`Chromium still cannot launch after ${REPAIR_COMMAND}: ${remaining.message}`);
     }
+  }
+}
+
+/**
+ * Verify the tool already works without installing anything. Use the same offline,
+ * local Chromium probe as the runtime installer.
+ */
+export async function checkAgentBrowser(
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const relevantEnv = { ...env };
+  for (const key of new Set([...Object.keys(env), ...Object.keys(process.env)])) {
+    if (key.startsWith('AGENT_BROWSER_')) relevantEnv[key] = undefined;
+  }
+  const options = {
+    cwd: homeOf(env),
+    env: relevantEnv,
+    nodePath: false,
+    signal: withTimeout(PROBE_TIMEOUT_MS, signal),
+  };
+  try {
+    await capture({ cmd: 'agent-browser', args: ['--version'] }, options);
+    return !(await checkLaunch(options));
+  } catch {
+    signal?.throwIfAborted();
+    return false;
   }
 }
 

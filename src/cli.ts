@@ -72,6 +72,8 @@ function oneOf<T extends string>(choices: readonly T[]) {
 
 interface CliOptions extends PlacementOptions {
   yes: boolean;
+  collegiumCodex?: 'on' | 'off';
+  collegiumOmp?: 'on' | 'off';
   dryRun: boolean;
   only?: CategoryId[];
   rules?: string[];
@@ -122,6 +124,16 @@ const program = new Command()
     '--embedding <model>',
     'zvec-grep embedding model, e.g. local/potion-code-16m-v2 (default: recommended for this machine)',
   )
+  .option(
+    '--collegium-codex <choice>',
+    'Collegium delegation to Codex (on sends code to OpenAI)',
+    oneOf(['on', 'off']),
+  )
+  .option(
+    '--collegium-omp <choice>',
+    'Collegium delegation to OMP (on sends code to its provider and allows unsandboxed writes)',
+    oneOf(['on', 'off']),
+  )
   .option('--config <path>', 'JSON profile with your selections and personal items')
   .option(
     '--interview [topics]',
@@ -164,7 +176,7 @@ const program = new Command()
       answersDir: answersDir(config && resolve(config)),
       reinterview: interview === true ? INTERVIEW_TOPICS : interview,
       models: model || subagentModel || effort ? { model, subagentModel, effort } : undefined,
-      interactive: !options.yes && Boolean(process.stdout.isTTY),
+      interactive: !options.yes && Boolean(process.stdin.isTTY && process.stdout.isTTY),
       projectDir: process.cwd(),
     });
   });
