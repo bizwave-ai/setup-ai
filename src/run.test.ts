@@ -1589,6 +1589,19 @@ describe('strict project setup', () => {
     },
   );
 
+  it('keeps earlier 1Password commands guarded when a later run names others', async () => {
+    const path = join(project, '.agents/1password-commands.json');
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, '["opa","opp"]\n');
+    answerWizard(['claude'], ['security-hooks', '1password-rule']);
+    vi.mocked(p.confirm).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    vi.mocked(p.text).mockResolvedValueOnce('opteam');
+
+    await setup({ interactive: true });
+
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(['opa', 'opp', 'opteam']);
+  });
+
   it('preserves existing project Evals during a quiet run and prefills the next interview', async () => {
     const path = join(project, 'AGENTS.md');
     const custom = 'Keep my original notes.';

@@ -5,7 +5,7 @@ import { ITEMS } from '../catalog/catalog.ts';
 import type { Agent, ClaudeMdSource, FilesItem, HookSpec } from '../catalog/types.ts';
 import { type Section, sectionId, updateClaudeMd } from '../claude-md.ts';
 import { evalSection } from '../evals.ts';
-import { writeFileAtomic } from '../fs.ts';
+import { readIfExists, writeFileAtomic } from '../fs.ts';
 import { type ResolvedHook, type SettingsPatch, updateSettingsFile } from '../settings.ts';
 import { PAYLOAD_DIR, type Target } from '../target.ts';
 import { t } from '../ui/locale.ts';
@@ -230,6 +230,20 @@ async function sectionBody(source: ClaudeMdSource, target: Target): Promise<stri
 const opCommandsPath = (target: Target) =>
   join(target.projectDir, '.agents', '1password-commands.json');
 
+/** Keeps the names already guarded: dropping one would leave that wrapper unprotected. */
+async function guardedOpCommands(path: string, added: readonly string[]): Promise<string[]> {
+  const raw = await readIfExists(path);
+  if (!raw) return [...added];
+  let saved: unknown;
+  try {
+    saved = JSON.parse(raw.toString('utf8'));
+  } catch (error) {
+    throw new Error(`${path} is not valid JSON; fix it and run again`, { cause: error });
+  }
+  if (!Array.isArray(saved)) throw new Error(`${path} must hold a list of command names`);
+  return [...new Set([...saved, ...added])];
+}
+
 export class FileInstaller implements Installer<FilesItem> {
   plan(item: FilesItem, target: Target): Change[] {
     const layout = LAYOUT[target.agent];
@@ -282,7 +296,7 @@ export class FileInstaller implements Installer<FilesItem> {
         log,
         await writeFileAtomic(
           path,
-          `${JSON.stringify(item.projectOpCommands)}\n`,
+          `${JSON.stringify(await guardedOpCommands(path, item.projectOpCommands))}\n`,
           undefined,
           backups,
         ),
