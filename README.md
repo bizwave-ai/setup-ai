@@ -161,7 +161,8 @@ Global setup saves personal answers to the following files and reuses them on la
 - **Running evals** uses a table with an account, five-hour and weekly limits,
   and optional instructions per agent. You can copy values to all agents or
   write custom instructions. A Claude interview is optional. Global files are
-  `evals.md`, `evals-codex.md` and `evals-omp.md`.
+  `evals-claude.md`, `evals-codex.md` and `evals-omp.md`. An agent without its own file uses
+  `evals.md`, which earlier versions saved for all agents.
 - **Language** (`languages.json`): list the languages you work in, separated by commas
   (`Polish, English`, `polski`, `pl`), then pick one for the conversation, commits, PRs,
   code, docs and generated pages.

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { answerFiles, commitAnswerDraft, createAnswerDraft } from './answers.ts';
-import type { FilesItem } from './catalog/types.ts';
+import type { Agent, FilesItem } from './catalog/types.ts';
 import { withAnswers, withPersonalSection, withProjectAnswers } from './configure-answers.ts';
 import { claudeInterviewStatus } from './interview.ts';
 import type { RunOptions } from './run.ts';
@@ -85,6 +85,33 @@ it('keeps global Evals answers in memory until approval and remembers them on re
   expect(await readFile(join(dir, 'answers', 'evals-codex.md'), 'utf8')).toContain(
     'Use the Eval Lab account.',
   );
+});
+
+it('gives an agent added later its default Evals rules instead of the account saved for Claude', async () => {
+  const env = { HOME: dir };
+  const files = answerFiles(join(dir, 'answers'));
+  const prepare = (agents: Agent[], interactive: boolean, draft = createAnswerDraft()) =>
+    withAnswers(
+      resolveItems(
+        { agents, categories: [], global: [], globalItems: ['evals'], projectItems: [] },
+        dir,
+        env,
+      ),
+      { ...options(), interactive },
+      files,
+      findConfigDirs(env, agents),
+      env,
+      'darwin',
+      draft,
+    );
+  const draft = createAnswerDraft();
+  vi.mocked(askEvals).mockResolvedValueOnce({ claude: 'Use the Claude Lab account.' });
+  await prepare(['claude'], true, draft);
+  await commitAnswerDraft(draft, new Set());
+
+  const planned = JSON.stringify(await prepare(['claude', 'codex'], false));
+
+  expect(planned.split('Claude Lab account')).toHaveLength(2);
 });
 
 it('offloads no personal interview after selecting a manual fallback for a logged-out config', async () => {

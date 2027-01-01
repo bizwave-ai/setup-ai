@@ -76,7 +76,7 @@ for working on this repo.
   agent that supports its kind unless its `agents` lists some. Their personal `CLAUDE.md` section
   is `personal.md` beside that profile (or `~/.config/setup-ai/` without one), written by an
   interview: `claude -p` with `payload/setup-ai/interview.md` as the system prompt and
-  `--json-schema` for each turn, continued with `--resume`. `evals.md` comes from the same
+  `--json-schema` for each turn, continued with `--resume`. `evals-<agent>.md` comes from the same
   loop with `payload/setup-ai/evals-interview.md`, `languages.json` and `1password.json`
   from TUI prompts. Global answers replace the corresponding catalog fragments.
   Keep global and project answers in separate drafts until the plan is accepted.

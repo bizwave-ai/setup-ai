@@ -420,10 +420,7 @@ describe('run with saved answers', () => {
 
   it('uses separate global eval files for each agent', async () => {
     for (const agent of ['claude', 'codex', 'omp']) {
-      await writeFile(
-        join(dir, agent === 'claude' ? 'evals.md' : `evals-${agent}.md`),
-        `## Running evals\n\n${agent} account`,
-      );
+      await writeFile(join(dir, `evals-${agent}.md`), `## Running evals\n\n${agent} account`);
     }
     const planned = await run({
       interactive: false,

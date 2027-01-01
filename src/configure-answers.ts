@@ -306,12 +306,11 @@ async function withGlobalEvals(
       item.claudeMd?.some((source) => sectionId(source) === 'evals'),
   );
   const agents = [...new Set(relevant.map(({ target }) => target.agent))];
-  const pathFor = (agent: Agent) =>
-    agent === 'claude' ? path : join(dirname(path), `evals-${agent}.md`);
-  // Answers saved before each agent had its own file sit in the shared one.
+  const pathFor = (agent: Agent) => join(dirname(path), `evals-${agent}.md`);
+  // Earlier versions saved one file for all agents. It is only read, so no agent gets another's account.
   const savedPathFor = (agent: Agent) => (existsSync(pathFor(agent)) ? pathFor(agent) : path);
   const configurable = agents.filter((agent) =>
-    globalAnswerWanted(options, 'evals', pathFor(agent)),
+    globalAnswerWanted(options, 'evals', savedPathFor(agent)),
   );
   const cached = draft.global.evals;
   if (configurable.some((agent) => !(agent in cached))) {
