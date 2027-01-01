@@ -3,9 +3,26 @@
 ## [0.4.0](https://github.com/bizwave-ai/setup-ai/compare/v0.3.0...v0.4.0) (2027-01-01)
 
 
+### ⚠ BREAKING CHANGES
+
+* setup-ai needs Node 24 or newer; 0.3.0 ran on Node 22.18.
+* `test-writing` is no longer a separate choice. It installs with `tests`, and a profile that lists `test-writing` now selects the Tests rules too.
+
 ### Features
 
 * rebuild setup-ai as a bilingual TUI with scoped installs and recovery ([#28](https://github.com/bizwave-ai/setup-ai/issues/28)) ([e1bf453](https://github.com/bizwave-ai/setup-ai/commit/e1bf4532e46f4239bf7b81cc2492f1e573843c77))
+* choose items in a full-screen wizard in Polish or English, with a preview, a review of the changes and **Retry failed** for what did not install
+* install skills, MCP servers, security hooks and the `attention-kind` style in a project or globally, for the agents that support them
+* add Collegium as an opt-in plugin, with separate consent for delegating to Codex and oh-my-pi
+* set eval accounts and limits per agent
+* read a missing MCP key from 1Password through `opp`
+
+
+### Bug Fixes
+
+* stop child processes when setup is interrupted, and skip only the items that depend on a failed one
+* keep the fields you added to an MCP server entry when setup registers it again
+* guard the 1Password commands a project names, also from globally installed hooks
 
 ## [0.3.0](https://github.com/bizwave-ai/setup-ai/compare/v0.2.0...v0.3.0) (2026-12-25)
 
